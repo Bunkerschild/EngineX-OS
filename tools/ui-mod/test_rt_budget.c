@@ -205,6 +205,39 @@ static unsigned mic_echo_blocks(void)
     return least > budget;
 }
 
+/* #493 / #589: the Mic FX on one microphone, at full amount, on the block a Mixstream's mixer has (512 frames at 44.1 kHz, measured in its Engine).
+ * The Mixstream Pro has the PRIME 4's processor, which does about a tenth of a build host's work: a hundredth of the block is all it may take here. */
+static unsigned mic_fx_blocks(void)
+{
+    enum { FRAMES = 512, RATE = 44100 };
+    static float in[2][FRAMES], out[2][FRAMES];
+    static struct sc_mfx effect;
+    static float memory[SC_MFX_ECHO_SECONDS * SC_MFX_MAX_RATE + 1]; /* what the settings thread gets for one microphone */
+    assert(sizeof memory == sc_mfx_bytes());
+    resident(memory, sizeof memory);
+    effect.mem = memory;
+    for (unsigned i = 0; i < FRAMES; i++) in[0][i] = in[1][i] = 0.3f * sinf((float)i * 0.11f);
+    const uint64_t budget = (uint64_t)FRAMES * 1000000000u / RATE / 100u;
+    unsigned missed = 0;
+    size_t clear = 0;
+    for (int type = SC_MFX_REVERB; type <= SC_MFX_ECHO; type++) {
+        const struct sc_mfx_params p = {type, 1.0f, 0.5f};
+        for (unsigned block = 0; block < 4096u && !(effect.type == type && !clear); ++block) /* the other effect ends, its memory is cleared */
+            (void)sc_mfx_block(&effect, &p, in[0], in[1], out[0], out[1], FRAMES, RATE, &clear);
+        uint64_t least = UINT64_MAX;
+        for (unsigned pass = 0; pass < 64u; ++pass) {
+            uint64_t start = now_ns();
+            for (unsigned block = 0; block < BLOCKS; ++block) assert(sc_mfx_block(&effect, &p, in[0], in[1], out[0], out[1], FRAMES, RATE, &clear));
+            uint64_t elapsed = (now_ns() - start) / BLOCKS;
+            if (elapsed < least) least = elapsed;
+            observed = out[0][FRAMES - 1] + out[1][7];
+        }
+        report(type == SC_MFX_REVERB ? "mic-fx-reverb" : "mic-fx-echo", FRAMES, 0, budget, least, least > budget);
+        missed += least > budget;
+    }
+    return missed;
+}
+
 /* #578: Auto Mix with all four decks on their way, two read in pieces and two frame by frame. A hundredth of a block is all it may take. */
 static unsigned auto_mix_blocks(void)
 {
@@ -420,6 +453,7 @@ int main(void)
     failures += keylock_blocks();
     failures += mic_echo_blocks();
     failures += auto_mix_blocks();
+    failures += mic_fx_blocks();
     dvs_budget_ring.active_mask = 1u;
     dvs_budget_ring.packed_aux_mic = 0;
     {
