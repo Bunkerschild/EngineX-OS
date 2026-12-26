@@ -11878,6 +11878,8 @@ SERVICES_MAIN = """
 	// JP07 can remove the file without emitting tracksRemoved. For a Console
 	// request, ask the server for positive proof while the removal timer runs.
 	// A late answer belongs only to the flow that asked for it.
+	// #593: that is about Engine's signal (scReStaleUid). Whether the files are gone is asked for every flow: on a program that
+	// sends no tracksRemoved a second try within a minute of a failed one could otherwise never succeed.
 	Timer {
 		interval: 1000
 		repeat: true
@@ -11886,7 +11888,7 @@ SERVICES_MAIN = """
 	}
 	function scMgrCheckRemoved() {
 		const f = scReFlow
-		if (!f || !f.reqId || f.checking || scReStaleUid === f.uid) return
+		if (!f || !f.reqId || f.checking) return
 		f.checking = true
 		scMgrVerify(f.reqId, function(ok, why, at) {
 			f.checking = false

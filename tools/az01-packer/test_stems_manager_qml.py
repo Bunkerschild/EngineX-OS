@@ -315,6 +315,28 @@ assert.ok(said.some(x => x.startsWith('EngineX stems remove request=r1 removed=n
 assert.deepEqual(log, [['remove', '42']]);                       // nothing is rendered
 """.replace("REPLY", reply).replace("REASON", reason).replace("BODY", body))
 
+    def test_593_a_second_try_at_once_still_asks_whether_the_files_are_gone(self):
+        # #593, seen on the real Engine: within a minute of a request that timed out, the next one on the same song never asked our
+        # service. Engine sends no tracksRemoved on the SC LIVE 4 family, so it could not succeed although Engine had removed the file.
+        body = timer_body(bp.SERVICES_MAIN)
+        self.js(r"""
+console.warn = () => {};
+const bridge = {get scReFlow() { return scReFlow; }, set scReFlow(v) { scReFlow = v; }, scReNotice, scMgrReport};
+scMgrStart(recalc());
+verifyReply = {ok: false, reason: 'still_present'};
+scMgrCheckRemoved();
+(function() { const root = bridge; BODY })();
+sent.length = 0; log.length = 0; verifies.length = 0;
+scMgrStart({...recalc(), id: 'r7'});                              // the DJ taps again
+assert.deepEqual(log, [['remove', '42']]);
+verifyReply = {ok: true, removed: true};                         // Engine has removed them
+scMgrCheckRemoved();
+assert.equal(verifies[0], 'r7');
+assert.deepEqual(log, [['remove', '42'], ['render', '42']]);
+scReRemoved([42]);                                               // a late signal of either removal renders nothing more
+assert.deepEqual(log, [['remove', '42'], ['render', '42']]);
+""".replace("BODY", body))
+
     def test_593_the_unit_says_that_engine_left_the_old_stems(self):
         body = timer_body(bp.SERVICES_MAIN)
         for render in ("true", "false"):
