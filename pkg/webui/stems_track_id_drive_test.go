@@ -47,7 +47,8 @@ func TestStemsTrackIDAnswersFromTheLibraryOfTheFilesDrive(t *testing.T) {
 		return got
 	}
 	const uuid = "c7ed0ecb-1412-4b5a-b106-7b4214ea4b0c"
-	if got, want := ask("CARD/Music/#2 100% new Ü.wav"), (stemsLibraryRow{TrackID: 8, UUID: uuid}); got != want {
+	// "drive": the number is that of a drive's library, not Engine's id of the song.
+	if got, want := ask("CARD/Music/#2 100% new Ü.wav"), (stemsLibraryRow{TrackID: 8, UUID: uuid, Drive: true}); got != want {
 		t.Fatalf("a song of the card: %+v, want %+v", got, want)
 	}
 	if err := os.WriteFile(filepath.Join(lib, "Stems/8 "+uuid+".stems"), nil, 0o644); err != nil {
@@ -56,13 +57,24 @@ func TestStemsTrackIDAnswersFromTheLibraryOfTheFilesDrive(t *testing.T) {
 	if got := ask("CARD/Music/#2 100% new Ü.wav"); !got.Stems {
 		t.Fatalf("its Stems are not seen: %+v", got)
 	}
+	// Keep new Stems in: EngineX folder (#545).
+	ours := filepath.Join(lib, ".enginex/stems")
+	if err := os.MkdirAll(ours, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(lib, "Stems/8 "+uuid+".stems"), filepath.Join(ours, "8 "+uuid+".stems")); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask("CARD/Music/#2 100% new Ü.wav"); !got.Stems {
+		t.Fatalf("its Stems in the EngineX folder are not seen: %+v", got)
+	}
 	// An Engine DJ Desktop export: named by its origin, and so is its Stems file.
-	if got, want := ask("CARD/Music/export.wav"), (stemsLibraryRow{TrackID: 9, UUID: uuid, Origin: "88 49870d09-176c-405c-93e8-cb253c5ebaa9"}); got != want {
+	if got, want := ask("CARD/Music/export.wav"), (stemsLibraryRow{TrackID: 9, UUID: uuid, Origin: "88 49870d09-176c-405c-93e8-cb253c5ebaa9", Drive: true}); got != want {
 		t.Fatalf("an exported song: %+v, want %+v", got, want)
 	}
 	// Not in the library yet, and a drive that has no library yet: nothing found, no error.
 	for _, file := range []string{"CARD/Music/new.wav", "BARE/Music/new.wav"} {
-		if got := ask(file); got != (stemsLibraryRow{}) {
+		if got := ask(file); got != (stemsLibraryRow{Drive: true}) {
 			t.Fatalf("%s: %+v, want nothing", file, got)
 		}
 	}

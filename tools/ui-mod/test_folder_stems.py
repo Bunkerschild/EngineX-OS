@@ -29,7 +29,7 @@ FUNCTIONS = (
     "scStemMark", "scStemFailSweep", "scStemHand", "scStemSend", "scStemQueued", "scStemSettle", "scStemFinished",
     "scStemPlace", "scStemState", "scReParse", "scReQueueMatches", "scStemOriginOf", "scStemAsk", "scStemAnswered",
     "scStemPending", "scStemTurn", "scStemTurnNext", "scStemSay", "scOfficialUri", "scStemDropped", "scStemSlot",
-    "scStemByComputer", "scStemSrcTag", "scFileList", "scFileOfId", "scStemFile", "scStemFileSong", "scStemFileNo",
+    "scStemByComputer", "scStemSrcTag", "scFileList", "scFileOfId", "scStemFile", "scStemRowId", "scStemFileSong", "scStemFileNo",
 )
 
 
@@ -117,7 +117,7 @@ function service() {
         const path = decodeURIComponent(x.url.split('?path=')[1]);
         const tid = Number(Object.keys(library).find(k => library[k] === path) || 0);
         x.readyState = 4; x.status = 200;
-        x.responseText = JSON.stringify({trackId: tid, uuid: tid ? CARD : undefined, stems: !!stemmed[tid], readOnly: readOnly});
+        x.responseText = JSON.stringify({trackId: tid, uuid: tid ? CARD : undefined, stems: !!stemmed[tid], readOnly: readOnly, drive: true});
         x.onreadystatechange();
     }
     settle();
@@ -296,6 +296,19 @@ assert.strictEqual(scStemByComputer(16 * STRIDE + 7), true);
 assert.strictEqual(scStemByComputer(STRIDE + 7), false);
 assert.strictEqual(scStemSrcTag(16 * STRIDE + 7), 'htdemucs');
 assert.strictEqual(scStemSrcTag(STRIDE + 7), '');
+""")
+
+    def test_a_streamed_song_kept_on_a_card_is_queued_as_the_cards_row(self):
+        self.both(r"""
+// The download of a streamed song lies on a card and was imported there, as its number 8 (stream-sync keeps downloads on an SD card when
+// one is mounted): the queue takes Engine's id of that row, never the bare 8, which is a song of the unit's own library.
+Object.assign(scStemImport, {rows: ['901', ''], path: library[8], tries: 40, answer: 0});
+scStemImport.restart();
+scStemImport.tick();
+service();
+assert.deepStrictEqual(rendered, [String(16 * STRIDE + 8)]);
+assert.strictEqual(scStemRows['901'], 1);  // Engine's queue name of the card's library places the row
+assert.deepStrictEqual(said, []);
 """)
 
     def test_the_folder_rows_marks_go_by_the_file(self):

@@ -11298,8 +11298,8 @@ SERVICES_MAIN = """
 		}
 		console.warn("EngineX stems step=refused track=" + c.id + " queue=" + left + "/" + total)
 		scStemMark(scStemAsked[c.id] || [], "")
-		const pin = (scStemAsked[c.id] || {}).pin // #592: a tap in the Folder view shows no other sign of why
-		if (pin) scStemSay(scStemJobs.some(name => scReQueueMatches(pin, name)) ? "This song is in the Stems queue already." : "Engine could not read this file, so no Stems can be made for it.")
+		const asked = scStemAsked[c.id] || {} // #592: a tap in the Folder view shows no other sign of why
+		if (asked.file) scStemSay(scStemJobs.some(name => scReQueueMatches(asked.pin, name)) ? "This song is in the Stems queue already." : "Engine could not read this file, so no Stems can be made for it.")
 		scStemClaim = null
 		scStemSend()
 	}
@@ -11438,23 +11438,29 @@ SERVICES_MAIN = """
 		x.send()
 		return true
 	}
+	// Engine's id of row tid of the library uuid, with what names its job: {uid, pin}, null when no slot has it. The id is
+	// (library slot << 48) | the library's own number, and a slot changes between starts: the slot is the one where this number is a song
+	// of this library. 31 slots, the last that fits a number of the screen's.
+	function scStemRowId(uuid, tid) {
+		for (let slot = 0; slot < 32; slot++) {
+			const uid = String(slot * 281474976710656 + tid), pin = scReParse(uid)
+			if (pin && pin.tid === tid && pin.uuid === uuid) return {uid: uid, pin: pin}
+		}
+		return null
+	}
 	// The file's library row r: its Stems, as from a playlist.
 	function scStemFileSong(path, key, r) {
 		if (r.readOnly) return root.scStemFileNo(key, r)
-		// Engine's id of a row is (library slot << 48) | the library's own number, and a slot changes between starts: the slot is the one
-		// where this number is a song of this library. 31 slots, the last that fits a number of the screen's.
-		let uid = "", pin = null
-		for (let slot = 0; slot < 32 && !uid; slot++) {
-			const id = String(slot * 281474976710656 + r.trackId), p = scReParse(id)
-			if (p && p.tid === r.trackId && p.uuid === r.uuid) { uid = id; pin = p }
-		}
-		if (!uid) return root.scStemFileNo(key, null)
+		const found = root.scStemRowId(r.uuid, r.trackId)
+		if (!found) return root.scStemFileNo(key, null)
+		const uid = found.uid, pin = found.pin
 		// A song with its Stems: the question of the Stems list and of a playlist's Re-analyze.
 		if (r.stems) { root.scStemMark([key], ""); root.scReRoute({stemState: 3, modelData: {stems: 3, trackId: uid}}, false); return }
 		const origin = /^(\\d+) (\\S+)$/.exec(r.origin || "") // an Engine DJ Desktop export's song is named by its origin
 		if (origin) pin.origin = {id: parseInt(origin[1]), uuid: origin[2]}
 		const rows = [key]
 		rows.pin = pin // Engine names the job with this library (scStemQueued)
+		rows.file = path
 		root.scStemHand(uid, rows)
 	}
 	// Why nothing can be made of the file: the row stops waiting and one sentence says so. r: the library's answer, null without one.
@@ -12551,7 +12557,16 @@ SERVICES_MAIN = """
 			if (!running) return // a slower reply after the render already started
 			console.warn("EngineX stems step=imported id=" + rows[0] + " track=" + id)
 			if (rows.file) root.scStemFileSong(rows.file, rows[0], rows.last)
-			else root.scStemHand(id, rows)
+			else {
+				// A download kept on a card is imported into that card's library: its number there is not Engine's id of the song.
+				if (rows.last && rows.last.drive) {
+					const found = root.scStemRowId(rows.last.uuid, id)
+					if (!found) { console.warn("EngineX stems step=no-row id=" + rows[0] + " track=" + id); root.scStemMark(rows, ""); stop(); return }
+					id = found.uid
+					rows.pin = found.pin
+				}
+				root.scStemHand(id, rows)
+			}
 			stop()
 		}
 		onTriggered: {

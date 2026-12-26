@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Cd1s/EngineX-OS/internal/migration"
+	"github.com/Cd1s/EngineX-OS/internal/stems"
 	"hash/crc32"
 	"io"
 	"io/fs"
@@ -4016,6 +4017,7 @@ func (g *tidalGateway) stemsTrackID(w http.ResponseWriter, r *http.Request) {
 	p = filepath.Clean(p)
 	lib := engineLibrary(p, shadowDataRoot, g.s.mediaRoot())
 	row, err := libraryRow(r.Context(), lib, p)
+	row.Drive = lib != internalLibrary()
 	// A drive has no library before the first song of it is loaded: that is "not imported yet", not an error.
 	if errors.Is(err, os.ErrNotExist) && lib != internalLibrary() {
 		err = nil
@@ -4043,6 +4045,7 @@ type stemsLibraryRow struct {
 	UUID     string `json:"uuid,omitempty"`
 	Origin   string `json:"origin,omitempty"` // "<number> <uuid>", when the row came from another library
 	Stems    bool   `json:"stems,omitempty"`
+	Drive    bool   `json:"drive,omitempty"` // the library is a drive's: its number is not Engine's id of the song
 	ReadOnly bool   `json:"readOnly,omitempty"`
 	Full     bool   `json:"full,omitempty"`
 }
@@ -4071,8 +4074,11 @@ func libraryRow(ctx context.Context, lib, p string) (row stemsLibraryRow, err er
 		if origin != fmt.Sprintf("%d %s", row.TrackID, row.UUID) {
 			row.Origin = origin
 		}
-		_, err := os.Stat(filepath.Join(lib, "Stems", origin+".stems"))
-		row.Stems = err == nil
+		for _, ours := range []bool{false, true} { // Engine's folder, or ours (#545): the deck plays a file of either
+			if _, err := os.Stat(filepath.Join(stems.Dir(lib, ours), origin+".stems")); err == nil {
+				row.Stems = true
+			}
+		}
 	}
 	return row, nil
 }
