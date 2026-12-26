@@ -296,6 +296,42 @@ assert.deepEqual(log, [['remove', '42']]); assert.equal(sent.length, 1);
 assert.equal(prompts.length, 0);
 """)
 
+    def test_593_the_request_ends_with_what_the_last_removal_check_said(self):
+        # #593: our service said why the removal did not count, the deck threw it away and after 20 s reported "no_answer".
+        body = timer_body(bp.SERVICES_MAIN)
+        for reply, reason in (("{ok: false, reason: 'still_present', at: 'stems_folder'}", "still_present"),
+                              ("{ok: false, reason: 'changed', at: 'second_library_same_uuid'}", "changed"),
+                              ("'error'", "no_answer")):
+            self.js(r"""
+const said = []; console.warn = (...a) => said.push(a.join(' '));
+scMgrStart(recalc());
+verifyReply = REPLY;
+scMgrCheckRemoved();
+assert.ok(scReFlow);                                             // the deck still waits: Engine may remove them yet
+const bridge = {get scReFlow() { return scReFlow; }, set scReFlow(v) { scReFlow = v; }, scReNotice, scMgrReport};
+(function() { const root = bridge; BODY })();
+assert.deepEqual(sent, [{id: 'r1', status: 'failed', reason: 'REASON'}]);
+assert.ok(said.some(x => x.startsWith('EngineX stems remove request=r1 removed=no reason=REASON')), said.join('\n'));
+assert.deepEqual(log, [['remove', '42']]);                       // nothing is rendered
+""".replace("REPLY", reply).replace("REASON", reason).replace("BODY", body))
+
+    def test_593_the_unit_says_that_engine_left_the_old_stems(self):
+        body = timer_body(bp.SERVICES_MAIN)
+        for render in ("true", "false"):
+            self.js(r"""
+console.warn = () => {};
+root.scRePrepare = scRePrepare;
+const req = {...(RENDER ? recalc() : del()), id: 'player-99', status: 'running'};
+scReConfirm('42', RENDER, scRePin('42'));
+pendingPlayer.reply(req);
+verifyReply = {ok: false, reason: 'still_present', at: 'stems_folder'};
+scMgrCheckRemoved();
+const bridge = {get scReFlow() { return scReFlow; }, set scReFlow(v) { scReFlow = v; }, scReNotice, scMgrReport};
+(function() { const root = bridge; BODY })();
+assert.equal(sent[0].reason, 'still_present');
+assert.ok(notices().includes('Engine did not remove the old Stems. Nothing was changed.'), JSON.stringify(notices()));
+""".replace("RENDER", render).replace("BODY", body))
+
     def test_track_loaded_while_removing_is_not_rendered(self):
         self.js(r"""
 scMgrStart(recalc());

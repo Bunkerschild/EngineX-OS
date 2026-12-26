@@ -11888,8 +11888,10 @@ SERVICES_MAIN = """
 		const f = scReFlow
 		if (!f || !f.reqId || f.checking || scReStaleUid === f.uid) return
 		f.checking = true
-		scMgrVerify(f.reqId, function(ok) {
+		scMgrVerify(f.reqId, function(ok, why, at) {
 			f.checking = false
+			// #593: what our service last said is the request's reason when the time is up, not "the deck did not answer".
+			if (!ok && why) { f.why = why; f.at = at }
 			if (ok && scReFlow === f) scReFinishRemoval(f, true)
 		}, true)
 	}
@@ -12140,13 +12142,14 @@ SERVICES_MAIN = """
 	}
 	// Asks the server whether a running Web Console request's track is still exactly the one verified when it was made, its drive's
 	// mount and its audio file's content included (POST /v1/enginex/stems/requests/verify). `done(ok)` runs once; anything but a clear
-	// {"ok": true} is false.
+	// {"ok": true} is false, with the server's reason codes where it gave them: done(false, reason, at).
 	function scMgrVerify(reqId, done, requireRemoved) {
 		let ended = false
-		const end = function(ok) {
+		const code = function(v) { return typeof v === "string" && /^[a-z_]+$/.test(v) ? v : "" }
+		const end = function(ok, d) {
 			if (ended) return
 			ended = true
-			done(ok)
+			done(ok, d ? code(d.reason) : "", d ? code(d.at) : "")
 		}
 		try {
 			const x = new XMLHttpRequest()
@@ -12158,7 +12161,7 @@ SERVICES_MAIN = """
 				if (x.status === 200) {
 					try { d = JSON.parse(x.responseText) } catch (e) {}
 				}
-				end(!!d && d.ok === true && (!requireRemoved || d.removed === true))
+				end(!!d && d.ok === true && (!requireRemoved || d.removed === true), d)
 			}
 			x.send(JSON.stringify(requireRemoved ? {id: reqId, requireRemoved: true} : {id: reqId}))
 		} catch (e) {
@@ -12173,6 +12176,7 @@ SERVICES_MAIN = """
 			} else if (reason === "loaded") scReNotice("This track is loaded on a deck. Eject it from every deck before changing its Stems.")
 			else if (reason === "deck_unknown") scReNotice("A deck's state is unknown. Try again in a moment.")
 			else if (reason === "render_not_started") scReRenderFailed("")
+			else if (reason === "still_present") scReNotice("Engine did not remove the old Stems. Nothing was changed.")
 			else if (reason === "no_answer" || reason === "remove_failed") scReNotice("Deleting the Stems did not finish. Check the track in the Stems list.")
 			else scReChanged("", false)
 		}
@@ -12361,7 +12365,9 @@ SERVICES_MAIN = """
 			if (!root.scReFlow) return
 			const f = root.scReFlow
 			root.scReFlow = null
-			if (f.reqId) root.scMgrReport(f.reqId, "failed", "no_answer")
+			console.warn("EngineX stems remove request=" + (f.reqId || "-") + " removed=no reason=" + (f.why || "no_answer") + " at=" + (f.at || "-") + " engine_asked=" + (f.warned ? "yes" : "no"))
+			if (f.reqId && f.why) root.scMgrReport(f.reqId, "failed", f.why)
+			else if (f.reqId) root.scMgrReport(f.reqId, "failed", "no_answer")
 			else if (f.render === false) root.scReNotice("Deleting the Stems did not finish. Check the track in the Stems list.")
 			else root.scReNotice("Analyze again did not finish. If the track shows no Stems, tap Stems to analyze it.")
 		}
