@@ -23,6 +23,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -4218,6 +4219,32 @@ func stemsReady(ctx context.Context, p string) bool {
 	}
 	done, _ := filepath.Glob(filepath.Join(internalLibrary(), "Stems", fmt.Sprintf("%d *.stems", id)))
 	return len(done) > 0
+}
+
+// A download kept on a card or a drive (SD cache) is imported into that drive's library and its Stems lie there;
+// stemsReady and stemsPending above know the unit's own library only. These two ask the library of each file (#592).
+func (s *Server) stemsReadyAt(ctx context.Context, p string) bool {
+	lib := engineLibrary(p, shadowDataRoot, s.mediaRoot())
+	if lib == internalLibrary() {
+		return stemsReady(ctx, p)
+	}
+	row, err := libraryRow(ctx, lib, p)
+	return err == nil && row.Stems
+}
+
+func (s *Server) stemsPendingAt(ctx context.Context, paths []string) map[string]bool {
+	var own []string
+	drives := map[string]bool{}
+	for _, p := range paths {
+		if lib := engineLibrary(p, shadowDataRoot, s.mediaRoot()); lib == internalLibrary() {
+			own = append(own, p)
+		} else if row, err := libraryRow(ctx, lib, p); err == nil && row.TrackID != 0 {
+			drives[p] = !row.Stems
+		}
+	}
+	pending := stemsPending(ctx, own)
+	maps.Copy(pending, drives)
+	return pending
 }
 
 // stream serves a finished download (with Range support) or downloads it now;

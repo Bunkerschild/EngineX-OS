@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"database/sql"
 	"net/http/httptest"
 	"net/url"
@@ -77,5 +78,48 @@ func TestStemsTrackIDAnswersFromTheLibraryOfTheFilesDrive(t *testing.T) {
 		if got := ask(file); got != (stemsLibraryRow{Drive: true}) {
 			t.Fatalf("%s: %+v, want nothing", file, got)
 		}
+	}
+}
+
+// A streamed song's download kept on an SD card: Engine imports it into the card's library and its Stems lie there. The
+// streamed Stems list and the swap to the stemmed copy ask whether it has them.
+func TestStemsOfADownloadKeptOnACardAreSeen(t *testing.T) {
+	data, media := t.TempDir(), t.TempDir()
+	shadowDataRoot = data
+	defer func() { shadowDataRoot = "/data" }()
+	lib := filepath.Join(media, "enginex-sd-cache/Engine Library")
+	stream := filepath.Join(media, "enginex-sd-cache/Music/Stream/Stems/a")
+	for _, dir := range []string{filepath.Join(lib, "Database2"), filepath.Join(lib, "Stems"), stream} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", filepath.Join(lib, "Database2/m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE Information (uuid TEXT)`,
+		`INSERT INTO Information VALUES ('c7ed0ecb-1412-4b5a-b106-7b4214ea4b0c')`,
+		`CREATE TABLE Track (id INTEGER PRIMARY KEY, path TEXT, filename TEXT)`,
+		`INSERT INTO Track VALUES (1, '../Music/Stream/Stems/a/one.flac', 'one.flac'), (2, '../Music/Stream/Stems/a/two.flac', 'two.flac')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	if err := os.WriteFile(filepath.Join(lib, "Stems/1 c7ed0ecb-1412-4b5a-b106-7b4214ea4b0c.stems"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Config{UIDir: t.TempDir(), StateDir: t.TempDir(), MediaRoot: media}, nil)
+	one, two, three := filepath.Join(stream, "one.flac"), filepath.Join(stream, "two.flac"), filepath.Join(stream, "three.flac")
+	ctx := context.Background()
+	if !s.stemsReadyAt(ctx, one) || s.stemsReadyAt(ctx, two) || s.stemsReadyAt(ctx, three) {
+		t.Fatalf("ready: %v %v %v, want true false false", s.stemsReadyAt(ctx, one), s.stemsReadyAt(ctx, two), s.stemsReadyAt(ctx, three))
+	}
+	// A file that is in no library counts as done, as on the unit.
+	if got := s.stemsPendingAt(ctx, []string{one, two, three}); got[one] || !got[two] || got[three] {
+		t.Fatalf("pending: %v, want the second only", got)
 	}
 }
