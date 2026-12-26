@@ -4002,21 +4002,87 @@ func (g *tidalGateway) stemsSource(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]any{"path": p, "row": g.addTrack(trackRef{track: g.stemsNotice(ref.track)}), "trackId": ids[p]})
 }
 
-// stemsTrackID answers the internal library id of an imported file.
-// The UI cannot resolve it itself: while a streaming collection is open, its
-// collectionController does not see the internal m.db. Read-only (#49); 0 = not imported yet.
+// stemsTrackID answers the library row of a file: in the drive's library for a file on a drive, else in the unit's own
+// (engineLibrary). The UI cannot resolve it itself: while a streaming collection is open, its collectionController does not
+// see the internal m.db, and a row of the Folder view is a row of Engine's temporary list, which is no library (#592).
+// Read-only (#49); trackId 0 = not imported yet. With it: the library's uuid (the UI finds Engine's id of the row by it),
+// whether the row has its Stems already, and why none can be written (the library's file system is read-only or full).
 func (g *tidalGateway) stemsTrackID(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
 	if !filepath.IsAbs(p) || filepath.Base(p) == string(filepath.Separator) {
 		fail(w, 400, errors.New("path required"))
 		return
 	}
-	ids, err := internalTrackIDs(r.Context(), p)
+	p = filepath.Clean(p)
+	lib := engineLibrary(p, shadowDataRoot, g.s.mediaRoot())
+	row, err := libraryRow(r.Context(), lib, p)
+	// A drive has no library before the first song of it is loaded: that is "not imported yet", not an error.
+	if errors.Is(err, os.ErrNotExist) && lib != internalLibrary() {
+		err = nil
+	}
 	if err != nil {
 		fail(w, 500, err)
 		return
 	}
-	respond(w, map[string]any{"trackId": ids[p]})
+	// The library's folder, or what will hold it.
+	at := lib
+	for at != filepath.Dir(at) {
+		if _, err := os.Stat(at); err == nil {
+			break
+		}
+		at = filepath.Dir(at)
+	}
+	free, _, readOnly, err := freeSpace(at)
+	row.ReadOnly = err == nil && readOnly
+	row.Full = err == nil && free < 32<<20
+	respond(w, row)
+}
+
+type stemsLibraryRow struct {
+	TrackID  int64  `json:"trackId"`
+	UUID     string `json:"uuid,omitempty"`
+	Origin   string `json:"origin,omitempty"` // "<number> <uuid>", when the row came from another library
+	Stems    bool   `json:"stems,omitempty"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	Full     bool   `json:"full,omitempty"`
+}
+
+// libraryRow finds p's row in the library folder lib. Its Stems file is named after the row it came from (an Engine DJ
+// Desktop export), else after itself.
+func libraryRow(ctx context.Context, lib, p string) (row stemsLibraryRow, err error) {
+	db, err := openLibraryRows(lib)
+	if err != nil {
+		return row, err
+	}
+	defer db.Close()
+	if row.TrackID, err = internalTrackID(ctx, db, lib, p); err != nil || row.TrackID == 0 {
+		return row, err
+	}
+	// A library without these tables or columns names no uuid and no origin.
+	_ = db.QueryRowContext(ctx, `SELECT lower(uuid) FROM Information`).Scan(&row.UUID)
+	var id sql.NullInt64
+	var uuid sql.NullString
+	_ = db.QueryRowContext(ctx, `SELECT originTrackId, originDatabaseUuid FROM Track WHERE id=?`, row.TrackID).Scan(&id, &uuid)
+	if id.Int64 <= 0 || uuid.String == "" {
+		id.Int64, uuid.String = row.TrackID, row.UUID
+	}
+	if uuid.String != "" {
+		origin := fmt.Sprintf("%d %s", id.Int64, strings.ToLower(uuid.String))
+		if origin != fmt.Sprintf("%d %s", row.TrackID, row.UUID) {
+			row.Origin = origin
+		}
+		_, err := os.Stat(filepath.Join(lib, "Stems", origin+".stems"))
+		row.Stems = err == nil
+	}
+	return row, nil
+}
+
+func openLibraryRows(lib string) (*sql.DB, error) {
+	mdb := filepath.Join(lib, "Database2/m.db")
+	if _, err := os.Stat(mdb); err != nil {
+		return nil, err // os.ErrNotExist: no library there yet
+	}
+	return sql.Open("sqlite", (&url.URL{Scheme: "file", Path: mdb}).String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(500)")
 }
 
 // internalLibrary is Engine's library on the deck's own storage: a file under
@@ -4033,11 +4099,7 @@ func internalLibrary() string {
 // answer.
 func internalTrackIDs(ctx context.Context, paths ...string) (map[string]int64, error) {
 	lib := internalLibrary()
-	mdb := filepath.Join(lib, "Database2/m.db")
-	if _, err := os.Stat(mdb); err != nil {
-		return nil, err // os.ErrNotExist: a deck with no internal library yet
-	}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: mdb}).String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(500)")
+	db, err := openLibraryRows(lib)
 	if err != nil {
 		return nil, err
 	}
