@@ -109,6 +109,19 @@ func TestStemsOfADownloadKeptOnACardAreSeen(t *testing.T) {
 		}
 	}
 	db.Close()
+	// The unit's own library, as every deck has one: it knows nothing of the card's files.
+	own := filepath.Join(data, "AppDataUser/AIR Music Technology/Engine/Engine Library/Database2")
+	if err := os.MkdirAll(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unit, err := sql.Open("sqlite", filepath.Join(own, "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unit.Exec(`CREATE TABLE Track (id INTEGER PRIMARY KEY, path TEXT, filename TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	unit.Close()
 	if err := os.WriteFile(filepath.Join(lib, "Stems/1 c7ed0ecb-1412-4b5a-b106-7b4214ea4b0c.stems"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
