@@ -11252,9 +11252,9 @@ SERVICES_MAIN = """
 	// Our tracks are imported into the internal library (scStemImport).
 	function scStemQueued(track) {
 		const lib = "/data/AppDataUser/AIR Music Technology/Engine/Engine Library/"
-		// #592: a song handed over for a file of the Folder view is named after its library's folder and, for an Engine DJ Desktop
-		// export, after its origin.
-		let id = Object.keys(scStemPins).find(k => k in scStemAsked && scReQueueMatches(scStemPins[k], track)) || ""
+		// #592: a song handed over for a file of the Folder view can be a drive library's: named after that library's folder and, for an
+		// Engine DJ Desktop export, after its origin.
+		let id = Object.keys(scStemAsked).find(k => scStemAsked[k].pin && scReQueueMatches(scStemAsked[k].pin, track)) || ""
 		if (!id && track.indexOf(lib) === 0) id = (/^\\d+/.exec(track.slice(lib.length)) || [""])[0]
 		if (!(id in scStemAsked)) {
 			// Engine named another track while ours waits for its name. Reporters post these logs, so Engine's own text never goes in (it
@@ -11268,7 +11268,6 @@ SERVICES_MAIN = """
 		}
 		scStemMark(scStemAsked[id], scStemQueue.totalRenderStemsQueueCount || 1)
 		delete scStemAsked[id]
-		delete scStemPins[id]
 		if (scStemClaim && scStemClaim.id === id) {
 			scStemClaim = null
 			Qt.callLater(scStemSend)
@@ -11297,7 +11296,6 @@ SERVICES_MAIN = """
 		}
 		console.warn("EngineX stems step=refused track=" + c.id + " queue=" + left + "/" + total)
 		scStemMark(scStemAsked[c.id] || [], "")
-		delete scStemPins[c.id]
 		scStemClaim = null
 		scStemSend()
 	}
@@ -11389,7 +11387,6 @@ SERVICES_MAIN = """
 	// no library. Asked for a row that is touched, never for a row that is scrolled past; its marks go by the file too.
 	property var scStemFileKeys: ({}) // file path -> the key of its marks. Never the path: the marks are written to the journal.
 	property int scStemFileSeq: 0
-	property var scStemPins: ({}) // Engine's id of a library song handed over for a file -> scReParse of it, to know its queue name
 	// The list shows files of a drive. Also while songs are picked for a playlist: the view's own flag says no then, the list's controller yes.
 	function scFileList(list) { return !!list && !!(list.isFileSystemList || list.collectionController && list.collectionController.isCurrentCollectionFileSystem) }
 	// The file of a row whose path is not at hand (a dropped one): Engine names it in the row's uri.
@@ -11440,17 +11437,19 @@ SERVICES_MAIN = """
 		if (r.readOnly) return root.scStemFileNo(key, r)
 		// Engine's id of a row is (library slot << 48) | the library's own number, and a slot changes between starts: the slot is the one
 		// where this number is a song of this library. 31 slots, the last that fits a number of the screen's.
-		let uid = ""
+		let uid = "", pin = null
 		for (let slot = 0; slot < 32 && !uid; slot++) {
 			const id = String(slot * 281474976710656 + r.trackId), p = scReParse(id)
-			if (p && p.tid === r.trackId && p.uuid === r.uuid) { uid = id; scStemPins[id] = p }
+			if (p && p.tid === r.trackId && p.uuid === r.uuid) { uid = id; pin = p }
 		}
 		if (!uid) return root.scStemFileNo(key, null)
-		const origin = /^(\\d+) (\\S+)$/.exec(r.origin || "") // an Engine DJ Desktop export's song is named by its origin
-		if (origin) scStemPins[uid].origin = {id: parseInt(origin[1]), uuid: origin[2]}
 		// A song with its Stems: the question of the Stems list and of a playlist's Re-analyze.
-		if (r.stems) { delete scStemPins[uid]; root.scStemMark([key], ""); root.scReRoute({stemState: 3, modelData: {stems: 3, trackId: uid}}, false); return }
-		root.scStemHand(uid, [key])
+		if (r.stems) { root.scStemMark([key], ""); root.scReRoute({stemState: 3, modelData: {stems: 3, trackId: uid}}, false); return }
+		const origin = /^(\\d+) (\\S+)$/.exec(r.origin || "") // an Engine DJ Desktop export's song is named by its origin
+		if (origin) pin.origin = {id: parseInt(origin[1]), uuid: origin[2]}
+		const rows = [key]
+		rows.pin = pin // Engine names the job with this library (scStemQueued)
+		root.scStemHand(uid, rows)
 	}
 	// Why nothing can be made of the file: the row stops waiting and one sentence says so. r: the library's answer, null without one.
 	function scStemFileNo(key, r) {
