@@ -75,7 +75,7 @@ function uris(id) {
     if (slot === 1 && list[tid]) return uriOf(list[tid], FSM, tid);
     return '';
 }
-let rendered = [], reroutes = [], said = [], requests = [], imports = [], deferred = [], readOnly = false, stemmed = {};
+let rendered = [], reroutes = [], said = [], requests = [], imports = [], deferred = [], readOnly = false, stemmed = {}, damaged = {}, queued = {};
 const Qt = {callLater: fn => { if (!deferred.includes(fn)) deferred.push(fn); }};
 function settle() { while (deferred.length) deferred.shift()(); }
 const controller = {getTrackUrisFromUniversalIds: ids => ids.map(uris).filter(Boolean).join('\n')};
@@ -95,6 +95,9 @@ const scStemQueue = {
         rendered.push(String(ids));
         const slot = Math.floor(Number(ids) / STRIDE), tid = Number(ids) % STRIDE;
         if (slot !== 16 || !library[tid]) return;
+        // Engine refuses a song whose file it cannot read, and one that is queued already, alike: its counters stay.
+        if (damaged[tid] || queued[tid]) { scStemHeard++; Qt.callLater(scStemSettle); return; }
+        queued[tid] = true;
         this.totalRenderStemsQueueCount++; this.renderStemsQueueCount++;
         scStemHeard++;
         Qt.callLater(scStemSettle);
@@ -121,7 +124,7 @@ function service() {
 }
 let scStemRows = {}, scStemFailAt = {}, scStemAsked = {}, scStemClaim = null, scStemNext = [], scStemDone = 0, scStemSize = 0, scStemHeard = 0;
 let scStemAsking = {}, scStemGen = 0, scStemTurns = [], scStemImportSeq = 0, scStemFileKeys = {}, scStemFileSeq = 0, scStemOrigin = {};
-let scStemOfficialIds = {}, scStemSaidAt = {}, scStemSlots = {}, scStemMade = null, scStemSrc = {}, scStemSrcVer = 0;
+let scStemOfficialIds = {}, scStemSaidAt = {}, scStemSlots = {}, scStemMade = null, scStemSrc = {}, scStemSrcVer = 0, scStemJobs = [];
 const scStemMax = 8, scStemAskMs = 120000;
 const timer = {interval: 0, restart() {}, stop() {}, running: false};
 const scStemRefused = timer, scStemFailed = timer, scStemSteady = timer, scStemExpiry = timer;
@@ -158,7 +161,7 @@ const folderRow = (tid) => ({index: 0, isStreamingTrack: false, streamingProvide
     modelData: {trackId: STRIDE + tid, uri: '', stems: 0}});
 const marks = () => Object.values(scStemRows);
 function reset() {
-    rendered = []; reroutes = []; said = []; requests = []; imports = []; readOnly = false; stemmed = {};
+    rendered = []; reroutes = []; said = []; requests = []; imports = []; readOnly = false; stemmed = {}; damaged = {}; queued = {}; scStemJobs = [];
     scStemRows = {}; scStemAsked = {}; scStemClaim = null; scStemNext = []; scStemTurns = []; scStemAsking = {}; scStemSaidAt = {};
     scStemImport.running = false; scStemQueue.totalRenderStemsQueueCount = 0; scStemQueue.renderStemsQueueCount = 0;
     delete library[2];
@@ -242,6 +245,23 @@ swipe(folderRow(8));
 service();
 assert.deepStrictEqual([imports, rendered, said], [[], [], ['This drive is read-only, so no Stems can be made for this song.']]);
 assert.deepStrictEqual(marks(), []);
+""")
+
+    def test_a_song_engine_refuses_is_named_on_the_screen(self):
+        self.both(r"""
+// A damaged file is in the library once it was tried; Engine takes no job for it.
+damaged[1] = true;
+swipe(folderRow(7));
+service();
+assert.deepStrictEqual(said, ['Engine could not read this file, so no Stems can be made for it.']);
+assert.deepStrictEqual(marks(), []);
+// Queued from a playlist already: refused the same way, and it is not the file.
+reset();
+scStemQueue.startRenderTracks(String(16 * STRIDE + 1));
+settle();
+swipe(folderRow(7));
+service();
+assert.deepStrictEqual(said, ['This song is in the Stems queue already.']);
 """)
 
     def test_a_song_that_has_its_stems_gets_the_playlists_question(self):

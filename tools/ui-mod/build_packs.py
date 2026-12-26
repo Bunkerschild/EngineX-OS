@@ -11252,6 +11252,7 @@ SERVICES_MAIN = """
 	// Our tracks are imported into the internal library (scStemImport).
 	function scStemQueued(track) {
 		const lib = "/data/AppDataUser/AIR Music Technology/Engine/Engine Library/"
+		if (typeof scStemJobs !== "undefined") scStemJobs.push(track)
 		// #592: a song handed over for a file of the Folder view can be a drive library's: named after that library's folder and, for an
 		// Engine DJ Desktop export, after its origin.
 		let id = Object.keys(scStemAsked).find(k => scStemAsked[k].pin && scReQueueMatches(scStemAsked[k].pin, track)) || ""
@@ -11282,6 +11283,7 @@ SERVICES_MAIN = """
 			scStemMark(Object.keys(scStemRows).filter(id => scStemRows[id] >= 1), "")
 			scStemDone = 0
 			scStemSize = 0
+			if (typeof scStemJobs !== "undefined") scStemJobs.length = 0
 		} else {
 			if (total === scStemSize) scStemFinished(total, left)
 			else if (total - left > scStemDone) scStemSteady.restart()
@@ -11296,6 +11298,8 @@ SERVICES_MAIN = """
 		}
 		console.warn("EngineX stems step=refused track=" + c.id + " queue=" + left + "/" + total)
 		scStemMark(scStemAsked[c.id] || [], "")
+		const pin = (scStemAsked[c.id] || {}).pin // #592: a tap in the Folder view shows no other sign of why
+		if (pin) scStemSay(scStemJobs.some(name => scReQueueMatches(pin, name)) ? "This song is in the Stems queue already." : "Engine could not read this file, so no Stems can be made for it.")
 		scStemClaim = null
 		scStemSend()
 	}
@@ -11386,6 +11390,7 @@ SERVICES_MAIN = """
 	// is answered here and only here, by its file: the row of the library of its drive (stems/track-id), brought in first when the file is in
 	// no library. Asked for a row that is touched, never for a row that is scrolled past; its marks go by the file too.
 	property var scStemFileKeys: ({}) // file path -> the key of its marks. Never the path: the marks are written to the journal.
+	property var scStemJobs: [] // the names Engine has given the jobs of the queue as it is: a song asked for twice is refused like a damaged file
 	property int scStemFileSeq: 0
 	// The list shows files of a drive. Also while songs are picked for a playlist: the view's own flag says no then, the list's controller yes.
 	function scFileList(list) { return !!list && !!(list.isFileSystemList || list.collectionController && list.collectionController.isCurrentCollectionFileSystem) }
