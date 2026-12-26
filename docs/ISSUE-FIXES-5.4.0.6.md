@@ -54,6 +54,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#583: `Deck Role` 1 and 2 in the two-deck view keep both layers** | `tools/ui-mod/build_packs.py` (`FOUR_DECK_ENTRIES`) | 1415 | 461e46cd9 | the reporter's two SC6000M with an X1850 |
 | **A song with a cover on a rekordbox stick is written into History (found beside discussion 567; our own fault since `v5.3.0.5-r2`)** | `tools/ui-mod/rekordbox_browse.h` | 1416 | 62f642224, 299a7fc6c | play three songs with artwork from a rekordbox stick for a minute each: all three are in History; nobody has reported it |
 | **An SC5000 / SC6000 announces itself on the network when its software can answer, so an X1800 / X1850 that is already on gets tempo and beats of a player that was started or restarted (#583; an official bug)** | `tools/ui-mod/engine_ui_hook.c` (`hook_sendmsg`, `QApplication::exec`; the four players), `tools/ui-mod/hook_features.h` (`link-ready`), `pkg/webui/hook_features.go`, `pkg/webui/index.html` | 1417 | 7781c6075, cb572f2ab, 8b45c63d1 | the owner of a real X1850 is asked to restart both players beside the running mixer |
+| **A temporary file of the streamed songs' list no longer stays behind after a power cut (found by ourselves)** | `pkg/deemixclient/fetch.go` | 1418 | 96880e236 | nobody has reported it |
 
 ## 1b. Deferred to the next update
 
