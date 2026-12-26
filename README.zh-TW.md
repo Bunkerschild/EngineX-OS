@@ -115,7 +115,7 @@ TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport 與 Apple Mus
 濾波旋鈕有 17 種 Color FX 可選，從 `Dub Echo`、`Space` 到 `Mobius Saw`，可以全域使用，也可以給每個按鍵各配一種。
 
 - Beat FX 清單裡多了六種 PX 效果：Spiral、Pitch Echo、Slip Roll、Dub Echo、Space 與 Jet Flanger。
-- 一體機的主輸出有自己的三段 `輸出 EQ`；SC LIVE 4 與 SC LIVE 2 的麥克風可加殘響或跟拍回聲。
+- 一體機的主輸出有自己的三段 `輸出 EQ`；SC LIVE 4、SC LIVE 2 與三款 Mixstream 的麥克風可加殘響或跟拍回聲。
 - Color FX、輸出 EQ 與麥克風效果預設關閉。
 
 **適用機型**：所有一體機；各效果的適用機型見下表 · [在指南中查看](https://enginexdj.com/?lang=t#fx)
@@ -312,7 +312,7 @@ TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport 與 Apple Mus
 | **SYSTEM ONE** | **2** | 2 | – | ● | 官方功能 | ● | – | 官方功能 | 官方功能 |
 | **SC LIVE 2** | – | 2 | – | ● | ● | ● | ● | ● | ● |
 | **PRIME 2<br>PRIME GO<br>PRIME GO+** | – | 2 | – | ● | ● | ● | ● | ● | – |
-| **Mixstream Pro<br>Mixstream Pro+<br>Mixstream Pro Go** | – | 2 | – | ● | ● | ● | – | ● | – |
+| **Mixstream Pro<br>Mixstream Pro+<br>Mixstream Pro Go** | – | 2 | – | ● | ● | ● | – | ● | ● |
 | **SC5000<br>SC5000M<br>SC6000<br>SC6000M** | – | 2+2 | 兩軌或四軌 | – | ● | – | – | – | – |
 
 <sub>DVS：PRIME 4、PRIME 4+ 與 PRIME 4 G2 的唱盤接 CH3 和 CH4；SC LIVE 4 與 SYSTEM ONE 的第一台接 AUX（碟軌 1），第二台接 MIC 1 和 MIC 2（碟軌 2）。2+2：自己的兩條碟軌，加上連線播放機的兩條。「LINE 通道」：連線的播放機或 CDJ 顯示在設為 LINE 的通道上。「官方功能」：由官方系統提供，EngineX 不更動。沒有列出 DVS 的機型，唱盤訊號到不了它們的軟體，所以那裡沒有這項設定。</sub>
