@@ -30391,7 +30391,8 @@ keep(); scLineKeepDrop(1, 'the DJ was quicker'); assert.equal(land(), 'kept', 't
         text = (REPO / "tools/ui-mod/build_packs.py").read_text(encoding="utf-8")
         self.assertEqual(4, text.count("root.scLoadMark ? root.scLoadMark("))
         self.assertEqual(1, text.count("root.scLoadMarkTap ? root.scLoadMarkTap("))
-        self.assertEqual(7, len(re.findall(r"(?:getProperty|scTr)\(\"/Client/Librarian/AddToDatabaseAndLoadToDeck", text)))
+        # 8: the Folder view's import for Stems (#592) is one more that touches no deck.
+        self.assertEqual(8, len(re.findall(r"(?:getProperty|scTr)\(\"/Client/Librarian/AddToDatabaseAndLoadToDeck", text)))
 
 
 class AnalyzerChoiceDeckTest(unittest.TestCase):

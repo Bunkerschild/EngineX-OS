@@ -11419,8 +11419,9 @@ SERVICES_MAIN = """
 			// In no library: into the library of its drive, as a LOAD from the Folder view brings it, without touching a deck (scStemImport).
 			root.scStemTurn(key, function() {
 				Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck1").translator.url = root.scLineKeepUrl(path) + "#enginex-import-only=" + (++root.scStemImportSeq)
-				scStemImport.file = path
-				scStemImport.rows = [key]
+				const rows = [key]
+				rows.file = path // what makes it a file's import (scStemImport)
+				scStemImport.rows = rows
 				root.scStemMark(scStemImport.rows, "wait")
 				scStemImport.path = path
 				scStemImport.tries = 40
@@ -11567,7 +11568,6 @@ SERVICES_MAIN = """
 				// intercepts loadTrackToDeck when the fragment starts with "enginex-import-only",
 				// so the track enters m.db without touching any deck or refreshing the UI.
 				Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck1").translator.url = url + "#enginex-import-only=" + (++root.scStemImportSeq)
-				scStemImport.file = ""
 				scStemImport.rows = rows
 				root.scStemMark(scStemImport.rows, "wait")
 				scStemImport.url = url
@@ -12538,20 +12538,21 @@ SERVICES_MAIN = """
 		property int answer: 0 // HTTP status of the last look-up that answered, 0 for none
 		property var looking: null // {x: request, path: its file}
 		property var trackIds: null
-		property var rows: [] // the gateway ids of the rows this import is for (root.scStemRows)
-		property string file: "" // the file of a Folder view row (scStemFile), "" for a streamed track
-		property var last: null // the library's last answer about that file
+		// The gateway ids of the rows this import is for (root.scStemRows). For a row of the Folder view (scStemFile): its mark's key, with
+		// rows.file its file and rows.last the library's last answer about it.
+		property var rows: []
 		interval: 250; repeat: true
-		function render(id, row) {
+		function render(id) {
 			if (!running) return // a slower reply after the render already started
 			console.warn("EngineX stems step=imported id=" + rows[0] + " track=" + id)
-			if (file) root.scStemFileSong(file, rows[0], row)
+			if (rows.file) root.scStemFileSong(rows.file, rows[0], rows.last)
 			else root.scStemHand(id, rows)
 			stop()
 		}
 		onTriggered: {
 			if (tries <= 0) console.warn("EngineX stems step=import-failed id=" + rows[0] + " lookup=" + answer)
-			if (tries-- <= 0) { if (file) root.scStemFileNo(rows[0], last); else root.scStemMark(rows, ""); stop(); return } // Engine did not import the file
+			if (tries <= 0 && rows.file) { root.scStemFileNo(rows[0], rows.last); stop(); return } // Engine did not take the file
+			if (tries-- <= 0) { root.scStemMark(rows, ""); stop(); return } // Engine did not import the file
 			// One look-up at a time: the library can be busy for longer than a tick, and they would wait in a row for it.
 			if (looking && looking.path === path && looking.x.readyState > 0 && looking.x.readyState < 4) return
 			const x = new XMLHttpRequest(), asked = path // one about the last file must not count for the next
@@ -12562,11 +12563,11 @@ SERVICES_MAIN = """
 				answer = x.status
 				if (x.status === 200) {
 					const r = JSON.parse(x.responseText)
-					last = r
-					if (r.trackId > 0) render(r.trackId, r)
+					rows.last = r
+					if (r.trackId > 0) render(r.trackId)
 					return
 				}
-				if (file) return // the scan below reads the list on the screen, not the drive's library
+				if (rows.file) return // the scan below reads the list on the screen, not the drive's library
 				if (!trackIds) trackIds = Array.from({ length: 2000 }, (_, i) => i + 1)
 				const lines = (Planck.librarianController.collectionController.getTrackUrisFromUniversalIds(trackIds) || "").split("\\n")
 				const hit = lines.find(l => l.indexOf(encodeURI(path.replace("/data/", "/")).replace(/#/g, "%23").replace(/\\?/g, "%3F") + "?") >= 0)
@@ -26185,7 +26186,7 @@ def edits(dev: bool):
     out.setdefault(v + "BrowseView/Components/TrackList.qml", []).extend([(
         "\t\t\t\treadonly property int stemState: modelData.stems || 0\n"
         "\t\t\t\treadonly property real stemsRenderProgress: modelData.stemsRenderProgress || 0.0\n",
-        '\t\t\t\treadonly property string scStem: (typeof root !== "undefined" && root && (root.scStemTotal === undefined || root.scStemTotal > 0 || root.scStemMarked) && root.scStemState) ? root.scStemState(root.scFileList && root.scFileList(trackList) ? absolutePath : modelData.trackId) : ""\n'
+        '\t\t\t\treadonly property string scStem: (typeof root !== "undefined" && root && (root.scStemTotal === undefined || root.scStemTotal > 0 || root.scStemMarked) && root.scStemState) ? (root.scFileList && root.scFileList(trackList) ? root.scStemState(absolutePath) : root.scStemState(modelData.trackId)) : ""\n'
         '\t\t\t\treadonly property int stemState: scStem === "render" ? 2 : scStem === "wait" ? 1 : (modelData.stems || 0) || (typeof root !== "undefined" && root && root.scStemMade && !isStreamingTrack && root.scStemByComputer(modelData.trackId) ? 3 : 0)\n'
         '\t\t\t\treadonly property real stemsRenderProgress: scStem === "render" ? Math.max(root.scStemOwn, 0.001) : (modelData.stemsRenderProgress || 0.0)\n'
         # #513: a streamed row whose Stems exist shows the icon and what made them. Only that: Engine has no Stems for the row itself, so everything else of it stays.

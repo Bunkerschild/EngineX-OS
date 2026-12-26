@@ -147,7 +147,7 @@ const root = new Proxy({scPerfBlocksOptional: false, scScope: '', scTidalLoggedI
     },
 });
 const scStemImport = {
-    url: '', path: '', tries: 0, answer: 0, looking: null, trackIds: null, rows: [], file: '', last: null, running: false,
+    url: '', path: '', tries: 0, answer: 0, looking: null, trackIds: null, rows: [], running: false,
     restart() { this.running = true; }, stop() { this.running = false; Qt.callLater(scStemTurnNext); },
 };
 const trackList = {isFileSystemList: true, collectionController: {isCurrentCollectionFileSystem: true}};
@@ -280,7 +280,7 @@ assert.strictEqual(scStemSrcTag(STRIDE + 7), '');
 
     def test_the_folder_rows_marks_go_by_the_file(self):
         row = "".join(new for _, new in edits()["Skins/Embedded/Views/BrowseView/Components/TrackList.qml"])
-        self.assertIn("root.scStemState(root.scFileList && root.scFileList(trackList) ? absolutePath : modelData.trackId)", row)
+        self.assertIn("(root.scFileList && root.scFileList(trackList) ? root.scStemState(absolutePath) : root.scStemState(modelData.trackId))", row)
 
 
 if __name__ == "__main__":
