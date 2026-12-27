@@ -227,6 +227,8 @@ rekordbox-unwind-armhf arm32 sh tools/ui-mod/test_rekordbox_unwind.sh
 shadow-analysis any gcc -O2 -Wall -Wextra -Werror -fsanitize=address,undefined tools/ui-mod/test_shadow_analysis.c -lsqlite3 -lpthread -o $O && $O
 # #470: the statements for a copy with Stems, on Engine's own connection
 stems-carry any gcc -O2 -Wall -Wextra -Werror -fsanitize=address,undefined tools/ui-mod/test_stems_carry.c -lsqlite3 -lpthread -o $O && $O
+stems-carry-hook arm gcc -std=gnu11 -O2 -Wall -Wextra -o $O tools/ui-mod/test_stems_carry_hook.c -lsqlite3 -ldl -lpthread && $O
+stems-carry-hook-armhf arm32 $A32 -std=gnu11 -O2 -Wall -Wextra -o $O tools/ui-mod/test_stems_carry_hook.c $SQLITE32 -ldl -lpthread -lm && $O
 shadow-master-armhf arm32 $A32 -O2 tools/ui-mod/test_shadow_master.c $LIBS -o $O && $O $ENGINE_GEN1
 layer-colours-armhf arm32 $A32 -O2 tools/ui-mod/test_layer_colours.c $LIBS -o $O && $O $ENGINE_GEN1
 announce-ready-armhf arm32 $A32 -O2 -Wall -Wextra tools/ui-mod/test_announce_ready.c $LIBS -o $O && $O

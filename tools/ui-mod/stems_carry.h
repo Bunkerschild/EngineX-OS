@@ -160,4 +160,27 @@ static const char *sc_stems_carry_fill(const struct sc_rbx_sqlite *q, void *db, 
     return "filled";
 }
 
+static int sc_stems_carry_id(void *arg, int n, char **v, char **names) {
+    (void)names;
+    if (n == 1 && v[0]) *(long long *)arg = atoll(v[0]);
+    return 0;
+}
+
+/* The number of db's row at path (n bytes of it, n < 0: all), 0 when there is none. Engine reads a row by its path before
+ * it reads it by its number, the deck's loader on a connection of its own: the row is filled at that read already, or the
+ * loader can see it empty, and Engine analyses it and saves its own grid over the DJ's. */
+static long long sc_stems_carry_at(const struct sc_rbx_sqlite *q, void *db, const char *path, int n) {
+    static const char head[] = "SELECT id FROM Track WHERE path='";
+    char query[sizeof head + 2 * 1024 + 2], *out = query + sprintf(query, "%s", head);
+    const size_t len = n < 0 ? strlen(path) : strnlen(path, (size_t)n);
+    if (!len || len >= 1024) return 0;
+    for (size_t i = 0; i < len; i++) {
+        if (path[i] == '\'') *out++ = '\'';
+        *out++ = path[i];
+    }
+    strcpy(out, "'");
+    long long id = 0;
+    return q->exec(db, query, sc_stems_carry_id, &id, NULL) ? 0 : id;
+}
+
 #endif

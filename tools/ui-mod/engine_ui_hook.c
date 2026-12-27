@@ -17228,6 +17228,21 @@ static void rbs_fill_path(void *db, const char *main, const char *path, int n) {
     if (result) fprintf(stderr, "engine-ui-hook: rekordbox stage for track %lld: %s\n", track, result);
 }
 
+static void stems_carry_fill(void *db, long long track) {
+    analysis_filling = 1;
+    const char *result = sc_stems_carry_fill(&rbx_sqlite, db, track);
+    analysis_filling = 0;
+    if (result) fprintf(stderr, "engine-ui-hook: stems cues for track %lld: %s\n", track, result);
+}
+
+// #470: the same at a read of the row by its path, which comes first.
+static void stems_carry_fill_path(void *db, const char *path, int n) {
+    analysis_filling = 1;
+    const long long track = sc_stems_carry_at(&rbx_sqlite, db, path, n);
+    analysis_filling = 0;
+    if (track) stems_carry_fill(db, track);
+}
+
 static int rbx_bind_text(void *stmt, int i, const char *text, int n, void (*dtor)(void *)) {
     if ((i == 1 || i == 2) && text && n && *text && !analysis_filling && stmt && sc_rbs_enabled) {
         const char *sql = rbx_statement_sql(stmt);
@@ -17239,6 +17254,7 @@ static int rbx_bind_text(void *stmt, int i, const char *text, int n, void (*dtor
                 const int max_i = sc_rbs_path_bound(s);
                 if (max_i && i <= max_i && rbx_thread_ok()) {
                     void *db = rbx_statement_db(stmt);
+                    if (db && sc_stems_carry_waits()) stems_carry_fill_path(db, text, n); // #470
                     const char *drive = db ? sc_rbs_drive(&rbx_sqlite, db) : NULL;
                     if (drive) rbs_fill_path(db, drive, text, n);
                 }
@@ -17485,13 +17501,6 @@ static void shadow_fill(void *db, long long id);
 #endif
 
 // #470: the statements stream-sync left for the copy with Stems a deck is about to read (stems_carry.h).
-static void stems_carry_fill(void *db, long long track) {
-    analysis_filling = 1;
-    const char *result = sc_stems_carry_fill(&rbx_sqlite, db, track);
-    analysis_filling = 0;
-    if (result) fprintf(stderr, "engine-ui-hook: stems cues for track %lld: %s\n", track, result);
-}
-
 static void rbx_fill(void *db, long long track, const char *sql, int n) {
     long long id = 0;
     analysis_filling = 1;
