@@ -17,6 +17,7 @@ Cases (all by default, in this order; each can run alone):
              has, and one under an old number that is another song on this deck, say so, and nothing else loads
   delete     (only when named) Delete Stems on a held streamed song: the button, the question, the refusals while a deck holds it, what
              is left afterwards, Stems made again, and the same from the Web Console
+  deletelists (only when named) the button on a search result and in the Prepare list, and a delete from the Prepare list
   twins      (only when named) two drives hold rows of two players under the same old numbers: this deck's own rows on CARD, the other
              player's on STICK. Own one first and other one first, on two decks: an own row plays its song, the other says where it is from
 --js runs one expression in the probe and prints its value.
@@ -880,7 +881,54 @@ def case_delete():
     delete_from_console("Charted Track")
 
 
-CASES = {"gain": case_gain, "rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted, "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins, "soak": case_soak, "delete": case_delete}
+def held_button(name, where):
+    v = hold(name)
+    ok = bool(v and v["button"])
+    shot("%s-held-%s" % (a.board, where.split()[0].lower()))
+    check(ok, "lists: %s: Delete Stems on the held song" % where, v)
+    close_screen()
+    return ok
+
+
+def case_deletelists():
+    """#545: the button in the other lists a streamed song stands in: a search and the Prepare list, and a delete from there."""
+    open_service("tidal")
+    if not check(open_list("Mock Set", "Plain Track"), "lists: TIDAL's playlist opens"):
+        return
+    if not marked("Plain Track"):
+        rendered("Plain Track", stems("Plain Track"))
+    check(until(lambda: marked("Plain Track"), bool, 60), "lists: Plain Track has its Stems")
+    check(tap_action("Plain Track", "Prepare"), "lists: Plain Track goes to the Prepare list")
+    time.sleep(2)
+    js("(Planck.getProperty('/Client/Librarian/Collections').translator.string = CollectionNameStreamingSearch, 1)")
+    js("(Planck.getProperty('/Client/Librarian/Search').translator.string = 'Plain', 1)")
+    if until(lambda: js("!!row('Plain Track')"), bool, 20):
+        check(until(lambda: marked("Plain Track"), bool, 30), "lists: a search result of it has the icon")
+        held_button("Plain Track", "search result")
+    else:
+        say("INFO", "lists: no search results in this run", js("rows()")["collection"])
+    js("(Planck.getProperty('/Client/Librarian/Search').translator.string = '', 1)")
+    open_service("tidal")
+    js("(Planck.getProperty('/Client/Librarian/Collections').translator.string = CollectionNamePreparelist, 1)")
+    if not check(until(lambda: js("!!row('Plain Track')"), bool, 20), "lists: the Prepare list has it", js("rows()")):
+        return
+    check(until(lambda: marked("Plain Track"), bool, 30), "lists: with the icon")
+    if not held_button("Plain Track", "Prepare list"):
+        return
+    files, lists = stems_files(), stems_lists()
+    hold("Plain Track")
+    tap_delete()
+    check(answer("Delete Stems"), "lists: Prepare list: asked and answered")
+    gone = until(stems_files, lambda f: len(f) == len(files) - 1, 40)
+    now = until(stems_lists, lambda v: not any(t == "Plain Track" for _, t in v), 30)
+    check(len(gone) == len(files) - 1 and not any(t == "Plain Track" for _, t in now), "lists: Prepare list: the Stems are gone", [files, gone, lists, now])
+    clear()
+    close_screen()
+    check(until(lambda: marked("Plain Track"), lambda v: not v, 30) is False, "lists: Prepare list: and the icon")
+    shot("%s-prepare-after" % a.board)
+
+
+CASES = {"gain": case_gain, "rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted, "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins, "soak": case_soak, "delete": case_delete, "deletelists": case_deletelists}
 for name in a.cases:
     if name not in CASES:
         sys.exit("unknown case " + name)
@@ -895,7 +943,7 @@ try:
     if check(open_list("Mock Set", "Plain Track"), "TIDAL's playlist opens"):
         for r in js("rows()")["rows"]:
             say("INFO", "row", [r["song"], r["artist"], r["length"], r["uri"]])
-        for name in a.cases or [n for n in CASES if n not in ("twins", "soak", "gain", "delete")]:
+        for name in a.cases or [n for n in CASES if n not in ("twins", "soak", "gain", "delete", "deletelists")]:
             CASES[name]()
     stray = [r for r in asked() if r["auth"] == "other"]
     check(not stray, "every request to TIDAL carried the DJ's own login or none", stray[:3])
