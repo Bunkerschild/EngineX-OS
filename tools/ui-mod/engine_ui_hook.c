@@ -11704,7 +11704,10 @@ static int hook_keylock_curve(int kind, float step, void *core, float *const *in
         // It counts whole samples from the label's whole one; the part between two is that of the sample it gave last, which the label only learns at a step.
         const double label = SONG_FIELD(sound, SOUND_LABEL, double), last = SONG_FIELD(k->grid.reader, READER_LAST, double);
         const double place = (double)(int64_t)label + (last - (double)(int64_t)last) + SONG_FIELD(sound, SOUND_COUNT, int) - SONG_FIELD(sound, SOUND_SKIP, int);
-        if (own == 0) ahead = (place - sc_grid_frame(&k->grid, -sc_curve_next(k, n)) * stretch) * (double)step;
+        // A deck that a record drives is caught up by its last blocks alone, as before the turns: two such decks are never the same sound anyway, and the straight line through the whole
+        // song wants a tempo that stands, which a record does not give (in the running Engine such a deck ended up to 0.4 ms from its place with that line, 0.1 without). Its lengths take
+        // turns all the same, so it is in its key.
+        if (own == 0 || dvs_read_of(k->grid.reader)) ahead = (place - sc_grid_frame(&k->grid, -sc_curve_next(k, n)) * stretch) * (double)step;
         // What was made stands at whole samples from the song's beginning on, and the places go through it in one straight line, the same one for every deck. That reckons the whole song
         // with one stretch, so only when the library runs at the one that Engine counts the place in. While Engine corrects the place (after a step of the tempo, for some tenths of a
         // second) it does not, a thousandth of difference is hundreds of samples a few seconds into a song, and ours would run off and come back as a second movement: they stay.
