@@ -84,6 +84,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#579: the list of streamed songs for a CDJ is made anew when only their number changed** | `pkg/webui/cdj_streams.go` (`stampOf`) | 1448 | 9ecc225f5 | - |
 | **#506: a known record is not called "not recognised" for a moment without a place** | `pkg/webui/index.html`, `pkg/webui/console_dvs_status_test.go` | 1449 | f2cd94936 | ArthurEschner (PRIME 4) |
 | **The log line about a gap in the sound says at which clock the processor ran** | `tools/ui-mod/sound_gap.h`, `tools/ui-mod/engine_ui_hook.c` | 1450 | 63ecd5cd3 | the next log of a unit with a gap |
+| **A slow rekordbox stick in the other player: its rows have as long as those of a stick in this player** | `pkg/webui/rekordbox_link_ondemand.go`, `tools/ui-mod/rekordbox_stage.h` | 1451 | 4d8796f51 | the maintainer's two linked SC5000 |
 
 ## 1b. Deferred to the next update
 
