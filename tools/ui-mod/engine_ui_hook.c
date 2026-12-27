@@ -11705,7 +11705,10 @@ static int hook_keylock_curve(int kind, float step, void *core, float *const *in
         const double label = SONG_FIELD(sound, SOUND_LABEL, double), last = SONG_FIELD(k->grid.reader, READER_LAST, double);
         const double place = (double)(int64_t)label + (last - (double)(int64_t)last) + SONG_FIELD(sound, SOUND_COUNT, int) - SONG_FIELD(sound, SOUND_SKIP, int);
         if (own == 0) ahead = (place - sc_grid_frame(&k->grid, -sc_curve_next(k, n)) * stretch) * (double)step;
-        else { // what was made stands at whole samples from the song's beginning on, and the places go through it in one straight line, the same one for every deck
+        // What was made stands at whole samples from the song's beginning on, and the places go through it in one straight line, the same one for every deck. That reckons the whole song
+        // with one stretch, so only when the library runs at the one that Engine counts the place in. While Engine corrects the place (after a step of the tempo, for some tenths of a
+        // second) it does not, a thousandth of difference is hundreds of samples a few seconds into a song, and ours would run off and come back as a second movement: they stay.
+        else if ((float)stretch == k->stretch) {
             const double x = k->turns.was, block = k->grid.block, end = (k->grid.begun + k->grid.fed) / block, made = sc_turns_made(k->turns.number + 1, x);
             ahead = own * place - made - (end - k->turns.number - 1) * x + k->grid.tail * x / block + 4 * block + 1 - sc_curve_next(k, n);
             k->turns.rest = k->aside + ahead - sc_turns_wander(k->turns.number, x);

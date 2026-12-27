@@ -643,6 +643,35 @@ static void beyond_the_key(const char *name) {
     printf("%s, keys from 0.25 to 4 while the tempo moves: what is added to the library's places stays within %.2f samples\n", name, most);
 }
 
+/* After a step of the tempo Engine corrects the place for some tenths of a second: the library then runs at another stretch than the one Engine counts in. What is added to the library's
+ * places must not be moved by that: it stays within what the turns and Engine's own five samples of patience ask for, also far into a song, where a thousandth of a stretch is much. */
+static void after_a_step(const char *name) {
+    static struct deck d;
+    double most = 0;
+    song_rate = 44100;
+    song_of_noise();
+    for (unsigned k = 0; k < 8; k++) {
+        const double step = (const double[]){2, -2, 0.5, -0.5}[k / 2], unit = k % 2 ? 48000 : 44100;
+        sfx_ticks += 1000;
+        make(&d, unit, 1);
+        tempo(&d, 0);
+        begin(&d, 600000.25);
+        const struct sc_curve *c = keylock_of(keylock_core(SET(d.reader, READER_STRETCHER, void *)));
+        assert(c);
+        double here = 0;
+        for (int i = 0; i < (int)unit * 5 / 2; i++) {
+            if (i == (int)unit) tempo(&d, step);
+            ((void (*)(double, void *))slot(d.reader, 3))(d.speed, d.reader); /* Engine names the speed before every sample */
+            const float v = next(&d);
+            assert(isfinite(v) && fabsf(v) < 4);
+            if (i > (int)unit && i % 64 == 0) here = fmax(here, fabs(c->aside));
+        }
+        printf("%s, %.0f Hz, a step of %+g %%: what is added to the library's places goes to %.2f samples at the most\n", name, unit, step, here);
+        most = fmax(most, here);
+    }
+    assert(most < 16);
+}
+
 /* Right below 0 the official stretcher takes every block whole, too: nothing for two decks to be strangers in (hook_keylock_stretch). */
 static int as_it_is(double tempo) { return tempo <= 0 && tempo > -0.195; }
 
@@ -704,7 +733,7 @@ static void check(const char *path) {
             song_sound_poll();
             assert(song_plays && keylock_rooms);
         }
-        if (stage == 1) all_rates(b->name), to_and_fro(), beyond_the_key(b->name);
+        if (stage == 1) all_rates(b->name), to_and_fro(), beyond_the_key(b->name), after_a_step(b->name);
         if (stage < 2) minutes(stage, b->name);
         for (unsigned i = 0; i < PLANS && !getenv("RATES_ONLY"); i++) {
             const struct plan *p = &plans[i];
