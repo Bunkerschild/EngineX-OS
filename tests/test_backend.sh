@@ -12,6 +12,7 @@ if [[ -z ${ENGINEX_OUTER_MNTNS:-} || $(readlink /proc/self/ns/mnt) == "$ENGINEX_
 fi
 repo=$(cd "$(dirname "$0")/.." && pwd)
 ip link set lo up
+[[ -d /data ]] || mkdir /data # a place to mount on: a test machine has the folder only once another test has made it
 mount -t tmpfs tmpfs /data
 cp -a /etc/alternatives /data/alternatives
 for directory in /etc /var/lib /usr/local/bin /opt; do
