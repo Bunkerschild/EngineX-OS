@@ -565,7 +565,7 @@ const s = u.speeds; assert.ok(s.length > 300)
 for (let i = 1; i < s.length; i++) assert.ok(Math.abs(s[i][2] - s[i - 1][2]) * 16 < 0.05, "a step of " + Math.abs(s[i][2] - s[i - 1][2]) * 16 + " %")
 assert.ok(s[s.length - 1][0] - s[0][0] > 31000 && s[s.length - 1][0] - s[0][0] < 33000, "16 bars at 120")
 // a hand on the pitch fader takes the tempo
-for (const bars of [4, 8, 16]) for (const own of [126, 113]) { // the DJ's choice, for two songs that are far apart: so many bars of the song that is heard
+for (const bars of [2, 4, 8, 16]) for (const own of [126, 113]) { // the DJ's choice, for two songs that are far apart: so many bars of the song that is heard
   const y = make({list: [song(1, 120, 80000), song(2, own, 200000), song(3, 118, 90000)]}); y.root.scAutoMixReturnBars = bars; y.begin(1, 0)
   y.until(x => x.root.scAm.glide && x.root.scAm.glide.from >= 0); y.speeds = []
   const at = y.starts[0][1]; let beats = 0, was = y.now, tempo = y.bpm(at)
@@ -578,6 +578,20 @@ assert.equal(v.deck[e].speed, 0.7); assert.equal(v.root.scAm.glide, null)
 // not wanted: the tempo of the transition stays
 const w = make({list}); w.root.scAutoMixReturn = false; w.begin(1, 0); w.until(x => x.starts.length === 1); w.run(40000)
 assert.ok(Math.abs(w.bpm(w.starts[0][1]) - 120) < 0.01)
+""")
+
+    def test_back_to_own_bpm_on_auto_takes_as_long_as_it_is_far(self):
+        # #578: 4 bars for each BPM of difference, never fewer than 8 and never more than 64.
+        self.sim("""
+for (const [own, range, bars] of [[120.5, 8, 8], [122, 8, 8], [123, 8, 12], [126, 8, 24], [113, 8, 28], [150, 50, 64], [97, 50, 64]]) {
+  const u = make({range, list: [song(1, 120, 200000), song(2, own, 400000), song(3, 118, 90000)]}); u.root.scAutoMixReturnBars = u.root.scAmBackBars("auto"); u.begin(1, 0)
+  u.until(x => x.root.scAm.glide && x.root.scAm.glide.from >= 0); const at = u.starts[0][1]; let beats = 0, was = u.now, tempo = u.bpm(at)
+  assert.ok(Math.abs(tempo - 120) < 0.01, own + " comes in at 120, not " + tempo)
+  u.until(x => { beats += (x.now - was) * (tempo + x.bpm(at)) / 2 / 60000; was = x.now; tempo = x.bpm(at); return !x.root.scAm.glide })
+  assert.ok(Math.abs(beats / 4 - bars) < bars * 0.01 + 0.06, own + ": " + bars + " bars were " + beats / 4); assert.equal(u.deck[at].speed, 0.5)
+}
+const r = make({list: []}).root
+assert.deepEqual(["auto", "2", 4, "8", "16", "3", "", undefined, "Auto", 0].map(v => r.scAmBackBars(v)), [0, 2, 4, 8, 16, 16, 16, 16, 16, 16])
 """)
 
     def test_a_sync_the_dj_has_lit_stays_lit_and_the_tempo_goes_back_all_the_same(self):
@@ -734,7 +748,7 @@ root.scAmKeepSpeed = 2; scRestoreBpmOnUnsync = false; scUnsyncRestoreBpm(2); ass
             row = page[page.index('text: "%s"' % text):]
             self.assertEqual(re.search(r"visible: (.*)", row).group(1), shown, text)
         words = {ln.split("\t")[0]: ln.rstrip("\n").split("\t") for ln in (HERE.parent / "ui-mod/i18n.tsv").read_text(encoding="utf-8").splitlines()}
-        for text in ["Continue", "Auto Mix", "Off", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "Auto Mix in Time", "Auto Mix Length", "Back to Own BPM"] + \
+        for text in ["Continue", "Auto Mix", "Off", "Auto", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "Auto Mix in Time", "Auto Mix Length", "Back to Own BPM"] + \
                 re.findall(r'"((?:Automix DJ|The next song)[^"]+)"', page):
             self.assertEqual(len([w for w in words.get(text, []) if w]), 4, text)
 

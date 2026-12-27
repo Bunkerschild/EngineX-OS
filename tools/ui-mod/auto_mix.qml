@@ -1,5 +1,5 @@
 	// Auto Mix (#578): a second choice beside the official Continue, off by default. With Continue alone the next song of the list starts on the same
-	// deck when the last one has ended. With Auto Mix it comes in on a free deck while the last one ends, over 2, 4 or 8 bars, in time with it or not.
+	// deck when the last one has ended. With Auto Mix it comes in on a free deck while the last one ends, over 2, 4, 8 or 16 bars, in time with it or not.
 	//
 	// Continue stays switched on under it and is the safety net: as long as no transition runs, the unit does what it does without us, and whatever is
 	// missing (no free deck, no next song, a stream that does not come, a hook that does not answer) ends there.
@@ -19,7 +19,11 @@
 	property bool scAutoMixSync: true
 	property int scAutoMixBars: 4
 	property bool scAutoMixReturn: true
-	property int scAutoMixReturnBars: 16
+	property int scAutoMixReturnBars: 16 // 0: Auto
+	// The choice as it is written (settings.conf, the status): "auto", 2, 4, 8 or 16 bars; anything else is 16.
+	function scAmBackBars(v) { return String(v) === "auto" ? 0 : [2, 4, 8, 16].indexOf(Number(v)) >= 0 ? Number(v) : 16 }
+	// How long the way back is for a song that plays at bpm and is own by itself. Auto: 4 bars for each BPM between them, never less than 8 nor more than 64.
+	function scAmBackOver(bpm, own) { return scAutoMixReturnBars || Math.max(8, Math.min(64, 4 * Math.abs(bpm - own))) }
 	property bool scAutoMixMod: false // the Mod is on (stream-sync)
 	readonly property bool scAutoMixOn: scAutoMix && !scAutoMixMod && !!scAmContinue && scAmContinue.state && !scOff("stems") // the gain sits in the Stems reader
 	readonly property var scAmContinue: { const p = Planck.getProperty("/Client/Preferences/Profile/Application/AutoPlay"); return p ? p.translator : null }
@@ -583,7 +587,7 @@
 		if (scAmPitch[d] && speed) scAmPitch[d].now = speed.value
 		if (scAm.unsync) { scAmKeepSpeed = d; scAm.unsync = false; scPress("/Engine/Deck" + d + "/UnSync") }
 		scAmOver("")
-		if (inTime && scAutoMixReturn) scAm.glide = {deck: d, song: b.song, at: now + 1000, ms: scAutoMixReturnBars * 4 * 60000 / Math.max(60, (b.bpm + (b.own || b.bpm)) / 2), from: -1, wrote: -1} // the tempo moves evenly: its middle counts the bars
+		if (inTime && scAutoMixReturn) scAm.glide = {deck: d, song: b.song, at: now + 1000, ms: scAmBackOver(b.bpm, b.own || b.bpm) * 4 * 60000 / Math.max(60, (b.bpm + (b.own || b.bpm)) / 2), from: -1, wrote: -1} // the tempo moves evenly: its middle counts the bars
 	}
 	function scAmLetGo(why) {
 		scAmFull([scAm.out, scAm.into])
@@ -594,7 +598,7 @@
 		scAm.glide = null; scAm.unsync = false
 		scAmOver(why)
 	}
-	// Back to the song's own tempo over 4, 8 or 16 bars, in steps nobody hears. Ends where a hand takes the tempo.
+	// Back to the song's own tempo over 2 to 64 bars, in steps nobody hears. Ends where a hand takes the tempo.
 	function scAmGlide(looks, now) {
 		const g = scAm.glide, b = looks[g.deck], speed = root.scTr("/Engine/Deck" + g.deck + "/Speed")
 		if (!b || !speed || b.song !== g.song || !b.plays) { scAm.glide = null; return }

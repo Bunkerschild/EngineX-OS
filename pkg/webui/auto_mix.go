@@ -30,8 +30,10 @@ import (
 // The idea of taking the place from beat grid and waveform is that of Automix DJ by Loris Linic (GPL-3.0-or-later), the community Mod for the PRIME GO.
 
 var (
-	uiAutoMixBars       = []string{"2", "4", "8"}
-	uiAutoMixReturnBars = []string{"4", "8", "16"}
+	uiAutoMixBars = []string{"2", "4", "8", "16"}
+	// "auto": 4 bars for each BPM that the song has to go back, 8 to 64 (scAmBackBars in auto_mix.qml). An older version does not know the word and
+	// goes on with its 16.
+	uiAutoMixReturnBars = []string{"auto", "2", "4", "8", "16"}
 )
 
 // autoMixText is its part of settings.conf: only what differs from the defaults (off; in time, 4 bars, back to the song's own BPM over 16).

@@ -607,7 +607,7 @@ type uiSettings struct {
 	// (mic_echo_beats=, engine_ui_hook.c); "off" (the default) is the speed chosen on the unit.
 	MicEchoBeats string `json:"micEchoBeats"`
 	// AutoMix (#578, auto_mix.go): while the official Continue is on, the next song comes in on a free deck before the last one has ended. In time with
-	// it or not, over 2, 4 or 8 bars, and back to its own BPM afterwards, over 4, 8 or 16 bars, or not. auto_mix=1,
+	// it or not, over 2, 4, 8 or 16 bars, and back to its own BPM afterwards, over 2, 4, 8 or 16 bars or by how far it is (auto), or not. auto_mix=1,
 	// auto_mix_sync=0, auto_mix_bars=, auto_mix_return=0, auto_mix_return_bars=.
 	AutoMix           bool   `json:"autoMix"`
 	AutoMixSync       bool   `json:"autoMixSync"`

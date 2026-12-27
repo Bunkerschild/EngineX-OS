@@ -347,8 +347,8 @@ body:not(.home) .nav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:f
   <div class="setting"><div class="txt"><b data-i18n="tGlideRate"></b><span class="sub" data-i18n="sGlideRate"></span></div><select id="glideRate" data-i18n-aria="tGlideRate"><option value="0.5">0.5 BPM</option><option value="1">1 BPM</option><option value="2">2 BPM</option><option value="5">5 BPM</option><option value="10">10 BPM</option><option value="15">15 BPM</option></select></div>
   <div class="setting" data-automix="main"><div class="txt"><b data-i18n="autoMix"></b><span class="sub" data-i18n="autoMixHint"></span></div><select id="autoMix" data-i18n-aria="autoMix"><option value="0" data-i18n="trackGainOff"></option><option value="1" data-i18n="autoMixOn"></option></select></div>
   <div class="setting" data-automix="sync" hidden><div class="txt"><b data-i18n="autoMixSync"></b></div><select id="autoMixSync" data-i18n-aria="autoMixSync"><option value="0" data-i18n="trackGainOff"></option><option value="1" data-i18n="autoMixOn"></option></select></div>
-  <div class="setting" data-automix="bars" hidden><div class="txt"><b data-i18n="autoMixBars"></b></div><select id="autoMixBars" data-i18n-aria="autoMixBars"><option>2</option><option>4</option><option>8</option></select></div>
-  <div class="setting" data-automix="back" hidden><div class="txt"><b data-i18n="autoMixReturn"></b></div><select id="autoMixReturn" data-i18n-aria="autoMixReturn"><option value="0" data-i18n="trackGainOff"></option><option value="4" data-i18n="autoMixBack4"></option><option value="8" data-i18n="autoMixBack8"></option><option value="16" data-i18n="autoMixBack16"></option></select></div>
+  <div class="setting" data-automix="bars" hidden><div class="txt"><b data-i18n="autoMixBars"></b></div><select id="autoMixBars" data-i18n-aria="autoMixBars"><option>2</option><option>4</option><option>8</option><option>16</option></select></div>
+  <div class="setting" data-automix="back" hidden><div class="txt"><b data-i18n="autoMixReturn"></b></div><select id="autoMixReturn" data-i18n-aria="autoMixReturn"><option value="0" data-i18n="trackGainOff"></option><option value="auto" data-i18n="autoMixBackAuto"></option><option value="2" data-i18n="autoMixBack2"></option><option value="4" data-i18n="autoMixBack4"></option><option value="8" data-i18n="autoMixBack8"></option><option value="16" data-i18n="autoMixBack16"></option></select></div>
   <div class="setting"><div class="txt"><b data-i18n="tJogInvertLeft"></b><span class="sub" data-i18n="sJogInvert"></span></div><label class="sw"><input type="checkbox" data-toggle="jogInvertLeft"><span></span></label></div>
   <div class="setting"><div class="txt"><b data-i18n="tJogInvertRight"></b><span class="sub" data-i18n="sJogInvert"></span></div><label class="sw"><input type="checkbox" data-toggle="jogInvertRight"><span></span></label></div>
   <div class="setting"><div class="txt"><b data-i18n="tJogNudgeCurve"></b><span class="sub" data-i18n="sJogNudgeCurve"></span></div><select id="jogNudgeCurve" data-i18n-aria="tJogNudgeCurve"><option value="stock" data-i18n="jogCurveStock"></option><option value="cdj">CDJ</option></select></div>
@@ -783,6 +783,8 @@ autoMixHint:['The next song of the list comes in on a free deck with its fader u
 autoMixSync:['Auto Mix in time','自动混音对拍','自動混音對拍','Auto Mix a tempo'],
 autoMixBars:['Auto Mix length in bars','自动混音长度（小节）','自動混音長度（小節）','Duración de Auto Mix en compases'],
 autoMixReturn:['Back to its own BPM afterwards','之后恢复原 BPM','之後恢復原 BPM','Volver después a su propio BPM'],
+autoMixBackAuto:['Auto: by how far it is','自动：按相差多少','自動：按相差多少','Auto: según la diferencia'],
+autoMixBack2:['Over 2 bars','用 2 小节','用 2 小節','En 2 compases'],
 autoMixBack4:['Over 4 bars','用 4 小节','用 4 小節','En 4 compases'],
 autoMixBack8:['Over 8 bars','用 8 小节','用 8 小節','En 8 compases'],
 autoMixBack16:['Over 16 bars','用 16 小节','用 16 小節','En 16 compases'],
