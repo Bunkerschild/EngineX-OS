@@ -16194,22 +16194,28 @@ static int wf_fill_from(void *job, uchar *b, const struct sc_rbw_wave *w) {
     return count;
 }
 
-// The same for a shadow deck's copy, from the finished blocks of the player whose song it is (wave_share.h).
+// The same for a shadow deck's copy, from the finished blocks of the player whose song it is (wave_share.h). They are how that player draws the
+// song, and they come with the band peaks its Engine drew them with, whatever the copy's row here says: a row without peaks, or with guessed
+// ones, would have each band drawn at another height than over there. A builder that does not know the peaks divides its blocks at the end by what
+// it has heard, and it hears nothing now: it is told that it knows them.
 static int wf_fill_copy(void *job, uchar *b, const uchar *file, size_t size) {
     const int channels = wf_i32(b, WF_B_CHANNELS), count = wf_i32(b, WF_B_COUNT);
     uchar *blocks = wf_blocks(b);
-    float silence[16] = {0};
-    int rest = 0;
-    // A builder that does not know the song's peaks divides its blocks by them at the end; these are finished. A copy comes with its peaks.
-    const uchar *entries = blocks && b[WF_B_PEAKS_KNOWN] ? sc_ws_entries(file, size, wf_i32(b, WF_B_FRAMES), count, &rest) : NULL;
+    float silence[16] = {0}, peaks[3];
+    int step = 1, rest = 0;
+    const uchar *entries = blocks ? sc_ws_entries(file, size, wf_i32(b, WF_B_FRAMES), count, &step, &rest) : NULL;
     if (!entries) return 0;
+    if (sc_ws_peaks(file, peaks)) {
+        memcpy(b + WF_B_PEAKS, peaks, sizeof peaks);
+        b[WF_B_PEAKS_KNOWN] = 1;
+    } else if (!b[WF_B_PEAKS_KNOWN]) return 0;
     const wf_block_fn_t mark = (*(const wf_block_fn_t *const *)b)[4];
     const void *meta = (*(const wf_meta_fn_t *const *)job)[0](job);
     int first = 0;
     for (int i = 0; i < count; i++) {
         if (!(i & 1023) && __atomic_load_n((const int *)(b + WF_BUILDER_STATE_OFF), __ATOMIC_ACQUIRE)) return i;
         uint16_t block[6];
-        if (i < count - rest) sc_ws_block(entries + 6 * (size_t)i, block);
+        if (i < count - rest) sc_ws_block(entries + 6 * (size_t)(i / step), block);
         else memset(block, 0xff, sizeof block); // the source's Engine never came so far either
         mark(b, i, silence, channels);
         memcpy(blocks + (size_t)i * WF_BLOCK_BYTES, block, sizeof block);
@@ -16274,13 +16280,22 @@ static void waveform_job_run(void *job) {
         const long long started = sc_rbs_mono_ns();
         size_t size = 0;
         int status = 0, filled = 0;
+        // A copy whose picture never came has stream-sync ask its source once more, before Engine calculates one.
+        if (copy && !sc_rbw_copy_has(path)) free(sc_rbw_ask(SC_RBW_COPY_ASK, path, 0, 300, &size, &status));
         unsigned char *reply = copy ? sc_rbw_read_copy(path, WF_REKORDBOX_WAIT_MS, &size)
                                     : sc_rbw_ask(SC_RBW_WAVE, path, 0, WF_REKORDBOX_WAIT_MS, &size, &status);
         const long long read = sc_rbs_mono_ns();
         struct sc_rbw_wave wave;
-        const int own = copy && reply && size > 8 && !memcmp(reply, "EXWAVE1", 8);
+        int own = copy && reply && size > 8 && !memcmp(reply, "EXWAVE1", 8);
         if (own) filled = wf_fill_copy(job, builder, reply, size);
-        else if (reply && sc_rbw_parse_wave(reply, size, &wave)) filled = wf_fill_from(job, builder, &wave);
+        // The source's blocks are another style's: rekordbox's picture, where the copy has it too, is still the source's.
+        char more[PATH_MAX];
+        if (own && !filled && snprintf(more, sizeof more, "%s" SC_RBW_COPY_MORE, path) < (int)sizeof more) {
+            free(reply);
+            reply = sc_rbw_read_copy(more, 0, &size);
+            own = 0;
+        }
+        if (!own && reply && sc_rbw_parse_wave(reply, size, &wave)) filled = wf_fill_from(job, builder, &wave);
         const char *from = copy ? " of a shadow copy" : !strncmp(path, "net://", 6) ? " over Engine Link" : "";
         fprintf(stderr, "engine-ui-hook: %s waveform%s: %d of %d blocks (status %d, read %.1f ms, drawn %.1f ms)\n", own ? "the source's" : "rekordbox", from, filled,
                 wf_i32(builder, WF_B_COUNT), status, (double)(read - started) / 1e6, (double)(sc_rbs_mono_ns() - read) / 1e6);
