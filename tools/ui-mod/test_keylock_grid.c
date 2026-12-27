@@ -4,6 +4,7 @@
  *   - with the hook they make the same sound, at the same moment, and it stays where the song is, whatever the tempo did;
  *   - while the tempo moves a high tone trembles no more than it does without all this;
  *   - the first sound after a start is the song itself, without a click, and a song played from its very first sample does not tick;
+ *   - a deck at 0 that is a hair too fast stays in its key, as with the official sound;
  *   - it is in tune at every tempo, to a five-hundredth of a cent, also with a shifted key and on a player; the official way is up to 3.4 cents flat (keylock_turns.h, #464);
  *   - `stock` is the official sound to the last bit. */
 #define _GNU_SOURCE
@@ -587,6 +588,29 @@ static void gap_at_its_edge(void) {
     puts("the gap in front of the grid: OK");
 }
 
+/* A deck at 0 whose speed is a hair beside 1, less than Engine's reader listens to (#464: a real SC5000M; a bench without a platter stands at exactly 1). Officially nothing happens, every block goes
+ * through whole. The clean sound has the reader told all the same (hook_keylock_tempo), and from the first hair above 1 on that was 511 of 512: 3.4 cents flat, where `stock` was right. */
+static void a_hair_beside(const char *name, int stage) {
+    static const double hairs[] = {0, 3e-7, 3e-6, 9e-6, -3e-7, -9e-6};
+    static struct deck d;
+    song_rate = 48000;
+    for (int i = 0; i < FRAMES; i++) song[0][i] = song[1][i] = (float)(0.5 * sin(2 * M_PI * 1000 * i / 48000));
+    for (unsigned k = 0; k < sizeof hairs / sizeof *hairs; k++) {
+        sfx_ticks += 1000;
+        make(&d, 48000, 1);
+        tempo(&d, 0);
+        begin(&d, 1000.25);
+        for (int i = 0; i < 48000 * 4; i++) {
+            if (i == 48000) d.speed = 1 + hairs[k];
+            ((void (*)(double, void *))slot(d.reader, 3))(d.speed, d.reader); /* Engine names it before every sample */
+            first[i] = next(&d);
+        }
+        const double hz = pitch_of(first, 48000 * 2, 48000 * 4, 1000, 48000);
+        printf("%s, %s, a speed %+.1e beside 1: 1 kHz is %.4f Hz\n", name, stage ? stage == 1 ? "clean" : "stock" : "official", hairs[k], hz);
+        assert(fabs(hz - 1000) < (stage == 1 ? 0.02 : 0.05)); /* officially a sample is left out now and then instead (row 1164), that is no pitch */
+    }
+}
+
 /* The turns by themselves: every block one of the two whole lengths beside the exact one, never more than 2.5 samples owed, and the same for every deck. */
 static void turns_alone(void) {
     unsigned seed = 3;
@@ -787,6 +811,7 @@ static void check(const char *path) {
             assert(with < without - 8);
         }
         if (stage < 2) in_tune(b->name, stage);
+        a_hair_beside(b->name, stage);
         static int official_ticks[12]; /* a song played from its very first sample; from another one, where nothing ever ticks; and from the first at a tempo that the reader is told late */
         for (int i = 0, all = 0; i < 12; i++) {
             const double at = i < 6 || i > 7 ? 0 : 44100, by = (const double[]){1.5, 2, -3, 0.7, 1.5, -3, 1.5, 0.7, 0.0007, -0.0007, 0.0007, -0.0005}[i], rate = i == 4 || i == 5 || i > 9 ? 48000 : 44100;
