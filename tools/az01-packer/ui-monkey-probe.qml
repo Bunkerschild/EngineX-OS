@@ -257,8 +257,8 @@ Item {
     }
 
     // ---- the browse knob and BACK -----------------------------------------------------------------------------------------------------
-    // Both act on what the screen has in front (/Qml/ControlFocus): with a window that counts as open and is not there, or a list without a place for
-    // them, the knob's press and BACK do nothing until Engine starts again. Looked at all the time, before the next episode closes everything.
+    // Both act on what the screen has in front (/Qml/ControlFocus). A window that counts as open and has no place in ControlFocusNode's list takes them away
+    // until it is closed with a finger: the official software has a dozen of those. Looked at all the time, before the next episode closes everything.
     function goes(name) { const p = Planck.getRedirectProperty("/Qml/ControlFocus/" + name); return p && p.path !== "/Qml/ControlFocus/" + name ? String(p.path) : "" }
     function knobState() {
         const v = PlanckGUI.views, m = v.prompts ? v.prompts.getView(planckQuickView.screenLocation) : null, f = tr("/Qml/ControlFocus/FocusArea")
@@ -272,6 +272,7 @@ Item {
     function knobFault(k) { // "" while each of the two does something, or something in front says what they are for
         if (k.box || k.center || k.source || k.boarding || dialogs().length || Qt.inputMethod.visible) return ""
         if (!k.back) return "BACK goes nowhere"
+        if (k.dialog) return "" // the press has nothing to take on a window like Track Info, and the list behind it is not meant to be reached
         if (k.browse && !k.press && k.area !== "SearchField") return "the knob's press goes nowhere"
         if (k.browse && k.areas < 2 && swipeRows().length) return "the list on the screen can not be reached"
         return ""

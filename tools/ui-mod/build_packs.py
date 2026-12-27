@@ -10561,15 +10561,21 @@ SERVICES_MAIN = """
 			scLoginLocal = /:8080\\/m\\//.test(v.target || "")
 		})
 	}
-	// BACK on a window that stock gave the knob and BACK no place on (StateNodes/ControlFocusNode.qml): what the window's own X does.
+	// BACK on a window that stock gave the knob and BACK no place on (StateNodes/ControlFocusNode.qml): its own X is pressed. That X may do more than
+	// close the window: a sign-in is given up, the source before it comes back, or a page inside the window goes back to the one before.
 	function scCloseWindow() {
 		if (scServerTyping || scServerDlgs.length > 0) return // somebody types an address
 		if (scLogin !== "") { scLogin = ""; scLoginOpen = ""; scLoginReqGen = (scLoginReqGen || 0) + 1; return } // as "Not now"
 		const w = root.currentOverlay
 		if (!w) { root.closeDialogs(); return } // the sort menu and the Sweep FX page listen to that
-		const x = typeof w.crossClicked === "function"
-		w.hide()
-		if (x) w.crossClicked()
+		const todo = [w]
+		while (todo.length) {
+			const x = todo.pop()
+			if (!x || !x.visible) continue
+			if (/CloseButton$/.test(String(x.objectName)) && x.width > 0 && typeof x.clicked === "function") { x.clicked(null); return }
+			for (let i = 0; x.children && i < x.children.length; i++) todo.push(x.children[i])
+		}
+		w.hide() // no X of ours to press: the lighting page draws its own
 	}
 	function scLoginDone() {
 		const closedId = scLogin
@@ -21841,6 +21847,21 @@ def edits(dev: bool):
          "            }\n"
          "        }\n\n"
          "        Timer {\n            id: globalIndexUpdateDelayer\n"),
+        # The knob's press takes the marked row. Stock's rows wait for a change of RemoteDeckPickerSelected, and that stays on after the first press.
+        ("        Timer {\n            id: visualPositioningDelayer\n",
+         "        ActionTranslatorStateChangeNotifier {\n"
+         "            prop: Planck.getProperty(\"/Qml/ControlFocus/ScPickDeck\")\n"
+         "            enabled: selectionDialog.shown\n"
+         "            onChanged: selection.scPickMarked()\n"
+         "        }\n"
+         "        function scPickMarked() {\n"
+         "            for (const player of getPlayers())\n"
+         "                for (let i = 0; typeof player.getDeck === \"function\" && i < (player.deckCount !== undefined ? player.deckCount : 4); ++i) {\n"
+         "                    const deck = player.getDeck(i)\n"
+         "                    if (deck && deck.visible && deck.globalIndex === selectionIndex) { deck.triggerSelection(); return }\n"
+         "                }\n"
+         "        }\n\n"
+         "        Timer {\n            id: visualPositioningDelayer\n"),
         ("                    targetDeck: selectionDialog.targetDeck\n",
          "                    targetDeck: selectionDialog.targetDeck\n                    " + no_copies),
         ('                    remoteUuid: uuid ? uuid : ""\n',
@@ -26196,7 +26217,7 @@ def edits(dev: bool):
         "            PropertyChanges {\n"
         "                target: node.redirectedProperties\n"
         '                index: "/Client/Librarian/DevicesController/RemoteDeckPickerSelectionIndex"\n'
-        '                action: "/Client/Librarian/DevicesController/RemoteDeckPickerSelected"\n'
+        '                action: "/Qml/ControlFocus/ScPickDeck"\n'
         '                back: "/Qml/CloseCurrentDialog"\n'
         '                forward: "/Qml/CloseCurrentDialog"\n'
         "            }\n"
@@ -27851,6 +27872,11 @@ def legacy_qml_fixes():
             "	}\n"
             "	StateProperty {\n"
             '		name: "ScSourceSelect"\n'
+            "		translatorType: 3\n"
+            "		Component.onCompleted: translator.state = false\n"
+            "	}\n"
+            "	StateProperty {\n" # the knob's press on a player's Instant Double list (RemoteDeckPicker.qml)
+            '		name: "ScPickDeck"\n'
             "		translatorType: 3\n"
             "		Component.onCompleted: translator.state = false\n"
             "	}\n"
