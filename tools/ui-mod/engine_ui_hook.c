@@ -11711,6 +11711,8 @@ static int hook_keylock_curve_efficient(float step, void *core, float *const *in
 static int hook_keylock_curve_pro(float step, void *core, float *const *in, int n, float *const *out) { return hook_keylock_curve(KEYLOCK_PRO, step, core, in, n, out); }
 static int hook_keylock_curve_mobile(float step, void *core, float *const *in, int n, float *const *out) { return hook_keylock_curve(KEYLOCK_MOBILE, step, core, in, n, out); }
 
+/* Two channels, also for a deck that plays its Stems: Engine mixes the parts down before the stretcher, so a part that is taken out or brought back changes nothing here (seen in the running
+ * Engine of all three programs, #464; track-sound-driver.py `stems`). A stretcher of eight channels would keep the library's curve. */
 static struct sc_curve *keylock_take(void *self) {
     void *core = keylock_core(self);
     const uintptr_t kind = SONG_FIELD(core, 0, uintptr_t);

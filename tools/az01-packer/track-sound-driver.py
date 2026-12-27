@@ -11,6 +11,8 @@ cases: sound   four tones at 0, +2 and -6 %: the level of each, and the stronges
                Where a move cuts the tone is chance: TRACK_MOVES=key-lock,jump hears only those, TRACK_ROUNDS times each way in turns, and the medians count
        loads   a hundred loads on every deck (TRACK_LOADS), song after song, with previews: how many places the hook has in use (its log)
        four    four decks with their Stems, Key Lock off, effects on, one deck scratched, TRACK_SECONDS each way: for a hook built with a trace
+       stems   Key Lock on and the Stems, TRACK_STEMS_PCT (2 %): the pitch of the melody before a part is taken out, without it and with it back, and how far the song moves at those
+               two presses; then the same song on two decks, one with a part out: how many samples deck 2 is behind. TRACK_WAYS (stock clean), TRACK_PAIR=0 leaves out the second deck
        ends    the last second of a song, one of a second and one of a twentieth, a stop and a start again: heard as long as with Stock, and the deck stops as it does
        loops   loops of 4 beats down to the shortest one (shorter than what the filter reads), forwards and backwards, TRACK_LOCKS=1 with Key Lock:
                Clean and Stock have to be heard at the same time, and the seam must not click more than Stock's does
@@ -39,7 +41,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 import numpy as np
 
 TONES = (10000, 15000, 18000, 19000)
-TRACK_CASES = ("sound", "loud", "moves", "loads", "four", "keylock", "middle", "kmoves", "beat", "same", "lead", "double", "doubles", "first", "look", "odd", "loops", "ends")
+TRACK_CASES = ("sound", "loud", "moves", "loads", "four", "stems", "keylock", "middle", "kmoves", "beat", "same", "lead", "double", "doubles", "first", "look", "odd", "loops", "ends")
 
 
 def songs(folder):
@@ -474,6 +476,133 @@ def case_four():
             for l in log_lines("callback")[mark + 1:]:
                 say("INFO", "%s, %s" % (name, how), l.split("engine-ui-hook: ")[-1])
     say("INFO", "readers", log_lines("places in use")[-1:])
+
+
+def tone_path(x, hz, win=0.04, hop=0.01):
+    """A steady tone over time, through a window so long that no other tone reaches it: its pitch in Hz, how far beside its even way it is at each step, in samples, and how loud."""
+    n, h = int(RATE * win), int(RATE * hop)
+    w = np.hanning(n)
+    carried = np.exp(-2j * np.pi * hz * np.arange(len(x)) / RATE) * x
+    z = np.array([np.dot(carried[i:i + n], w) for i in range(0, len(x) - n, h)]) * 2 / w.sum()
+    turn, t = np.unwrap(np.angle(z)), np.arange(len(z)) * h / RATE
+    k, b = np.polyfit(t, turn, 1)
+    is_ = hz + k / (2 * np.pi)
+    return is_, (turn - k * t - b) / (2 * np.pi * is_) * RATE, np.abs(z)
+
+
+def hits_apart(one, two, reach=3000):
+    """How many samples `two` is behind `one`, by the 5 kHz hits of the drums: their loudness over time, which unlike the tones does not come round again within a beat."""
+    def loud_of(x):
+        s, f = np.fft.fft(x), np.fft.fftfreq(len(x), 1 / RATE)
+        s[(f < 4000) | (f > 6000)] = 0
+        e = np.abs(np.fft.ifft(2 * s))
+        return e - e.mean()
+    a_, b_ = loud_of(one), loud_of(two)
+    c = np.fft.irfft(np.conj(np.fft.rfft(a_, 2 * len(a_))) * np.fft.rfft(b_, 2 * len(b_)))
+    c = np.concatenate([c[-reach:], c[:reach + 1]])
+    k = int(np.argmax(c))
+    u, v, w = c[k - 1:k + 2]
+    return k - reach + 0.5 * (u - w) / (u - 2 * v + w)
+
+
+def stems_deck(d):
+    """The test track with its Stems on deck d, from the list."""
+    for _ in range(4):
+        have = rows() or browse()
+        at = [i for i, r in enumerate(have) if r[1] == 3][0]
+        js("(find(o => o.objectName === 'Browser_TrackList')[0].pCurrentIndex.translator.unnormalized = %d, 1)" % at)
+        time.sleep(0.3)
+        js("(tr('/Client/Librarian/LoadToDeck%d').state = true, 1)" % d)
+        v = until(lambda: js("deck(%d)" % d), lambda v: v["stemmed"] and v["loaded"], 8, 0.3)
+        if v["stemmed"]:
+            break
+    js("(tr('/GUI/ShowBrowseView').state = false, 1)")
+    return check(v["stemmed"], "deck %d has the track with its Stems" % d, v)
+
+
+def part_pad(d, pad, on):
+    js("(tr('/Engine/Deck%d/Pads/View').string = 'STEMS', 1)" % d)
+    for v in (True, False):
+        put("/Engine/Deck%d/Pads/Pad%d/Action" % (d, pad), "state", v)
+        time.sleep(0.05)
+    time.sleep(0.3)
+    heard = js("(function(){const t=tr('/Engine/Deck%d/Pads/Pad%d/BackgroundActive');return !!(t&&t.state)})()" % (d, pad))
+    check(heard == on, "deck %d, pad %d: the part is %s" % (d, pad, "heard" if on else "out"), heard)
+
+
+def case_stems():
+    """Key Lock on a deck that plays its Stems (#464). As soon as a part is out, Engine plays the eight channels of the Stems through another stretcher than the whole
+    track: that one has to be in the same key, and nothing may move when it changes."""
+    if not stemmed_deck():
+        return
+    pct = float(os.environ.get("TRACK_STEMS_PCT", "2"))
+    js("(tr('/GUI/ShowBrowseView').state = false, 1)")
+    put("/Engine/Deck1/Track/KeyLock", "state", True)
+    for name in os.environ.get("TRACK_WAYS", "stock clean").split():
+        if name != "official":
+            sound(name)
+        tempo(1, pct)
+        play(False)
+        go_to(10)
+        play()
+        time.sleep(3)
+        begin, marks_ = frames(), []
+        for on in (False, True):
+            time.sleep(6)
+            marks_.append(frames() - begin)
+            part_pad(1, 1, on)  # pad 1: the voice
+        time.sleep(6)
+        x = pcm(begin, frames() - begin)[:, 0]
+        keep("stems-%s" % name, begin, len(x))
+        a1, a2 = marks_
+        parts = (("the whole track", 0.2, a1 / RATE - 0.1), ("the voice out", a1 / RATE + 1.0, a2 / RATE - 0.1), ("all parts back", a2 / RATE + 1.0, len(x) / RATE - 0.1))
+        text = "%s, Key Lock on, %+.3g %%" % (name, pct)
+        for what, from_, to in parts:
+            y = x[int(from_ * RATE):int(to * RATE)]
+            hz, off, level_ = tone_path(y, 523)
+            voice = tone_path(y, 1400)[2]
+            cents = 1200 * np.log2(hz / 523)
+            detail = "523 Hz is %.4f Hz (%+.3f cents), %.2f samples to and fro, level %.4f; the voice at %.4f" % (hz, cents, np.ptp(off), np.median(level_), voice.max())
+            if name == "clean":
+                check(abs(cents) < 0.05 and np.ptp(off) < 4, "%s, %s: in the key" % (text, what), detail)
+            else:
+                say("INFO", "%s, %s" % (text, what), detail)
+        hz, off, level_ = tone_path(x, 523)
+        for k, at in enumerate(marks_):
+            near = off[max(0, int((at / RATE - 0.3) * 100)):int((at / RATE + 1.0) * 100)]
+            apart = float(np.median(near[-20:]) - np.median(near[:20]))
+            dip = float(level_[max(0, int((at / RATE - 0.3) * 100)):int((at / RATE + 1.0) * 100)].min() / np.median(level_))
+            detail = "the melody is %+.2f samples beside before and after, at most %.2f to and fro, never below %.2f of its level" % (apart, np.ptp(near), dip)
+            if name == "clean":
+                check(abs(apart) < 1.0 and np.ptp(near) < 4 and dip > 0.9, "%s, the pad %s: the song goes on" % (text, ("takes the voice out", "brings it back")[k]), detail)
+            else:
+                say("INFO", "%s, the pad %s" % (text, ("takes the voice out", "brings it back")[k]), detail)
+        play(False)
+    if os.environ.get("TRACK_PAIR", "1") == "0":
+        return
+    route(1, 2)
+    if not stems_deck(2):
+        return
+    js("(function(){for(const p of ['/Engine/Deck1/Quantize','/Engine/Deck2/Quantize','/Engine/Master/QuantizeEnabled','/Client/Preferences/Profile/Application/QuantizeToGrid']){"
+       "const t=tr(p);if(t&&t.state!==undefined)t.state=true}return 1})()")
+    for name in os.environ.get("TRACK_WAYS", "stock clean").split():
+        if name != "official":
+            sound(name)
+        same_start(pct, True, True, 20)
+        time.sleep(3)
+        got = []
+        for on, what in ((None, "both whole"), (False, "deck 2 without the voice"), (True, "both whole again")):
+            if on is not None:
+                part_pad(2, 1, on)
+                time.sleep(1.5)
+            one, two = two_decks(6)
+            each = [hits_apart(one[i:i + 2 * RATE], two[i:i + 2 * RATE]) for i in range(0, 5 * RATE, RATE)]
+            got.append(float(np.median(each)))
+            say("INFO", "%s, two decks, %s" % (name, what), "deck 2 is %+.2f samples behind, %.2f to and fro" % (got[-1], np.ptp(each)))
+        if name == "clean":
+            check(max(got) - min(got) < 1.5, "%s, two decks with one song stay together while a part is out" % name, got)
+        for d in (1, 2):
+            put("/Engine/Deck%d/Play" % d, "state", False)
 
 
 def case_keylock():
@@ -1250,7 +1379,7 @@ def case_ends():
                       "the end of %s, Key Lock %s, %+d %%" % (name, "on" if lock else "off", pct), "ms heard, dB, plays on, place: stock %s, clean %s" % (got["stock"], got["clean"]))
 
 
-ORDER = {"ends": case_ends, "odd": case_odd, "loops": case_loops, "keylock": case_keylock, "middle": case_middle, "kmoves": lambda: case_moves(True), "beat": case_beat, "same": case_same, "lead": case_lead, "double": case_double, "doubles": case_doubles, "first": case_first, "look": case_look, "sound": case_sound, "loud": case_loud, "moves": case_moves, "loads": case_loads, "four": case_four}
+ORDER = {"ends": case_ends, "odd": case_odd, "loops": case_loops, "keylock": case_keylock, "middle": case_middle, "kmoves": lambda: case_moves(True), "beat": case_beat, "same": case_same, "lead": case_lead, "double": case_double, "doubles": case_doubles, "first": case_first, "look": case_look, "sound": case_sound, "loud": case_loud, "moves": case_moves, "loads": case_loads, "four": case_four, "stems": case_stems}
 if not until(lambda: seen[0], bool, 200, 1):
     say("FAIL", "Engine's UI did not come up")
     sys.exit(1)
