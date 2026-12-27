@@ -181,7 +181,15 @@ static const char *sc_stems_carry_fill(const struct sc_rbx_sqlite *q, void *db, 
     }
     free(sql);
     if (rc) return "failed";
-    if (row.rows != 2 || row.changes[1] == row.changes[0]) return "left alone (the row has changed)";
+    if (row.rows != 2 || row.changes[1] == row.changes[0]) {
+        /* A streamed row that is no longer as it was read: these statements are never run again. (A copy's stay: Engine
+         * may not have made the row's data yet, and they are gone in minutes.) */
+        if (!strncmp(key, "u-", 2)) {
+            unlink(file);
+            sc_stems_carry_tidy();
+        }
+        return "left alone (the row has changed)";
+    }
     mkdir(sc_stems_carried_dir, 0755);
     char note[256], text[96];
     snprintf(note, sizeof note, "%s/%s", sc_stems_carried_dir, key);

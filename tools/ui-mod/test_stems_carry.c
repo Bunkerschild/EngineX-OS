@@ -158,6 +158,12 @@ int main(void) {
     assert(!strcmp(sc_stems_carry_fill(&api, db, 7), "filled"));
     assert(number(db, "SELECT count(*) FROM PerformanceData WHERE trackId=7 AND quickCues=X'0203'") == 1);
     assert(!there(carry, name) && !there(carry, "any") && there(carried, name));
+    // A streamed row the DJ has touched since it was read: left alone, and not tried again however the row reads later.
+    leave("streaming://TIDAL/Track/7", fill);
+    assert(!strcmp(sc_stems_carry_fill(&api, db, 7), "left alone (the row has changed)"));
+    assert(!there(carry, name) && !there(carry, "any"));
+    assert(sqlite3_exec(db, "UPDATE PerformanceData SET quickCues=NULL WHERE trackId=7", NULL, NULL, NULL) == SQLITE_OK);
+    assert(!sc_stems_carry_fill(&api, db, 7));
     // Too old even for a streamed row.
     leave("streaming://TIDAL/Track/7", fill);
     const struct utimbuf year = {time(NULL) - 365 * 86400, time(NULL) - 365 * 86400};
