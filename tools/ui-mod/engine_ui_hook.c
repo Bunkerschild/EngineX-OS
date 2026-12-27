@@ -54,6 +54,7 @@
 #include "rekordbox_rows.h"
 #include "rekordbox_analysis.h"
 #include "rekordbox_stage.h"
+#include "stems_carry.h"
 #include "rekordbox_file.h"
 #include "rekordbox_wave.h"
 #include "wave_share.h"
@@ -17481,6 +17482,14 @@ static int shadow_analysis_enabled;
 static void shadow_fill(void *db, long long id);
 #endif
 
+// #470: the statements stream-sync left for the copy with Stems a deck is about to read (stems_carry.h).
+static void stems_carry_fill(void *db, long long track) {
+    analysis_filling = 1;
+    const char *result = sc_stems_carry_fill(&rbx_sqlite, db, track);
+    analysis_filling = 0;
+    if (result) fprintf(stderr, "engine-ui-hook: stems cues for track %lld: %s\n", track, result);
+}
+
 static void rbx_fill(void *db, long long track, const char *sql, int n) {
     long long id = 0;
     analysis_filling = 1;
@@ -17581,6 +17590,7 @@ static int rbx_bind(void *stmt, int i, long long value) {
             if ((art_read || track_read || perf_read) && !rbx_thread_ok()) return rc;
             if (art_read) rbx_fill_album_art(rbx_statement_db(stmt), value);
             if (track_read || perf_read) {
+                if (sc_stems_carry_waits()) stems_carry_fill(rbx_statement_db(stmt), value); // #470
                 const char *drive = sc_rbs_enabled ? sc_rbs_drive(&rbx_sqlite, rbx_statement_db(stmt)) : NULL;
                 if (drive)
                     rbs_fill(rbx_statement_db(stmt), drive, value, 1);
