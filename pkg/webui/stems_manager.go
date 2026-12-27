@@ -1463,9 +1463,13 @@ func (s *Server) stemsDeckResult(w http.ResponseWriter, r *http.Request) {
 	}
 	st := &s.stemsMgr
 	var back []stemsWaiting
-	defer func() { // without the lock
+	var deleted string // the song whose Stems this deleted: its file
+	defer func() {     // without the lock
 		for _, w := range back {
 			settleOldStems(w.lib, w.name)
+		}
+		if deleted != "" { // the copy of a streamed song is in that service's Stems list (#545)
+			s.forgetStemmed(context.WithoutCancel(r.Context()), deleted)
 		}
 	}()
 	st.mu.Lock()
@@ -1485,6 +1489,9 @@ func (s *Server) stemsDeckResult(w http.ResponseWriter, r *http.Request) {
 			}
 			back = st.endAgain(body.ID, body.Status == "done", time.Now())
 			st.reqs[i].askAgain(body.Status, body.Reason, time.Now())
+			if body.Status == "done" && st.reqs[i].Action == stemsActionDelete && st.reqs[i].Pin != nil {
+				deleted = st.reqs[i].Pin.TrackPath
+			}
 			respond(w, map[string]any{"ok": true})
 			return
 		}
