@@ -26464,15 +26464,19 @@ def edits(dev: bool):
     // A streamed track's Stems are those of its copy, which only stream-sync knows: scStemsStream is the shown row's uri once it has said that
     // this song has Stems (root.scStreamedCopy), and is asked while the screen is open.
     property var scStemsTrack: null
+    onCurrentModelIndexChanged: scStemsTrack = scStemsTrackAt(currentModelIndex)
+    Connections {
+        target: trackInfo.visible ? trackInfo.collectionModel : null
+        function onDataChanged() { trackInfo.scStemsTrack = trackInfo.scStemsTrackAt(trackInfo.currentModelIndex) }
+    }
     property string scStemsStream: ""
-    onCurrentModelIndexChanged: {
-        scStemsTrack = scStemsTrackAt(currentModelIndex)
-        scStemsStream = ""
-        scStemsStreamSoon.start()
+    Connections {
+        target: trackInfo
+        function onCurrentModelIndexChanged() { trackInfo.scStemsStream = ""; scStemsStreamSoon.start() }
     }
     Connections {
         target: trackInfo.visible ? trackInfo.collectionModel : null
-        function onDataChanged() { trackInfo.scStemsTrack = trackInfo.scStemsTrackAt(trackInfo.currentModelIndex); scStemsStreamSoon.start() }
+        function onDataChanged() { scStemsStreamSoon.start() }
     }
     Connections {
         target: trackInfo
