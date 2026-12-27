@@ -18,6 +18,8 @@ cases: sound   four tones at 0, +2 and -6 %: the level of each, and the stronges
                22 to 192 kHz: played up to where they really end, behind it and backwards from there, TRACK_LOCKS='0 1' without and with Key Lock
   and with Key Lock on:
        keylock two tones at 0, +2, -6 and +7.9 %, backwards as well: the strongest thing beside each. Clean has nothing within 80 dB, Stock has it 14 dB below
+       middle  the tempo fader in its middle and as little beside it as a panel can say: the pitch of 1 kHz to a millionth, samples left out or played twice, and
+               the strongest thing beside a tone of 7 kHz. TRACK_AT='8192 8193 ...' the fader's 14 bits (or '+0.05' %), TRACK_RANGE (4 %), TRACK_SONGS, TRACK_WAYS
        kmoves  the moves of above, and the choice changed in the middle of the sound
        beat    two decks in SYNC on the same beat, one with Key Lock and one without, at tempos of 0.02 to 16 % and with two songs of 127.93 and 126.31
                BPM: how far apart their beats are heard, TRACK_BEAT seconds each way (default 40; 300 shows that nothing adds up); then the leader moves
@@ -37,7 +39,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 import numpy as np
 
 TONES = (10000, 15000, 18000, 19000)
-TRACK_CASES = ("sound", "loud", "moves", "loads", "four", "keylock", "kmoves", "beat", "same", "lead", "double", "doubles", "first", "look", "odd", "loops", "ends")
+TRACK_CASES = ("sound", "loud", "moves", "loads", "four", "keylock", "middle", "kmoves", "beat", "same", "lead", "double", "doubles", "first", "look", "odd", "loops", "ends")
 
 
 def songs(folder):
@@ -65,6 +67,8 @@ def songs(folder):
         write("tones-%d" % sr, sr, x + drums(sr, len(x), 0.2))
         # The time stretcher sets the phases of all it holds anew at every thump, which is no fault of a tone: 20 s for the analysis, then the tones alone.
         write("steady-%d" % sr, sr, np.concatenate([drums(sr, 20 * sr, 0.8), x[:24 * sr]]))
+        t = np.arange(40 * sr) / sr  # for the case `middle`: 1 kHz, then 7 kHz
+        write("middle-%d" % sr, sr, np.concatenate([drums(sr, 20 * sr, 0.8), 0.4 * np.sin(2 * np.pi * 1000 * t), 0.4 * np.sin(2 * np.pi * 7000 * t[:20 * sr])]))
     sr = 44100
     rng = np.random.default_rng(3)
     n = 60 * sr
@@ -515,6 +519,63 @@ def case_keylock():
         play(False)
     tempo(1, 0)
     check(log_lines("decks with key lock are read through"), "the hook has the end of the time stretcher")
+
+
+def tone_of(x, hz):
+    """The pitch of a tone near hz, and where its sound jumps by a part of a sample and more: (Hz, [seconds]). In steps of 10 ms, which are whole waves of 1 kHz."""
+    n = RATE // 100
+    x = x[:len(x) // n * n]
+    z = (x * np.exp(-2j * np.pi * hz * np.arange(len(x)) / RATE)).reshape(-1, n).mean(1)
+    step = np.angle(z[1:] * np.conj(z[:-1]))
+    usual = np.median(step)
+    odd = np.flatnonzero(np.abs(step - usual) > 0.3 * 2 * np.pi * hz / RATE)
+    jumps = [int(i) for k, i in enumerate(odd) if k == 0 or i - odd[k - 1] > 3]
+    calm = np.ones(len(step), bool)
+    calm[odd] = False
+    return hz + float(step[calm].mean()) * 100 / (2 * np.pi), [round((i + 1) / 100, 2) for i in jumps]
+
+
+def case_middle():
+    """Key Lock on and the tempo fader in the middle, or a hair beside it. Engine takes the fader's 14 bits two by two: in a range of 8 % they are 0.002 % apart, -0.0005 % in the
+    very middle and +0.0015 % right above it, in a range of 4 % half of that, which Engine's reader does not listen to."""
+    seconds, lock = float(os.environ.get("TRACK_SECONDS", "10")), os.environ.get("TRACK_LOCKS", "1") != "0"  # without Key Lock the pitch is the deck's speed
+    for song in os.environ.get("TRACK_SONGS", "middle-44100 middle-48000").split():
+        load_song(song + ".wav")
+        put("/Engine/Deck1/Track/KeyLock", "state", lock)
+        js("(tr('/Engine/Deck1/SpeedRange').string = %s, 1)" % json.dumps(os.environ.get("TRACK_RANGE", "4")))
+        for at in os.environ.get("TRACK_AT", "8192 8193 8196 +0.05").split():
+            for name in os.environ.get("TRACK_WAYS", "stock clean").split():
+                if name != "official":
+                    sound(name)
+                play(False)
+                if at[0] in "+-":
+                    tempo(1, float(at))
+                else:
+                    js("(tr('/Engine/Deck1/Speed').value = %s / 16383, 1)" % at)
+                speed = js("[tr('/Engine/Deck1/Speed').value, tr('/Engine/Deck1/SpeedRange').string, tr('/Engine/Deck1/Speed').string]")
+                go_to(21)
+                play()
+                time.sleep(1.5)
+                hz, jumps = tone_of(take(seconds), 1000)
+                go_to(62)
+                time.sleep(1.0)
+                x = take(3)
+                s, bin_ = spectrum(x), RATE / len(x)
+                peak = int(round(7000 / bin_)) - 60
+                peak += int(np.argmax(s[peak:peak + 121]))
+                rest = s.copy()
+                rest[:int(3000 / bin_)] = 0
+                rest[peak - 40:peak + 41] = 0
+                worst = int(np.argmax(rest[:int(20000 / bin_)]))
+                off = (hz / 1000 - 1) * 1e6
+                text = "%s, Key Lock %s, fader at %s, %s" % (song, "on" if lock else "off", at, name)
+                detail = "1 kHz is %.4f Hz (%+.1f millionths), %d jumps in %d s %s; beside 7 kHz %.1f dB at %d Hz; the fader says %s" % (
+                    hz, off, len(jumps), seconds, jumps[:8], 20 * np.log10(rest[worst] / s[peak] + 1e-12), worst * bin_, speed)
+                check(-10 < off < 1000 and not jumps and rest[worst] < 1e-4 * s[peak], text, detail) if lock and name == "clean" else say("INFO", text, detail)
+        play(False)
+    put("/Engine/Deck1/Track/KeyLock", "state", False)
+    js("(tr('/Engine/Deck1/SpeedRange').string = '8', 1)")
+    tempo(1, 0)
 
 
 BEAT_PAIR = 2 if a.board in ("JP20", "JP21", "JC11", "JC11S") else 1  # the output pair that carries deck 2: the headphones, or a player's second layer
@@ -1189,7 +1250,7 @@ def case_ends():
                       "the end of %s, Key Lock %s, %+d %%" % (name, "on" if lock else "off", pct), "ms heard, dB, plays on, place: stock %s, clean %s" % (got["stock"], got["clean"]))
 
 
-ORDER = {"ends": case_ends, "odd": case_odd, "loops": case_loops, "keylock": case_keylock, "kmoves": lambda: case_moves(True), "beat": case_beat, "same": case_same, "lead": case_lead, "double": case_double, "doubles": case_doubles, "first": case_first, "look": case_look, "sound": case_sound, "loud": case_loud, "moves": case_moves, "loads": case_loads, "four": case_four}
+ORDER = {"ends": case_ends, "odd": case_odd, "loops": case_loops, "keylock": case_keylock, "middle": case_middle, "kmoves": lambda: case_moves(True), "beat": case_beat, "same": case_same, "lead": case_lead, "double": case_double, "doubles": case_doubles, "first": case_first, "look": case_look, "sound": case_sound, "loud": case_loud, "moves": case_moves, "loads": case_loads, "four": case_four}
 if not until(lambda: seen[0], bool, 200, 1):
     say("FAIL", "Engine's UI did not come up")
     sys.exit(1)

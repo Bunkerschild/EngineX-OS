@@ -11775,9 +11775,19 @@ static int hook_keylock_front(void *self, float *const *in, int n, float *const 
     return ret + before;
 }
 
+/* A tempo that is as good as none (#464). Out of every 512 frames the library makes a whole number of samples, always the smaller one: +0.0005 % asks for 511.9975, it makes 511 and
+ * spreads those. So from the first hair above 0 on it takes the song apart and puts it together again for nothing, and what comes is 0.195 % flat, 3.4 cents, less and less up to
+ * +0.2 %. A hair below 0 it takes all 512, changes nothing in them and gives them out that much slower. This makes the other side the same: with a key asked for that is higher by the
+ * tempo itself, 512 is what comes out. Up to +0.1 %, where both ways are as far beside the key. For every deck, also one that plays its Stems: both have to sound alike. */
+static float keylock_key(float stretch, float key) {
+    return key == 1.0f && stretch < 1.0f && stretch > 1.0f - 0.5f / 512 ? 1.0f / stretch * (1.0f + 2.4e-7f) : key; // the rest: 512 even when it is rounded down on the way
+}
+
 static int hook_keylock_stretch(float stretch, void *self, float *pitch, int sync) {
     struct sc_curve *k = keylock_of(keylock_core(self));
     if (k) k->stretch = stretch;
+    // With `stock` Engine's own words, but for a stretch that it was made to name (hook_keylock_tempo): it would have stayed at 1, where the library changes nothing.
+    if (__atomic_load_n(&song_on, __ATOMIC_RELAXED) || (k && k->named == stretch)) *pitch = keylock_key(stretch, *pitch);
     return keylock_stretch(stretch, self, pitch, sync);
 }
 
@@ -11824,7 +11834,8 @@ static void hook_keylock_begin(void *reader) {
     const int block = unit < 32000 ? 256 : unit < 64000 ? 512 : unit < 128000 ? 1024 : 2048;
     struct sc_curve *k = efficient ? keylock_take(stretcher) : keylock_of(keylock_core(stretcher));
     if (k) k->grid.reader = NULL, k->grid.gap = 0;
-    const double stretch = SONG_FIELD(reader, READER_STRETCH + sizeof(double), double); // the one it begins with. A platter that nearly stands: the gap would not fit
+    double stretch = SONG_FIELD(reader, READER_STRETCH + sizeof(double), double); // the one it begins with. A platter that nearly stands: the gap would not fit
+    if (k && stretch == k->under) stretch *= 1 + 5e-9; // the exact one again
     if (!k || !efficient || !(unit > 8000 && unit < 400000) || !(start > -1e9 && start < 1e9) || !(stretch > 0.2 && stretch < 4) || SONG_FIELD(reader, READER_ROOM, int) < 8 * block) {
         keylock_begin(reader);
         return;
@@ -11924,8 +11935,13 @@ static void hook_keylock_tempo(double speed, void *reader) {
     k->look = look;
     if (++k->stands < STANDS) return;
     k->stands = 0;
+    // A song that is played from its very first sample stands on whole samples at the exact stretch, see hook_keylock_begin. A hair less here: Engine goes on with the whole part of
+    // the place, and that is the one below. A place this far in the song is not rounded up, however long the deck plays.
+    const double at = SONG_FIELD(reader, READER_LAST, double) / *asked / speed, part = at - (double)(int64_t)at, hair = at > 1000 && (part < 1e-6 || part > 1 - 1e-6) ? 5e-9 : 0;
     *asked *= 1 + 4e-5;
-    keylock_tell(speed, reader);
+    keylock_tell(speed * (1 + hair), reader);
+    if (hair != 0) k->under = *asked;
+    k->named = (float)*asked;
 }
 
 // It is deleted: the next one at this address begins with a start of its own.

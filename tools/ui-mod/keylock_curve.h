@@ -47,6 +47,8 @@ struct sc_curve {
     uint32_t look;              /* when that was seen last, */
     int stands;                 /* and for how long it has been that */
     double beside;              /* the stretch that hook_keylock_begin set beside the exact one */
+    double under;               /* the one that hook_keylock_tempo set below the exact one, */
+    float named;                /* and the last one that it named, not Engine */
     uint32_t seen;              /* samples taken */
     uint32_t first, last;       /* the places that wait */
     uint32_t past;              /* samples of the past in room->song that are the song's, up to SC_CURVE_PAST */
@@ -170,6 +172,7 @@ static inline struct sc_curve *sc_curve_take(struct sc_curve *all, void *of, uns
         __atomic_store_n(&old->tick, tick, __ATOMIC_RELAXED);
         old->known = 0;
         old->stretch = 0;
+        old->under = old->named = 0;
         old->stands = 0;
         old->grid.reader = NULL;
         return old;

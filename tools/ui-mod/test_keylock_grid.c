@@ -496,6 +496,9 @@ static void all_rates(const char *name) {
     printf("%s: every start on the same place of the grid, 24 pairs of rates\n", name);
 }
 
+/* Right below 0 the official stretcher takes every block whole, too: nothing for two decks to be strangers in (hook_keylock_stretch). */
+static int as_it_is(double tempo) { return tempo <= 0 && tempo > -0.195; }
+
 static void check(const char *path) {
     static const uint32_t vtables[] = {0x2c8c75c, 0x2d0de48, 0x2e2fc38}, fetches[] = {0x184df08, 0x1899a20, 0x18c9228};
     static const struct plan plans[] = {
@@ -509,6 +512,10 @@ static void check(const char *path) {
         {48000, 44100, 1.5, 1.5, 20000, 33333, 0, 1, 1},
         {44100, 48000, 1.5, 2, 20000, 33333, 0, 1, 1},
         {96000, 96000, 1.5, 1.5, 20000, 33333, 0, 1, 0},
+        {44100, 44100, 0.0007, 0.05, 20000.25, 33333, 0, 1, 0}, /* a tempo that is as good as none (#464) */
+        {48000, 44100, 0.0007, 2, 20000, 33333, 0, 1, 1},
+        {44100, 44100, -0.0007, 0.09, 20000.25, 33333, 0, 1, 0},
+        {48000, 48000, 1.5, 0.0007, 20000, 33333, 0, 1, 0},
     };
     enum { PLANS = sizeof plans / sizeof *plans };
     static uint64_t was[PLANS][2];
@@ -560,7 +567,7 @@ static void check(const char *path) {
             printf("%s, %s, %.0f Hz (song %.0f), %+.1f then %+.1f %%%s: not in common %.1f dB, after the bend %.1f dB", b->name, stage ? stage == 1 ? "clean" : "stock" : "official", p->rate, p->song, p->tempo, p->to,
                    p->key != 1 ? ", shifted key" : p->fresh ? ", one just loaded" : "", before, after);
             if (stage == 1) assert(before < -28 && after < -28);
-            else assert(before > -10 && after > -10);
+            else assert((before > -10 || as_it_is(p->tempo - 0.001)) && (after > -10 || as_it_is(p->to))); /* from rest the reader does not listen to 0.001 % */
             if (!stage) was[i][0] = sum_of(first), was[i][1] = sum_of(second);
             if (stage == 2) assert(was[i][0] == sum_of(first) && was[i][1] == sum_of(second));
             if (p->key == 1) {
@@ -593,11 +600,11 @@ static void check(const char *path) {
             printf("%s, 15 kHz while the tempo moves by +-%.2f %%: its pitch jumps by %.1f dB, without the grid %.1f dB\n", b->name, by, with, without);
             assert(with < without + 1.5);
         }
-        static int official_ticks[8]; /* a song played from its very first sample; and from another one, where nothing ever ticks */
-        for (int i = 0, all = 0; i < 8; i++) {
-            const double at = i < 6 ? 0 : 44100, by = (const double[]){1.5, 2, -3, 0.7, 1.5, -3, 1.5, 0.7}[i], rate = i == 4 || i == 5 ? 48000 : 44100;
+        static int official_ticks[12]; /* a song played from its very first sample; from another one, where nothing ever ticks; and from the first at a tempo that the reader is told late */
+        for (int i = 0, all = 0; i < 12; i++) {
+            const double at = i < 6 || i > 7 ? 0 : 44100, by = (const double[]){1.5, 2, -3, 0.7, 1.5, -3, 1.5, 0.7, 0.0007, -0.0007, 0.0007, -0.0005}[i], rate = i == 4 || i == 5 || i > 9 ? 48000 : 44100;
             const int n = ticks(at, by, rate);
-            printf("%s, %s, from sample %.0f on, %+.1f %%, %.0f Hz: %d ticks in ten seconds\n", b->name, stage ? stage == 1 ? "clean" : "stock" : "official", at, by, rate, n);
+            printf("%s, %s, from sample %.0f on, %+.5g %%, %.0f Hz: %d ticks in ten seconds\n", b->name, stage ? stage == 1 ? "clean" : "stock" : "official", at, by, rate, n);
             all += n;
             if (!stage) official_ticks[i] = n;
             assert(stage != 0 || i != 5 || all > 8);
