@@ -256,6 +256,42 @@ Item {
         probe.Window.window.contentItem.grabToImage(function (r) { r.saveToFile(f) })
     }
 
+    // ---- the browse knob and BACK -----------------------------------------------------------------------------------------------------
+    // Both act on what the screen has in front (/Qml/ControlFocus): with a window that counts as open and is not there, or a list without a place for
+    // them, the knob's press and BACK do nothing until Engine starts again. Looked at all the time, before the next episode closes everything.
+    function goes(name) { const p = Planck.getRedirectProperty("/Qml/ControlFocus/" + name); return p && p.path !== "/Qml/ControlFocus/" + name ? String(p.path) : "" }
+    function knobState() {
+        const v = PlanckGUI.views, m = v.prompts ? v.prompts.getView(planckQuickView.screenLocation) : null, f = tr("/Qml/ControlFocus/FocusArea")
+        const cc = Planck.librarianController.currentCollectionController, d = tr("/Client/Librarian/DevicesController/CurrentDevice"), c = tr("/Client/Librarian/Collections")
+        const e = typeof v.beatGridEditor === "function" ? v.beatGridEditor(planckQuickView.screenLocation) : null
+        return {press: goes("Action"), back: goes("Back"), index: goes("Index"), browse: !!tr("/GUI/ShowBrowseView").state, area: f ? f.string : "", areas: f ? f.numEntries : 0, collection: c ? c.string : "",
+            drive: d ? String(d.string).split("/").pop() : "", dialog: !!root.dialogOpen, children: root.foreground.children.length, fx: !!root.djFxSelectDialogOpen, box: !!(m && m.visible), grid: !!(e && e.isOpen),
+            source: !!v.sourceScreenView.visible, center: !!v.controlCenter.isOpen, boarding: !!(v.onBoardingController && v.onBoardingController.onboardingScreenShown),
+            focus: String(planckQuickView.activeFocusItem || "").replace(/_QML.*|\(0x.*/, "")}
+    }
+    function knobFault(k) { // "" while each of the two does something, or something in front says what they are for
+        if (k.box || k.center || k.source || k.boarding || dialogs().length || Qt.inputMethod.visible) return ""
+        if (!k.back) return "BACK goes nowhere"
+        if (k.browse && !k.press && k.area !== "SearchField") return "the knob's press goes nowhere"
+        if (k.browse && k.areas < 2 && swipeRows().length) return "the list on the screen can not be reached"
+        return ""
+    }
+    Timer {
+        interval: 300; repeat: true; running: probe.mode === "monkey"
+        property string last: ""
+        property double since: 0
+        onTriggered: {
+            let k = null, fault = ""
+            try { k = probe.knobState(); fault = probe.knobFault(k) } catch (e) { fault = "" + e }
+            const now = fault ? fault + "|" + JSON.stringify(k) : ""
+            if (now !== last) { last = now; since = Date.now(); return }
+            if (!now || !since || Date.now() - since < 2500) return
+            since = 0 // said once
+            probe.say("KNOB|" + probe.episode + "|" + now)
+            probe.shot("knob-" + probe.episode)
+        }
+    }
+
     // ---- pages --------------------------------------------------------------------------------------------------------------------------
     Repeater {
         id: availSources

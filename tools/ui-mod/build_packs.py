@@ -10561,6 +10561,16 @@ SERVICES_MAIN = """
 			scLoginLocal = /:8080\\/m\\//.test(v.target || "")
 		})
 	}
+	// BACK on a window that stock gave the knob and BACK no place on (StateNodes/ControlFocusNode.qml): what the window's own X does.
+	function scCloseWindow() {
+		if (scServerTyping || scServerDlgs.length > 0) return // somebody types an address
+		if (scLogin !== "") { scLogin = ""; scLoginOpen = ""; scLoginReqGen = (scLoginReqGen || 0) + 1; return } // as "Not now"
+		const w = root.currentOverlay
+		if (!w) { root.closeDialogs(); return } // the sort menu and the Sweep FX page listen to that
+		const x = typeof w.crossClicked === "function"
+		w.hide()
+		if (x) w.crossClicked()
+	}
 	function scLoginDone() {
 		const closedId = scLogin
 		if (typeof root !== "undefined" && root) {
@@ -26167,9 +26177,49 @@ def edits(dev: bool):
             '              ? "/Client/Librarian/LoadToDeck%1".arg(root.activeDeck)\n',
         ),
     ]
+    # The knob and BACK go to the first page of this list that says it is on the screen. Two kinds of page have no entry there in stock, and both buttons did
+    # nothing on them until the page was closed on the screen or with VIEW (or Engine was started again):
+    # - the Instant Double and Key Sync list of a player: its entry (States/RemoteDeckState.qml) is written, but no list names it, and it knows nothing of a
+    #   turn. The all-in-ones' list (DeckPickerState) has both. A player on its own comes there with two quick presses of the knob on the deck view: an empty page.
+    # - every other window without an entry (recording, lighting, Engine Connect, sign-in, the sort menu, Sweep FX): BACK is that window's X (root.scCloseWindow).
+    #   Not while a recording is made louder: stock takes the X and the keys away for that long.
     scaled[ROOT + "StateNodes/ControlFocusNode.qml"] = [(
         "    property bool loadToDeckDirectly: Config.device.isPlayer\n",
         f"    property bool loadToDeckDirectly: {is_player}\n",
+    ), (
+        "        DeckPickerState {\n            target: node.redirectedProperties\n        },\n",
+        "        DeckPickerState {\n            target: node.redirectedProperties\n        },\n"
+        "        State {\n"
+        '            name: "ScRemoteDeckPicker"\n'
+        '            when: Planck.getProperty("/GUI/ShowRemoteDeckPicker").translator.state\n'
+        "\n"
+        "            PropertyChanges {\n"
+        "                target: node.redirectedProperties\n"
+        '                index: "/Client/Librarian/DevicesController/RemoteDeckPickerSelectionIndex"\n'
+        '                action: "/Client/Librarian/DevicesController/RemoteDeckPickerSelected"\n'
+        '                back: "/Qml/CloseCurrentDialog"\n'
+        '                forward: "/Qml/CloseCurrentDialog"\n'
+        "            }\n"
+        "        },\n",
+    ), (
+        "        UnassignedPlaylistBankState {\n            target: node.redirectedProperties\n        }\n",
+        "        UnassignedPlaylistBankState {\n            target: node.redirectedProperties\n        },\n"
+        "        State {\n"
+        '            name: "ScAnyWindow"\n'
+        "            when: root.dialogOpen && !node.scRecordingLouder\n"
+        "\n"
+        "            PropertyChanges {\n"
+        "                target: node.redirectedProperties\n"
+        '                back: "/Qml/ControlFocus/ScCloseWindow"\n'
+        '                forward: "/Qml/ControlFocus/ScCloseWindow"\n'
+        "            }\n"
+        "        }\n",
+    ), (
+        "    property bool librarySearchVisible: false\n",
+        "    property bool librarySearchVisible: false\n"
+        '    readonly property QObjProperty pScRecordingView: Planck.getProperty("/GUI/RecordingView")\n'
+        "    readonly property bool scRecordingLouder: !!(pScRecordingView && pScRecordingView.translator && pScRecordingView.translator.state &&\n"
+        "        Planck.recordingViewController && Planck.recordingViewController.state === RecordingViewStateController.Normalising)\n",
     )]
     scaled[prefs + "Entries/PlayerNumber.qml"] = [(
         "    active: Config.device.isPlayer\n",
@@ -27803,6 +27853,14 @@ def legacy_qml_fixes():
             '		name: "ScSourceSelect"\n'
             "		translatorType: 3\n"
             "		Component.onCompleted: translator.state = false\n"
+            "	}\n"
+            "	StateProperty {\n" # BACK on a window that has no place in ControlFocusNode's list
+            '		name: "ScCloseWindow"\n'
+            "		translatorType: 3\n"
+            "		ActionTranslatorStateChangeNotifier {\n"
+            '			prop: Planck.getProperty("/Qml/ControlFocus/ScCloseWindow")\n'
+            "			onChanged: root.scCloseWindow()\n"
+            "		}\n"
             "	}\n",
         )],
         ROOT + "StateNodes/States/SourceScreenState.qml": [(
