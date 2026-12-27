@@ -908,10 +908,10 @@ u.deck[1].pos -= 2000; u.run(280); assert.equal(u.root.scAm.phase, "wait"); asse
         # Its first look afterwards sees the decks as they were before. Seen in the real Engine with a screen that takes two seconds for a look: SYNC was
         # taken for not taken, and at the end the old song ran out and Continue put another one beside the one that had just come in, for good.
         self.sim(self.LIST + """
-const marks = {load: s => s.root.scAm.phase === "load", armed: s => s.root.scAm.phase === "armed", sync: s => s.said("press Sync").length > 0, mix: s => s.root.scAm.phase === "mix",
+const marks = {load: s => s.root.scAm.phase === "load", soon: s => s.root.scAm.phase === "ready" && s.deck[1].pos > s.root.scAm.plan.fromMs - 2000, armed: s => s.root.scAm.phase === "armed", sync: s => s.said("press Sync").length > 0, mix: s => s.root.scAm.phase === "mix",
   ending: s => s.root.scAm.phase === "mix" && s.deck[1].pos > s.root.scAm.plan.toMs - 500, close: s => s.root.scAm.phase === "close"}
 const steps = (from, to, by) => { const v = []; for (let x = from; x <= to; x += by) v.push(x); return v }
-const hits = {sync: [0, 10], armed: [40, 50, 60], mix: [440, 450, 460, 470, 480], close: [0, 10, 20], ending: [], load: []} // where the older page went wrong
+const hits = {sync: [0, 10], armed: [40, 50, 60], mix: [440, 450, 460, 470, 480], close: [0, 10, 20], ending: [], load: [], soon: [300]} // where the older page went wrong
 let ran = 0
 for (const name in marks) for (const ms of [450, 1700, 2600]) for (const after of hits[name].concat(steps(0, 600, 120))) {
   const u = make({list}), what = "still for " + ms + " ms, " + after + " ms after " + name
@@ -920,7 +920,7 @@ for (const name in marks) for (const ms of [450, 1700, 2600]) for (const after o
   const listen = s => { if (s.deck[1].song.id !== 1 && s.deck[1].plays && s.deck[1].gain > 0.02) beside += 10; return false }
   u.until(s => listen(s) || (s.deck[2].plays && !s.deck[1].plays && s.root.scAm.phase === "wait")); u.run(6000, listen)
   const mixed = u.fades.filter(f => f[2] === "in" || f[2] === "out")
-  assert.deepEqual([mixed.length, mixed[0][4], mixed[0][5]], [2, false, ""], what + ": one transition, on the beat")
+  assert.deepEqual([mixed.length, mixed[0] && mixed[0][4], mixed[0] && mixed[0][5]], [2, false, ""], what + ": one transition, on the beat")
   assert.deepEqual([u.deck[1].plays, u.deck[2].plays, u.deck[1].gain, u.deck[2].gain, beside], [false, true, 1, 1, 0], what + ": one song is heard and no deck stays silent")
   assert.equal(u.root.scAm.why, "", what); assert.ok(u.root.scAm.glide, what + ": back to its own tempo")
   if (u.deck[1].song.id === 1) continue
@@ -935,6 +935,45 @@ v.root.scAutoMixOn = false; v.root.scAmSwitched(); v.run(200); assert.deepEqual(
 // a DJ who puts a song of their own there and plays it a second later is not stopped
 const w = make({list}); w.begin(1, 0); w.until(s => s.root.scAm.phase === "close"); w.run(300); w.load(1, list[4], false); w.until(s => s.deck[1].song.id === 5); w.run(1200)
 w.root.scTr("/Engine/Deck1/Play").state = true; w.run(3000); assert.ok(w.deck[1].plays && w.deck[2].plays && w.deck[1].gain === 1)
+""")
+
+    def test_a_screen_that_stands_still_is_no_hand_on_the_song_the_dj_has_ready(self):
+        # SYNC moves what the deck's pitch fader is said to stand at. Seen only when 0.8 s were over, that was the DJ's hand on it: nothing was mixed.
+        self.sim("""
+const list = [song(1, 120, 120000), song(2, 124, 75000), song(3, 118, 90000)], mine = () => song(50, 124, 200000, {cue: 2000})
+let apart = null // the beats between the two songs in a transition without a pause: the DJ's place need not be on a bar line, and it is the same after one
+{ const u = make({decks: 2, list, others: [mine()]}); u.begin(1, 0); u.run(1000); u.deck[2].song = mine(); u.deck[2].pos = 2000; u.run(3000); u.deck[2].pos = 30130
+  u.until(s => s.starts.length === 1); u.run(1000); apart = u.beat(1) - u.beat(2) }
+assert.ok(Math.abs(apart - Math.round(apart)) < 0.2, "beats " + apart)
+for (const lit of [false, true]) for (const [name, mark] of [["soon", s => s.root.scAm.phase === "ready" && s.deck[1].pos > s.root.scAm.plan.fromMs - 2000], ["armed", s => s.root.scAm.phase === "armed"],
+  ["sync", s => s.said("press Sync").length > 0], ["mix", s => s.root.scAm.phase === "mix"]]) for (const ms of [450, 1100, 1700, 2600]) for (const after of [0, 20, 60, 200, 460]) {
+  const u = make({decks: 2, list, others: [mine()]}), what = "still for " + ms + " ms, " + after + " ms after " + name + (lit ? ", SYNC lit before" : "")
+  u.begin(1, 0); u.run(1000); u.deck[2].song = mine(); u.deck[2].pos = 2000; u.run(3000); u.deck[2].pos = 30130; if (lit) u.deck[2].sync = "BeatOrBarSync"
+  u.until(mark); u.run(after); u.stall(ms)
+  u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"], what); u.run(1000)
+  assert.ok(Math.abs(u.beat(1) - u.beat(2) - apart) < 0.25, what + ": " + (u.beat(1) - u.beat(2) - apart) + " beats beside where it belongs")
+  u.until(s => s.root.scAm.phase === "wait"); assert.equal(u.root.scAm.why, "", what)
+  assert.ok(u.fades.filter(f => f[2] === "in" || f[2] === "out").every(f => !f[4]), what + ": on the beat")
+}
+""")
+
+    def test_a_song_whose_analysis_ends_on_the_waiting_deck_is_not_moved_by_a_hand(self):
+        # Recorded in the real Engine: 50 ms after the analysis of a new streamed song has ended, Engine puts it on its first beat.
+        self.sim("""
+for (const fresh of [1700, 8000, 20000, 28000]) {
+  const list = [song(1, 120, 120000), song(2, 124, 75000, {fresh}), song(3, 118, 90000)]
+  const u = make({decks: 2, list}); u.begin(1, 0); const seen = {}
+  u.run(200000, s => { seen[s.root.scAm.why] = 1; return s.starts.length === 1 })
+  assert.deepEqual(Object.keys(seen), [""], "analysed for " + fresh); assert.deepEqual(u.starts[0].slice(1), [2, 2, "mix"]); assert.equal(u.root.scAm.theirs, false)
+  assert.ok(u.fades.filter(f => f[2] === "in" || f[2] === "out").every(f => !f[4]), "analysed for " + fresh + ": on the beat")
+}
+// moved by hand while it was still analysed, or a second after it: the DJ's, from there
+for (const at of [4000, 9000]) {
+  const list = [song(1, 120, 120000), song(2, 124, 75000, {fresh: 6000}), song(3, 118, 90000)]
+  const u = make({decks: 2, list}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "ready"); u.run(at); u.deck[2].pos = 20000
+  u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 2, "mix"]); assert.equal(u.root.scAm.theirs, true)
+  assert.equal(u.said("seek 2").map(x => Number(x.split(" ")[2])).pop(), 20039, at + " ms after the load")
+}
 """)
 
     def test_the_three_choices_and_the_official_switch(self):
