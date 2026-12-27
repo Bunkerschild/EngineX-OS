@@ -510,7 +510,8 @@ type shadowState struct {
 	copyGridTries       map[string]int
 	copyGridBusy        map[string]bool
 	copyGridRetry       map[string]time.Time
-	copyTrackIDs        map[string]int64 // local shadow copy path -> local m.db Track.id
+	copyTrackIDs        map[string]int64     // local shadow copy path -> local m.db Track.id
+	copyWaves           map[string]*copyWave // local shadow copy path -> where its large waveform comes from (shadow_wave.go)
 	copyTrackIDBusy     map[string]bool
 	regridSockPath      string // Unix datagram socket owned by the 5.3.0 native hook; empty disables notification
 	gridGenMu           sync.Mutex
@@ -663,6 +664,7 @@ func (s *Server) releaseShadowMemory() {
 	sh.consoleIP, sh.consoleLink, sh.consoleSeq, sh.consoleAt = "", "", 0, time.Time{}
 	clear(sh.peers)
 	clear(sh.peerLocal)
+	clear(sh.copyWaves)
 	clear(sh.ownWaits)
 	clear(sh.peerSeq)
 	clear(sh.peerTaken)
@@ -3599,7 +3601,7 @@ func (s *Server) peerAnalysisPair(ctx context.Context, perfURL string, p peerDec
 		if lerr != nil {
 			continue
 		}
-		local := shadowAnalysisPair{expf: ex, native: nat, gen: gen}
+		local := shadowAnalysisPair{expf: expfWithoutGuessedPeaks(ex), native: nativeWithoutGuessedPeaks(nat), gen: gen}
 		if !shadowIsPlayerBoard() {
 			local.native, local.noFill = nil, "not a player"
 		}
@@ -4372,12 +4374,17 @@ func (s *Server) shadowLegacy(role string, now time.Time, all bool, lines ...[]i
 			d.Path = sh.files[key]
 			if d.Path == "" {
 				if !silent {
+					sh.followCopyWaves(p)
 					s.shadowFetchPeer(key, p)
 				}
 				d.Progress, d.Error = sh.copyShown(key)
 				if p.Analysed != nil && !*p.Analysed && p.PerfGen == "" && (d.Progress == 0 || d.Progress == 1) && (d.Error == "" || strings.HasPrefix(d.Error, "no analysis")) {
 					d.Progress, d.Error = 0, shadowAnalysing // the audio is here or on its way; its Engine works on the track
 				}
+			} else if s.copyAwaitsWave(d.Path, p) {
+				// As while the copy runs: Engine must not load it before its picture is here. The audio is, so the lane says what it
+				// waits for: the source's Engine.
+				d.Path, d.Error = "", shadowAnalysing
 			} else if p.GridGen != "" && !silent {
 				if p.GridGen != sh.copyGridGens[key] && now.Sub(p.gridSince) >= shadowGridSettle {
 					// The source edited this track's beat grid. Refresh sidecars
@@ -4691,6 +4698,7 @@ func (s *Server) shadowFetchCDJ(key string, host net.IP, slot byte, id uint32) {
 			}
 			if p, err := enginedb.EncodePerformance(t, a); err == nil && p.Complete {
 				perf, _ = perfFromBlobs(t.BPM, p.TrackData, p.Beats, p.Overview)
+				perf = expfWithoutGuessedPeaks(perf) // a copy never calculates with peaks nobody measured
 			}
 		}
 		_ = savePerf(local, perf)
@@ -4854,8 +4862,9 @@ func (s *Server) shadowFetchPeer(key string, p peerDeck) {
 		}
 		pair.rgb = make(chan []byte, 1)
 		go func() { pair.rgb <- fetchShadowRGB(ctx, perfURL) }()
-		large := make(chan []byte, 1)
-		go func() { large <- s.fetchCopyWave(ctx, p, port) }()
+		s.shadow.mu.Lock()
+		large, spare := s.startCopyWave(s.shadow.noteCopyWave(local, p, port), true)
+		s.shadow.mu.Unlock()
 		if err := <-audio; err != nil {
 			return "", err
 		}
@@ -4874,7 +4883,7 @@ func (s *Server) shadowFetchPeer(key string, p peerDeck) {
 		}
 		_ = os.Remove(local + ".perf.regrid")
 		_ = os.Remove(local + ".perf.regrid.run")
-		saveShadowWave(local, large)
+		saveShadowWave(local, large, spare)
 		if err := os.Rename(cp.staged, local); err != nil {
 			removeShadowSidecars(local)
 			return "", err
@@ -5278,7 +5287,18 @@ func (s *Server) shadowRefreshPeerPerf(key string, p peerDeck, old string) {
 				removeShadowSidecars(local)
 				return "", err
 			}
-			_ = os.Link(old+shadowWaveExt, local+shadowWaveExt)
+			linked := os.Link(old+shadowWaveExt, local+shadowWaveExt)
+			_ = os.Link(old+shadowWaveMore+shadowWaveExt, local+shadowWaveMore+shadowWaveExt)
+			s.shadow.mu.Lock()
+			w := s.shadow.noteCopyWave(local, p, port)
+			var wave, more <-chan []byte
+			if linked != nil {
+				wave, more = s.startCopyWave(w, true)
+			}
+			s.shadow.mu.Unlock()
+			if wave != nil {
+				saveShadowWave(local, wave, more)
+			}
 		}
 		s.shadowCopyGen(key, gen)
 		if local != old {
@@ -5678,6 +5698,7 @@ func (s *Server) shadowCleanCopies(keep string) {
 			delete(sh.copyGridTries, k)
 			delete(sh.copyGridRetry, k)
 			delete(sh.copyTrackIDs, f)
+			delete(sh.copyWaves, f)
 		}
 	}
 }

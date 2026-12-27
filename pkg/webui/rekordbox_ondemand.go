@@ -122,6 +122,7 @@ func (s *Server) startRekordboxOnDemand() {
 		s.serveRekordboxFilledNotify(w, r, true)
 	})
 	mux.HandleFunc("POST "+RekordboxWaveRoute, s.serveRekordboxWave)
+	mux.HandleFunc("POST "+ShadowCopyWaveRoute, s.serveShadowCopyWave)
 	mux.HandleFunc("POST "+RekordboxAnalysisRoute, s.serveRekordboxAnalysis)
 	mux.HandleFunc("POST "+RekordboxListWavesRoute, s.serveRekordboxListWaves)
 	srv := &http.Server{
