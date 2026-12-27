@@ -1,8 +1,10 @@
 [Unit]
 Description=EngineX start film, from power-on until Engine draws, and on in Engine's splash (first generation)
-# engine.service wants it and waits for nothing: it begins with the first services, seconds before Engine, and again when Engine starts again.
+# engine.service wants it and waits for nothing: it begins beside it, ten seconds or more before Engine draws, and again when Engine starts again. Like everything
+# of ours that looks into /data/enginex it comes after enginex-prepare.service, which may be moving that folder or taking the safe mode back (#103).
 # It only ever writes a picture into /dev/fb0 (tools/bootvid/start_film.h) and never takes the screen, so Engine cannot be kept from it. Whatever
 # fails here leaves the boot loader's start picture, which is the film's first.
+After=enginex-prepare.service
 RequiresMountsFor=/data /tmp
 ConditionPathExists=!/data/enginex/ui/safe-mode
 ConditionPathExists=!/run/enginex/guard/safe-mode

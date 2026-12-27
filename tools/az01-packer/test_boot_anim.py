@@ -474,11 +474,12 @@ class BootAnimationPlumbingTest(unittest.TestCase):
 
     def test_the_start_film_service_of_the_first_generation(self):
         unit = self._start_film_unit()
-        # Begins with /data, seconds before Engine, and holds nobody up: Engine wants it, waits for it nowhere, and it asks for no official unit.
+        # Begins beside Engine, long before it draws, and holds nobody up: Engine wants it, waits for it nowhere, and it asks for no official unit.
         drop_in = (REPO_ROOT / "rootfs-overlay/etc/systemd/system/engine.service.d/60-ui-hook.conf").read_text(encoding="utf-8")
         self.assertRegex(drop_in, r"(?m)^Wants=.*\benginex-start-film\.service\b")
         self.assertNotRegex(drop_in, r"(?m)^(After|Requires|BindsTo)=.*enginex-start-film")
-        self.assertNotRegex(unit, r"(?m)^(Requires|BindsTo|Requisite|After)=")
+        self.assertNotRegex(unit, r"(?m)^(Requires|BindsTo|Requisite)=")
+        self.assertEqual(re.findall(r"(?m)^After=(.*)$", unit), ["enginex-prepare.service"])  # test_az01_packer.py OverlayOrderingTests
         self.assertNotRegex(unit, r"(?m)^(Before|DefaultDependencies)=")
         self.assertIn("RequiresMountsFor=/data /tmp\n", unit)
         for where in ("/data/enginex/ui", "/run/enginex/guard"):  # there the official software starts, and nobody would end the film
