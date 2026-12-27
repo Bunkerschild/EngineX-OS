@@ -37,16 +37,17 @@ class DriveMenusTest(unittest.TestCase):
 (async () => {
   renderDrives(); say.first = $('tkDrive').value;                       // the page opens, nothing is known yet
   answer = [stick, own]; await showDrives(); say.arrived = $('tkDrive').value;
-  answer = [stick, card, own]; await showDrives(); $('tkDrive').choose('CARD'); await showDrives(); say.chosen = $('tkDrive').value;
+  answer = [stick, card, own]; await showDrives(); $('tkDrive').choose('CARD'); $('tkFolder').value = 'Music'; await showDrives(); say.chosen = $('tkDrive').value; say.kept = $('tkFolder').value;
   $('tkDrive').choose('@nas'); await showDrives(); renderDrives(); say.nas = $('tkDrive').value;
   $('tkDrive').choose('GIGS'); answer = [card, own]; await showDrives(); say.pulled = $('tkDrive').value;
-  answer = []; await showDrives(); say.none = $('tkDrive').value;       // every drive is out: the NAS is all there is
+  $('tkFolder').value = 'Music'; answer = []; await showDrives(); say.none = $('tkDrive').value;       // every drive is out: the NAS is all there is
+  say.emptied = $('tkFolder').value;                                    // #505: the path belonged to the drive that is gone
   answer = [stick, own]; await showDrives(); say.back = $('tkDrive').value;
   console.log(JSON.stringify(say));
 })()"""
         out = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), {"first": "@nas", "arrived": "GIGS", "chosen": "CARD", "nas": "@nas", "pulled": "CARD", "none": "@nas", "back": "GIGS"})
+        self.assertEqual(json.loads(out.stdout), {"first": "@nas", "arrived": "GIGS", "chosen": "CARD", "nas": "@nas", "pulled": "CARD", "none": "@nas", "back": "GIGS", "kept": "Music", "emptied": ""})
 
 
 if __name__ == "__main__":

@@ -236,3 +236,32 @@ func TestImportFolderListNeedsTheSameSignIn(t *testing.T) {
 		t.Fatalf("import %d, folders %d", imp, list)
 	}
 }
+
+// A folder name may end or begin with a space; what is typed with stray spaces is still trimmed.
+func TestImportFolderNameWithSpacesAtItsEnds(t *testing.T) {
+	s, drive, _ := traktorServer(t) // Music/a.mp3
+	root := filepath.Join(s.mediaRoot(), drive)
+	makeFolders(t, root, "Sets ")
+	tree := tf.TraktorSample()
+	if err := os.WriteFile(filepath.Join(root, "Sets ", "b.mp3"), tf.TraktorMP3(&tree, 40, 576), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(root, "Engine Library", "Database2", "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO Track(id,path,filename) VALUES(2,'../Sets /b.mp3','b.mp3')`); err != nil {
+		t.Fatal(err)
+	}
+	if code, v := traktorCall(t, s.handleTraktorSettings, http.MethodPost, "/api/traktor", `{"enabled":true}`); code != 200 {
+		t.Fatalf("enable: %d %v", code, v)
+	}
+	for folder, path := range map[string]string{"Sets ": "../Sets /b.mp3", "  Music  ": "../Music/a.mp3"} {
+		code, v := traktorCall(t, s.handleTraktorImport, http.MethodPost, "/api/traktor/import?preview=1&"+inFolder(drive, folder), "")
+		tracks, _ := v["tracks"].([]any)
+		if code != 200 || v["checked"] != float64(1) || len(tracks) != 1 || tracks[0].(map[string]any)["path"] != path {
+			t.Errorf("folder %q: %d %v", folder, code, v)
+		}
+	}
+}
