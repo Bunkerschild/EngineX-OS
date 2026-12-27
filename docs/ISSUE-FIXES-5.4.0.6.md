@@ -92,6 +92,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **The knob and BACK on every window: Instant Double of a player, recording, lighting, Engine Connect, sign-ins, sort menu (the maintainer's SC5000: "tapping the knob does nothing, and the back button does nothing either")** | `tools/ui-mod/build_packs.py` (`ScRemoteDeckPicker`, `ScAnyWindow`, `scPickMarked()`, `scCloseWindow()`), `tools/az01-packer/ui-monkey-probe.qml` | 1458 | 7a07b8206, b40602b90 | the maintainer's SC5000 |
 | **The start film of the first generation comes to its end (the maintainer's SC5000: "only displays the first few seconds and never plays through to the end")** | `rootfs-overlay/etc/systemd/system/enginex-start-film.service`, `tools/bootvid/start_film.h`, `tools/ui-mod/bootvid_hook.h`, `splash_anim.py`, `build_packs.py` (`SPLASH_STAYS`), `tools/az01-packer/build-release.sh` | 1127 | 63d45e9ff | the maintainer's SC5000: film the start from power-on to the decks |
 | **The on-screen keyboard has ě and ů (an owner's PRIME 4+: "Only ě and ů are missing")** | `tools/ui-mod/build_packs.py`, `tools/ui-mod/keyboard_layouts/en_US/main.qml` | 1459 | b12bf82ec | an owner's PRIME 4+ |
+| **`start-stems.sh`: Stems for a drive, question by question (written by jacekruf, PRIME 4 G2)** | `tools/stems/start-stems.sh`, `tools/az01-packer/build-installer.sh` | 1460 | c2e44cc74 | an owner's Linux computer |
 
 ## 1b. Deferred to the next update
 
