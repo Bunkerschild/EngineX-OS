@@ -42,7 +42,7 @@ func (g *tidalGateway) streamedCopy(uri string, deck bool) string {
 		}
 	}
 	// No row of the gateway's: a track of Engine's own services (#513).
-	if id, ok := officialTrackID(uri); ok && g.s.jobs != nil {
+	if id, ok := officialTrackID(uri); ok {
 		return g.s.stemmedPath(providers.Track{Provider: officialProvider, ID: id})
 	}
 	return ""
