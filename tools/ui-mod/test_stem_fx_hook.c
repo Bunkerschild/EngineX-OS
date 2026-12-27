@@ -408,14 +408,14 @@ static void test_press(void) {
         float g = match(the_part, P + 1000, BEAT - 1000, AT - BEAT, &rest);
         CHECK(fabsf(g - SC_SFX_FIRST) < 0.002f && rest < 0.002f, "part %u: first repeat %.4f of the part one beat ago, %.4f left over", the_part, g, rest);
         double before = 0;
-        for (int b = 0; b < 12; b++) {
+        for (int b = 0; b < (int)SC_SFX_PASSES; b++) {
             double e = 0;
             for (uint32_t i = P + b * BEAT + 1000; i < (uint32_t)P + (b + 1) * BEAT - 1000; i++) e += added(i) * added(i);
             e = sqrt(e / (BEAT - 2000));
             CHECK(e > 0 && (!b || e < 0.62 * before), "part %u: repeat %d is not quieter (%.6f after %.6f)", the_part, b, e, before);
             before = e;
         }
-        CHECK(same(P + 12 * BEAT, heard.n), "part %u: something rings after 12 beats", the_part);
+        CHECK(same(P + SC_SFX_PASSES * BEAT, heard.n), "part %u: something rings after ten beats", the_part);
         /* The three others: with the part itself silent there is nothing to repeat, and not one bit may differ. */
         only(-1); loud[the_part] = 0;
         both(s_press);
@@ -436,7 +436,7 @@ static void test_press(void) {
     both(s_press_inside);
     float g = match(VOCAL, P + 1000, BEAT - 1000, AT - BEAT, &rest);
     CHECK(fabsf(g - SC_SFX_FIRST) < 0.002f && rest < 0.002f, "a press while the deck reads a block, after another block was counted: first repeat %.4f, %.4f left over", g, rest);
-    puts("press: 12 repeats one beat apart, the others bit for bit the same, no step at the edges");
+    puts("press: ten repeats one beat apart, the others bit for bit the same, no step at the edges");
 }
 
 /* One repeat is one beat of the track, counted at the track's own sample rate, whatever the sound card runs at. */
@@ -474,7 +474,7 @@ static void test_ends(void) {
     both(s_load_same);
     CHECK(most(P, Q) > 0.05f && same(Q + (single ? 2 * SFX_SINGLE : 0), heard.n), "a new track at the address of the last one starts with an old echo");
     both(s_load_elsewhere);
-    CHECK(most(Q, Q + 1000) > 0.05f && most(P + 10 * BEAT, P + 11 * BEAT) > 0, "a load on another deck ends the echo");
+    CHECK(most(Q, Q + 1000) > 0.05f && most(P + (SC_SFX_PASSES - 1) * BEAT, P + SC_SFX_PASSES * BEAT) > 0, "a load on another deck ends the echo");
     both(s_load_without);
     CHECK(most(P, Q) > 0.05f && same(Q + (single ? 2 * SFX_SINGLE : 0), heard.n), "a new track without Stems starts with an old echo");
     /* the deck still played the old track when the load began: none of that is on the tape of the new one */
@@ -530,7 +530,7 @@ static void test_place(void) {
     both(s_backwards);
     CHECK(isfinite(most(0, heard.n)) && most(0, heard.n) < 1.0f, "a deck that ran backwards");
     both(s_two);
-    CHECK(same(P + 30 * READ + 12 * BEAT, heard.n) && most(P + 12 * BEAT, P + 30 * READ + 12 * BEAT) > 0, "two parts out: each has its own 12 beats");
+    CHECK(same(P + 30 * READ + SC_SFX_PASSES * BEAT, heard.n) && most(P + SC_SFX_PASSES * BEAT, P + 30 * READ + SC_SFX_PASSES * BEAT) > 0, "two parts out: each has its own ten beats");
     /* a track that does not start at the deck's zero, and Stems that start somewhere else in their file */
     track_at = 5000;
     stems_at = 0;
@@ -563,8 +563,8 @@ static void test_place(void) {
                   c[i].name, b, k.low, k.high, want, k.beside);
             printf("  %s, repeat %d: level %.3f to %.3f, %+.1f ms\n", c[i].name, b, k.low, k.high, k.beside / 48.0);
         }
-        CHECK(same(pressed_at + 12 * BEAT + Q + 280 * 13, heard.n), "%s: it rings on after 12 beats of what is heard", c[i].name);
-        CHECK(most(pressed_at + 11 * BEAT, pressed_at + 12 * BEAT - 4000) > 0, "%s: it is over too soon", c[i].name);
+        CHECK(same(pressed_at + SC_SFX_PASSES * BEAT + Q + 280 * 13, heard.n), "%s: it rings on after ten beats of what is heard", c[i].name);
+        CHECK(most(pressed_at + (SC_SFX_PASSES - 1) * BEAT, pressed_at + SC_SFX_PASSES * BEAT - 4000) > 0, "%s: it is over too soon", c[i].name);
     }
     ahead = 0;
     make_track();
@@ -602,8 +602,8 @@ static void test_without_key_lock(void) {
             const double g = xy / yy, rest = sqrt(fmax(0, xx - g * xy) / xx), want = SC_SFX_FIRST * pow(SC_SFX_FEEDBACK, b);
             CHECK(g > 0.93 * want && g < 1.01 * want && rest < (b ? 0.2 : 0.01), "speed %.3f, repeat %d: level %.3f (not %.3f), %.3f left over", single, b + 1, g, want, rest);
         }
-        const uint32_t end = P + (uint32_t)(12 * BEAT / single) + 200;
-        CHECK(most(end - (uint32_t)(5000 / single), end - 600) > 0 && same(end, heard.n), "speed %.3f: not over after 12 beats of the track", single);
+        const uint32_t end = P + (uint32_t)(SC_SFX_PASSES * BEAT / single) + 200;
+        CHECK(most(end - (uint32_t)(5000 / single), end - 600) > 0 && same(end, heard.n), "speed %.3f: not over after ten beats of the track", single);
         const float own = jump_in(P + 2000, P + 9000);
         CHECK(jump_in(P - 10, P + 2000) <= own * 1.05f && jump_in(P + 9000, heard.n) <= own * 1.05f, "speed %.3f: a step", single);
     }
@@ -724,7 +724,7 @@ static void test_knobs(void) {
             if (!(turned >> k & 1u)) { CHECK(same(0, heard.n), "%s knob: part %u changed", c[i].name, k); continue; }
             g = match(k, Q + 1000, BEAT - 1000, AT - BEAT, &rest);
             CHECK(fabsf(g - SC_SFX_FIRST) < (single ? 0.02f : 0.002f) && rest < (single ? 0.03f : 0.002f), "%s knob, part %u: the first repeat has %.4f of the part, as a pad's has %.2f; %.4f left over", c[i].name, k, g, SC_SFX_FIRST, rest);
-            CHECK(most(Q + 11 * BEAT, Q + 12 * BEAT - 600) > 0 && same(Q + 12 * BEAT + F, heard.n), "%s knob, part %u: not over after 12 beats", c[i].name, k);
+            CHECK(most(Q + (SC_SFX_PASSES - 1) * BEAT, Q + SC_SFX_PASSES * BEAT - 600) > 0 && same(Q + SC_SFX_PASSES * BEAT + F, heard.n), "%s knob, part %u: not over after ten beats", c[i].name, k);
         }
     }
     only(-1);
@@ -798,7 +798,7 @@ static void test_never(void) {
         const float g = match(VOCAL, P + b * BEAT + 1000, BEAT - 1000, AT - (b + 1) * BEAT, &rest), want = b ? SC_SFX_FIRST * SC_SFX_FEEDBACK : SC_SFX_FIRST;
         CHECK(g < want * 1.01f && g > want * 0.95f && rest < (b ? 0.2f : 0.002f), "Stems that go away while it rings: repeat %d %.4f, %.4f left over", b + 1, g, rest);
     }
-    CHECK(same(P + 12 * BEAT, heard.n), "Stems that go away while it rings: not over after 12 beats");
+    CHECK(same(P + SC_SFX_PASSES * BEAT, heard.n), "Stems that go away while it rings: not over after ten beats");
     both(s_hole); /* two blocks that were not in memory: a gap in the echo, not a click */
     const uint32_t gap = P + BEAT - 20 * READ;
     CHECK(most(gap + 10, gap + 2 * READ - 10) == 0 && most(gap - READ, gap - 100) > 0.05f && most(gap + 2 * READ + 100, gap + 4 * READ) > 0.05f, "a hole in the Stems: something else is repeated");
@@ -981,7 +981,7 @@ static void test_arrow(void) {
     float far = 0;
     for (uint32_t i = 0; i < 2 * n; i++) far = fmaxf(far, fabsf(heard.x[i] - three[i]));
     CHECK(heard.n == n && far < 3e-6f, "Shift + left%s is not the three FX pads: %.6f beside them", how, far);
-    CHECK(same(0, P) && most(P + 1000, P + BEAT) > 0.1f && same(P + (uint32_t)(12 * BEAT / (single ? single : 1)) + 200, heard.n), "Shift + left%s: before the press, or after 12 beats", how);
+    CHECK(same(0, P) && most(P + 1000, P + BEAT) > 0.1f && same(P + (uint32_t)(SC_SFX_PASSES * BEAT / (single ? single : 1)) + 200, heard.n), "Shift + left%s: before the press, or after ten beats", how);
     for (unsigned k = 0; k < 4 && !single; k++) { /* what is repeated: each of the three, and never the vocal */
         only((int)k);
         both(s_arrow);

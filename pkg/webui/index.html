@@ -329,6 +329,7 @@ body:not(.home) .nav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:f
   <div class="setting" id="stemsEqPastRow"><div class="txt"><b data-i18n="tStemsEqPast"></b><span class="sub" data-i18n="sStemsEqPast"></span></div><select id="stemsEqPast" data-i18n-aria="tStemsEqPast"><option value="louder" data-i18n="stemsEqPastLouder"></option><option value="only" data-i18n="stemsEqPastOnly"></option></select></div>
   <div class="setting"><div class="txt"><b data-i18n="tStemsHome"></b><span class="sub" data-i18n="sStemsHome"></span></div><select id="stemsHome" data-i18n-aria="tStemsHome"><option value="library" data-i18n="stemsHomeLibrary"></option><option value="enginex" data-i18n="stemsHomeOurs"></option></select></div>
   <div class="setting"><div class="txt"><b data-i18n="tStemsComputers"></b><span class="sub" data-i18n="sStemsComputers"></span></div><select id="stemsComputers" data-i18n-aria="tStemsComputers"><option value="one" data-i18n="stemsComputersOne"></option><option value="all" data-i18n="stemsComputersAll"></option></select></div>
+  <div class="setting"><div class="txt"><b data-i18n="tShowStemsSource"></b><span class="sub" data-i18n="sShowStemsSource"></span></div><label class="sw"><input type="checkbox" data-toggle="showStemsSource"><span></span></label></div>
  </div><small class="lead end" data-lack hidden></small></div>
  <div class="pg" data-pg="dvs" data-t="nDvs"><h2 class="pt" data-i18n="nDvs"></h2><div class="set">
   <div class="setting"><div class="txt"><b id="dvsT1" data-i18n="tDvsDeck1"></b><span class="sub" data-i18n="sDvs"></span></div><select id="dvsDeck1" data-i18n-aria="tDvsDeck1"><option value="off" data-i18n="dvsOff"></option><option value="auto" data-i18n="dvsAuto"></option><option value="serato">Serato</option><option value="traktor">Traktor</option><option value="pioneer">Pioneer</option></select></div>
@@ -534,6 +535,8 @@ tgBackfillCount:['{0} / {1} · failed: {2}','{0} / {1} · 失败：{2}','{0} / {
 tgBackfillWait:['waiting for the decks','等待碟机','等待碟機','esperando a los decks'],
 tLoudnessOnDrive:['Loudness on the music drive','响度存到音乐盘','響度存到音樂碟','Volumen en la unidad de música'],
 sLoudnessOnDrive:['Saves loudness readings on the USB drive or SD card, so other decks can use them.','把响度测量结果存到 U 盘或 SD 卡，其他碟机可直接使用。','把響度測量結果存到 USB 隨身碟或 SD 卡，其他碟機可直接使用。','Guarda las mediciones de volumen en el USB o la tarjeta SD para que otros decks las usen.'],
+tShowStemsSource:['Show Stems Source','显示分轨来源','顯示分軌來源','Mostrar el origen de los Stems'],
+sShowStemsSource:['The unit\'s track lists say beside the Stems icon what made the Stems, such as HTDemucs ft. Off: only the icon, and the title gets the room.','本机曲目列表在分轨图标旁标明分轨由什么制作，例如 HTDemucs ft。关闭后只显示图标，曲名占用腾出的位置。','本機曲目清單在分軌圖示旁標明分軌由什麼製作，例如 HTDemucs ft。關閉後只顯示圖示，曲名占用騰出的位置。','Las listas del equipo indican junto al icono de Stems qué los ha creado, por ejemplo HTDemucs ft. Desactivado: solo el icono, y el título ocupa el espacio.'],
 tStemsComputers:['A list of the Stems Manager','Stems 管理的列表','Stems 管理的清單','Una lista del Gestor de Stems'],
 sStemsComputers:['One song at a time: the deck has them made one after the other, and they also play with the official software. All computers at once: every computer in your network with the EngineX Stems helper makes other songs at the same time, and another one takes over when a computer drops out. These Stems play only on decks with this EngineX version or a newer one.','一次一首：碟机让歌曲一首接一首地完成，官方系统也能播放这些 Stems。所有电脑同时：网络里每台运行 EngineX Stems 助手的电脑同时制作不同的歌曲；某台电脑掉线时，由另一台接手。这些 Stems 只能在装有此版本或更新版本 EngineX 的碟机上播放。','一次一首：碟機讓歌曲一首接一首地完成，官方系統也能播放這些 Stems。所有電腦同時：網路裡每台執行 EngineX Stems 助手的電腦同時製作不同的歌曲；某台電腦斷線時，由另一台接手。這些 Stems 只能在裝有此版本或更新版本 EngineX 的碟機上播放。','Una canción tras otra: el deck las encarga de una en una y también suenan con el software oficial. Todos los ordenadores a la vez: cada ordenador de tu red con el ayudante de Stems de EngineX hace canciones distintas al mismo tiempo, y otro sigue si uno se desconecta. Estos Stems solo suenan en decks con esta versión de EngineX o una más nueva.'],
 stemsComputersOne:['One song at a time','一次一首','一次一首','Una canción tras otra'],
@@ -1865,6 +1868,7 @@ function showUI(v,quiet){if(lastUI&&v.epoch&&v.epoch===lastUI.epoch&&v.rev<lastU
  $('stemsQualityRow').hidden=caps.remoteStems===false||v.stemsTarget==='local';
  $('instantStemsRow').hidden=caps.remoteStems===false;
  for(const id of ['stemsHome','stemsComputers'])$(id).closest('.setting').hidden=off.includes('stems');
+ tg('showStemsSource').closest('.setting').hidden=off.includes('stems'); // #594
  $('computerModeStartRow').hidden=caps.computerMode!==true;setVal('computerModeStart',v.computerModeStart||'off');
  $('stemsEqPastRow').hidden=caps.stemsEq===false||off.includes('stems-eq')||off.includes('stems'); // #541: channels whose EQ knobs can be on the Stems
  if(!quiet)refreshInstantStems().catch(()=>{});

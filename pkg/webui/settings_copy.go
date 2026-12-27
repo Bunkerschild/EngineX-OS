@@ -16,7 +16,7 @@ var copyUIBools = []string{
 	"engineLighting", "soundSwitchQuickAccess", "autoAnalyze", "masterLimiter", "autoGain", "aiBeatgrid", "analyzePlaylist", "outputEq", "outputEqBooth",
 	"fourDeckWaveform", "pairedView", "prolinkWaveform", "upfaderEcho",
 	"browserDualColumn", "tracklistWaveform", "tapWaveformToPreview", "cueCountdown", "swapLoopOrder",
-	"stemsEqMode", "eqModeBadges", "hotCueParameterStems", "stemsFx", "beatJumpPads", "fineTempoMode", "sdHighSpeed", "rollHideTriplets", "customPadsSplit",
+	"stemsEqMode", "eqModeBadges", "showStemsSource", "hotCueParameterStems", "stemsFx", "beatJumpPads", "fineTempoMode", "sdHighSpeed", "rollHideTriplets", "customPadsSplit",
 	"autoMix", "autoMixSync", "autoMixReturn",
 }
 
@@ -140,6 +140,9 @@ func copyUIForBoard(v uiSettings, board string) map[string]json.RawMessage {
 	}
 	if v.StemsComputers != stemsComputersAll { // and for #548
 		delete(all, "stemsComputers")
+	}
+	if v.ShowStemsSource { // and for #594
+		delete(all, "showStemsSource")
 	}
 	if !slices.Contains(v.PadModeSlots, "CUSTOM") { // and for #573: the pads say nothing while no button has the mode
 		delete(all, "customPads")
@@ -276,6 +279,9 @@ func copyUIMerge(current uiSettings, values map[string]json.RawMessage, board st
 		if _, ok := values[key]; !ok && values["autoGain"] != nil {
 			merged[key] = json.RawMessage(usual)
 		}
+	}
+	if _, ok := values["showStemsSource"]; !ok && values["autoGain"] != nil { // #594: the same
+		merged["showStemsSource"] = json.RawMessage("true")
 	}
 	if _, ok := values["stemsHome"]; !ok && values["stemsTarget"] != nil { // #545: every deck that makes Stems its own way sends stemsTarget
 		merged["stemsHome"] = json.RawMessage(`"library"`)

@@ -13814,6 +13814,54 @@ assert.deepEqual([0,1,2,3].map(label), ['1 EQ','2 ST','3 --','4 ST']);
 """
         subprocess.run(["node", "-e", js], check=True)
 
+    @unittest.skipUnless(shutil.which("node"), "Node is required")
+    def test_the_stems_source_label_goes_with_its_web_console_switch_594(self):
+        # #594: Web Console -> Show Stems Source. On as delivered; off, the lists draw the Stems icon alone and nothing is looked up for a row.
+        old_root = bp.ROOT
+        try:
+            bp.ROOT = "Skins/Embedded/"
+            icon = "".join(new for _, new in bp.edits(False)["Skins/Embedded/Views/BrowseView/Components/Components/StemsIcon.qml"])
+        finally:
+            bp.ROOT = old_root
+        label = next(l.split("scSrcText: ", 1)[1] for l in icon.splitlines() if "property string scSrcText: " in l)
+        parse = extract_qml_js_block(bp.SERVICES_MAIN, "function scParseSettingsConf(")
+        reply = [l for l in bp.SERVICES_MAIN.splitlines() if "v.showStemsSource" in l or "v.show_stems_source" in l]
+        self.assertEqual(len(reply), 2)
+        js = """
+const assert = require('node:assert/strict');
+let looked = 0, scShowStemsSource = true;
+const root = {scIsPlayerBoard: false, scMixstreamFxAll: [], scStemSrcLabel: id => (looked++, 'HTDemucs ft'), scStemSrcName: tag => (looked++, 'Engine')};
+const row = {modelData: {trackId: 42}, scStreamStem: 'engine'};
+let isStemmed = true, scStems = 3;
+const label = () => (""" + label + """);
+assert.equal(label(), 'HTDemucs ft', 'a screen that has read no setting yet shows it');
+root.scShowStemsSource = true;
+assert.equal(label(), 'HTDemucs ft');
+scStems = 0; assert.equal(label(), 'Engine', 'a streamed row');
+root.scShowStemsSource = false; looked = 0;
+assert.equal(label(), '', 'off: a streamed row');
+scStems = 3; assert.equal(label(), '', 'off: a row of a library');
+assert.equal(looked, 0, 'off: nothing is looked up for a row');
+function reply(v) { """ + "\n".join(reply) + """ }
+reply({showStemsSource: false}); assert.equal(scShowStemsSource, false);
+reply({}); assert.equal(scShowStemsSource, false, 'a reply without the key changes nothing');
+reply({showStemsSource: true}); assert.equal(scShowStemsSource, true);
+reply({show_stems_source: '0'}); assert.equal(scShowStemsSource, false);
+let scCueCountdown, scBpmDecimals, scTracklistWaveform, scTransitionHints, scHintSeconds, scHintSize;
+function scFxMsApply() {}
+root.scHintSecondsOf = v => Number(v) || 15;
+root.scHintSizeOf = v => Number(v) || 1;
+root.scNormalizeReadOnlyMedia = v => v;
+function scParseSettingsConf(text) """ + parse + """
+for (const [val, shown] of [['0', false], ['false', false], ['FALSE', false], ['1', true], ['true', true], ['banana', true], ['', true]]) {
+    scParseSettingsConf('show_stems_source=' + val + '\\n');
+    assert.equal(root.scShowStemsSource, shown, 'show_stems_source=' + val);
+}
+scParseSettingsConf('show_stems_source=0\\n');
+scParseSettingsConf('lang=en\\n'); assert.equal(root.scShowStemsSource, true, 'no key: shown');
+"""
+        subprocess.run(["node", "-e", js], check=True)
+
     @needs_stock_qml
     @unittest.skipUnless(shutil.which("node"), "Node is required")
     def test_badges_show_only_with_their_switch_463(self):
@@ -23100,6 +23148,8 @@ console.log('ok');
         self.assertIn("ok", out)
 
     ARROWS = r"""
+const behaviorDefault = Planck.getProperty('/Client/Preferences/Profile/Application/StemFxBehavior');
+if (behaviorDefault && behaviorDefault.translator) behaviorDefault.translator._s = true;
 const A = @ARROW@, S = '/Engine/Deck1/Stems/';
 const loops = [];
 const arrow = (direction, src = A.own) => { // one Parameter button: Engine's ValueNoteAssignment gives setValue the note, and 0 when it comes up
@@ -23157,6 +23207,21 @@ device.shift = true; tap('Left'); device.shift = false; tap('Right'); assert.dee
 writes = []; const a = arrow('Left'); a.down(); device.shift = false; a.up(); assert.deepEqual(only([writes]), echo('Acapella')); assert.deepEqual(plays(), [1, 0, 0, 0]);
 device.shift = true; deckConfig.activeDeckPath = '/Engine/Deck3/';
 assert.deepEqual(only(tap('Right')), [['/Engine/Deck3/Stems/AcapellaEcho state=true', '/Engine/Deck3/Stems/Instrumental state=true']], 'the deck of the active layer'); assert.deepEqual(out(3), [1, 0, 0, 0]);
+console.log('ok');
+"""))
+
+    def test_arrow_echo_choice_follows_the_official_stem_fx_behavior(self):
+        self.assertIn("ok", self.run_arrows(r"""
+const path = '/Client/Preferences/Profile/Application/StemFxBehavior';
+const behavior = { state: true };
+const get = Planck.getProperty;
+Planck.getProperty = p => p === path ? { translator: behavior } : get(p);
+globalConfig.scStemsFx = true; stems(true); engine(1);
+device.shift = false; assert.ok(!tap('Left')[0][0].includes('AcapellaEcho'), 'Primary: plain arrow is dry');
+device.shift = true; engine(1); assert.ok(tap('Left')[0][0].includes('AcapellaEcho'), 'Primary: Shift arrow echoes');
+behavior.state = false;
+device.shift = false; engine(1); assert.ok(tap('Left')[0][0].includes('AcapellaEcho'), 'Acapella/Instrumental FX: plain arrow echoes');
+device.shift = true; engine(1); assert.ok(!tap('Left')[0][0].includes('AcapellaEcho'), 'Acapella/Instrumental FX: Shift arrow is dry');
 console.log('ok');
 """))
 
@@ -23328,9 +23393,24 @@ console.log('ok');
         self.assertIn('scFxTile: index > 3 && padsLayout.padViewMode === "STEMS" && typeof root !== "undefined" && !!root.scStemsFxOn', tiles)
         self.assertIn("padViews[scFxTile && index > 3 ? index - 4 : index]", tiles)
         self.assertIn('scRawLabel + (pad.scFxTile ? " FX" : "")', (Path(self._tmp) / "packs/en/Skins/EngineOS/UI/Controls/Pad.qml").read_text(encoding="utf-8"))
+        stem_behavior = (Path(self._tmp) / "packs/en/Skins/Embedded/Views/ControlCenter/Tabs/Preferences/Entries/StemFxBehavior.qml").read_text(encoding="utf-8")
+        self.assertIn("root.scStemsFxOn", stem_behavior)
+        # Only where the unit has the arrows: a Mixstream or a PRIME GO would show a choice that does nothing.
+        active = next(l.split("active: ", 1)[1] for l in stem_behavior.splitlines() if l.strip().startswith("active: (Planck.stemsFxFeature"))
+        subprocess.run(["node", "-e", """
+const assert = require('node:assert/strict');
+let Planck = {stemsFxFeature: false}, Config = {device: {hasStemsOverrideButtons: false}}, root;
+const shown = () => !!(""" + active + """);
+root = {scStemsFxOn: true, scHasParameterButtons: true}; assert.equal(shown(), true, 'pads on, arrows');
+root = {scStemsFxOn: true, scHasParameterButtons: false}; assert.equal(shown(), false, 'pads on, no arrows');
+root = {scStemsFxOn: false, scHasParameterButtons: true}; assert.equal(shown(), false, 'pads off');
+root = undefined; assert.equal(shown(), false, 'no root yet');
+Planck.stemsFxFeature = true; Config.device.hasStemsOverrideButtons = true; assert.equal(shown(), true, "Engine's own row on the 64-bit models");
+"""], check=True)
         entries = bp.PLAYBACK_ENTRIES
         self.assertLess(entries.index('text: "Stems EQ Mode"'), entries.index('text: "Stems FX Pads"'))
         self.assertLess(entries.index('text: "Stems FX Pads"'), entries.index('text: "Hot Cue Parameter Arrows"'))
+        self.assertIn('Acapella/Instrumental FX', stem_behavior)
         # A type that is not where the tab looks for it leaves the deck without its whole settings screen (seen in the real Engine).
         prefs = "Skins/Embedded/Views/ControlCenter/Tabs/Preferences/"
         tab = (Path(self._tmp) / "packs/en" / prefs / "PlaybackTabContent.qml").read_text(encoding="utf-8")
