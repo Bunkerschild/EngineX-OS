@@ -2481,6 +2481,16 @@ static struct sc_gap_load sound_gap_load(void) { // one question to the kernel, 
     return (struct sc_gap_load){.work = ((uint64_t)(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000000u + (uint64_t)(u.ru_utime.tv_usec + u.ru_stime.tv_usec)) * 1000u,
                                 .aside = (uint32_t)u.ru_nivcsw, .paused = (uint32_t)u.ru_nvcsw, .pages = (uint32_t)(u.ru_minflt + u.ru_majflt)};
 }
+static uint32_t sound_gap_quick(void) { // about two microseconds; the quickest of three runs, for an interrupt makes one longer
+    uint64_t quick = UINT64_MAX, from = sound_gap_now();
+    for (int i = 0; i < 3; i++) {
+        sc_gap_steps(SC_GAP_STEPS);
+        const uint64_t to = sound_gap_now();
+        if (to > from && to - from < quick) quick = to - from;
+        from = to;
+    }
+    return quick < 1000000u ? (uint32_t)quick : 0u;
+}
 
 HF_INTERPOSE(HF_DSP_GUARDS)
 long snd_pcm_writei(void *pcm, const void *buffer, unsigned long size) {
@@ -4004,6 +4014,25 @@ __attribute__((unused)) static void fx_selector_poll(void) {
     fx_selector_poll_mode(1);
 }
 
+/* The clock of a core as the system has it set just now, for the lines about gaps: "; its clock: 1200 to 1608 MHz, ondemand". "" where there is none (a build host). */
+static const char *cpu_clock_dir = "/sys/devices/system/cpu";
+static void cpu_clock_says(unsigned core, char *out, size_t size) {
+    static const char *const names[3] = {"scaling_min_freq", "scaling_max_freq", "scaling_governor"};
+    char value[3][24] = {"", "", ""}, path[256];
+    *out = 0;
+    for (int i = 0; i < 3; i++) {
+        snprintf(path, sizeof path, "%s/cpu%u/cpufreq/%s", cpu_clock_dir, core, names[i]);
+        const int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return;
+        const ssize_t n = read(fd, value[i], sizeof value[i] - 1);
+        close(fd);
+        if (n <= 0) return;
+        value[i][strcspn(value[i], "\n")] = 0;
+    }
+    const long low = strtol(value[0], NULL, 10) / 1000, high = strtol(value[1], NULL, 10) / 1000;
+    if (low > 0 && high > 0) snprintf(out, size, "; its clock: %ld to %ld MHz, %s", low, high, value[2]);
+}
+
 static void xrun_publish_once(void) {
     if (!is_engine() || !hf_on(HF_DSP_GUARDS)) return;
     uint64_t xruns = __atomic_load_n(&alsa_xrun_count, __ATOMIC_RELAXED);
@@ -4030,11 +4059,13 @@ static void xrun_publish_once(void) {
         while (sc_gap_read(&sound_gap, &told, &t)) {
             if (said >= 200) continue; // a card that fails at every block would push everything else out of the log
             said++;
-            char before[48] = "";
+            char before[48] = "", speed[32] = "", clock[96];
             if (t.before && t.before < 60000000u) snprintf(before, sizeof before, "; %.1f ms after the one before", t.before / 1e3);
+            if (t.speed) snprintf(speed, sizeof speed, " at %u %% of its speed", t.speed);
+            cpu_clock_says(t.core, clock, sizeof clock);
             fprintf(stderr, "engine-ui-hook: that gap: the card took %.1f ms, then %.1f ms until the sound was begun, %.1f ms for it (%.1f ms of work, pushed aside %u times, "
-                    "waited %u times, %u pages), %.1f ms to the card; a block lasts %.1f ms; core %u; the last input came %.1f ms before, %u gaps there%s\n",
-                    t.card / 1e3, t.wait / 1e3, t.sound / 1e3, t.work / 1e3, t.aside, t.paused, t.pages, t.way / 1e3, t.lasts / 1e3, t.core, t.input / 1e3, t.inputs, before);
+                    "waited %u times, %u pages), %.1f ms to the card; a block lasts %.1f ms; core %u%s%s; the last input came %.1f ms before, %u gaps there%s\n",
+                    t.card / 1e3, t.wait / 1e3, t.sound / 1e3, t.work / 1e3, t.aside, t.paused, t.pages, t.way / 1e3, t.lasts / 1e3, t.core, speed, clock, t.input / 1e3, t.inputs, before);
         }
     }
     char text[256], tmp[272], dir[256];
@@ -7521,8 +7552,10 @@ static uint32_t hook_master_output(void *host, void *context, int in_channels, c
         song_guard_look((uint64_t)((int64_t)(done.tv_sec - began.tv_sec) * 1000000000 + done.tv_nsec - began.tv_nsec), (unsigned)frames, render ? render : rate);
         if (gap_host) {
             const unsigned heard_at = render ? render : rate;
-            sc_gap_done(&sound_gap, (uint64_t)done.tv_sec * 1000000000u + (uint64_t)done.tv_nsec, sound_gap_load(),
-                        heard_at ? (uint32_t)((uint64_t)frames * 1000000u / heard_at) : 0, (uint32_t)sched_getcpu());
+            const uint32_t lasts = heard_at ? (uint32_t)((uint64_t)frames * 1000000u / heard_at) : 0;
+            const uint64_t end = (uint64_t)done.tv_sec * 1000000000u + (uint64_t)done.tv_nsec;
+            const struct sc_gap_load load = sound_gap_load();
+            sc_gap_done(&sound_gap, end, load, lasts, (uint32_t)sched_getcpu(), sc_gap_due(&sound_gap, end, lasts) ? sound_gap_quick() : 0);
             if (!__atomic_load_n(&sound_gap_on, __ATOMIC_RELAXED) || !pthread_equal(sound_gap_thread, pthread_self())) { // the first block, or Engine has begun a new thread
                 __atomic_store_n(&sound_gap_on, 0, __ATOMIC_RELEASE);
                 sound_gap_thread = pthread_self();
