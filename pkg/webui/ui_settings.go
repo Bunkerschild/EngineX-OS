@@ -740,10 +740,11 @@ type uiSettings struct {
 	// Engine start, so the Control Center row asks before applying it.
 	UIScale              int      `json:"uiScale"`
 	StemsEqMode          bool     `json:"stemsEqMode"`
-	StemsEqPast          string   `json:"stemsEqPast"`    // #541: what a knob past 12 o'clock does in Stems EQ Mode: louder (Engine's way, the default) or only (stem_solo.h)
-	StemsHome            string   `json:"stemsHome"`      // #545: where the deck puts the Stems it makes for a drive's track: library (Engine's way, the default) or enginex (stems_home.h)
-	StemsComputers       string   `json:"stemsComputers"` // #548: who makes a list of the Stems Manager: one (Engine, one song at a time, the default) or all (every computer of the network at once, stems_computers.go)
-	EqModeBadges         bool     `json:"eqModeBadges"`   // #463: the status bar's 1 EQ / 1 ST channel badges (eq_mode_badges=1; off by default)
+	StemsEqPast          string   `json:"stemsEqPast"`     // #541: what a knob past 12 o'clock does in Stems EQ Mode: louder (Engine's way, the default) or only (stem_solo.h)
+	StemsHome            string   `json:"stemsHome"`       // #545: where the deck puts the Stems it makes for a drive's track: library (Engine's way, the default) or enginex (stems_home.h)
+	StemsComputers       string   `json:"stemsComputers"`  // #548: who makes a list of the Stems Manager: one (Engine, one song at a time, the default) or all (every computer of the network at once, stems_computers.go)
+	EqModeBadges         bool     `json:"eqModeBadges"`    // #463: the status bar's 1 EQ / 1 ST channel badges (eq_mode_badges=1; off by default)
+	ShowStemsSource      bool     `json:"showStemsSource"` // #594: what made a track's Stems, beside the Stems icon in the unit's lists, on unless show_stems_source=0
 	FxOffOnLoad          bool     `json:"fxOffOnLoad"`
 	ReadOnlyMedia        string   `json:"readOnlyMedia"`
 	ProfileLoadMode      string   `json:"profileLoadMode"`
@@ -954,7 +955,7 @@ func (s *Server) loadUI() uiSettings {
 	known, saved, shadowModeSet, perfModeSet, dvsMics := uiServicesBeforeKnown, false, false, false, ""
 	v := uiSettings{
 		Language: "en", KeyboardLayout: "en_US", Waveform: "denon", Sources: slices.Clone(uiServices), Scope: "deezer", Quality: qualityFLAC, NeteaseMode: neteaseOfficial, SpotifySource: "auto", StemsTarget: "official", StemsQuality: stemsQualityStandard, GitHubRepo: defaultGitHubRepo, FourDeckWaveform: false, FourDeckRole: "auto", ShadowMode: "auto", ProlinkWaveform: true, PerformanceMode: PerfModeStandard,
-		AIBeatgrid: false, TracklistWaveform: true, TapWaveformToPreview: false, RbLibraryView: "folders", CueCountdown: true, DriveProtect: true, BootFilm: true, TrackArrows: true, LoudnessOnDrive: true, PauseHiddenWaveforms: uiPauseHiddenWaveformsDefault, BpmDecimals: 2, TransitionHints: true, HintSeconds: 15, HintSize: 1, FineTempoRange: 4, GlideRate: 1,
+		AIBeatgrid: false, TracklistWaveform: true, TapWaveformToPreview: false, RbLibraryView: "folders", CueCountdown: true, DriveProtect: true, BootFilm: true, TrackArrows: true, ShowStemsSource: true, LoudnessOnDrive: true, PauseHiddenWaveforms: uiPauseHiddenWaveformsDefault, BpmDecimals: 2, TransitionHints: true, HintSeconds: 15, HintSize: 1, FineTempoRange: 4, GlideRate: 1,
 		StreamSortRole: "default", StreamSortOrder: "asc", SearchFields: uiDefaultSearchFields, LedBrightness: 100, PioneerFx: "off", ColorFxEngine: "new", ColorFxSlot: "all", UIScale: 100,
 		FxTimeMode: "beats", FxTimeMs: 500, FxSelectTimeoutMs: 3000, FxKnobStep: 3, ReverbOffTail: "off", JogNudgeCurve: "stock", JogNudgeMax: "100", SrcMode: "sinc", TrackSound: "clean", PhonoA: "line", PhonoB: "line", MixstreamFx: slices.Clone(uiMixstreamFxDefaults),
 		MicFX: "off", MicFXAmount: 50, MicFXBeats: "0.5", MicFX2: "same", MicFX2Amount: 50, MicEchoBeats: "off", AutoMixSync: true, AutoMixBars: "4", AutoMixReturn: true, AutoMixReturnBars: "16", StemsEqPast: "louder", StemsHome: "library", StemsComputers: stemsComputersOne,
@@ -1277,6 +1278,8 @@ func (s *Server) loadUI() uiSettings {
 			if slices.Contains(uiStemsHomes, val) {
 				v.StemsHome = val
 			}
+		case "show_stems_source":
+			v.ShowStemsSource = val != "0" && !strings.EqualFold(val, "false")
 		case "eq_mode_badges":
 			v.EqModeBadges = val == "1" || strings.EqualFold(val, "true")
 		case "fx_off_on_load":
@@ -1772,6 +1775,9 @@ func (s *Server) saveUI(v uiSettings, exportRequested ...bool) (err error) {
 	}
 	if v.EqModeBadges {
 		text += "eq_mode_badges=1\n"
+	}
+	if !v.ShowStemsSource {
+		text += "show_stems_source=0\n"
 	}
 	if v.FxOffOnLoad {
 		text += "fx_off_on_load=1\n"
@@ -2588,6 +2594,7 @@ func (s *Server) uiUpdate(w http.ResponseWriter, r *http.Request) {
 	}{
 		{"soundSwitchQuickAccess", "sound_switch_quick_access", &v.SoundSwitchQuickAccess},
 		{"eqModeBadges", "eq_mode_badges", &v.EqModeBadges},
+		{"showStemsSource", "show_stems_source", &v.ShowStemsSource},
 	} {
 		if q.Has(setting.query) || q.Has(setting.legacy) {
 			param := q.Get(setting.query)
