@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Cd1s/EngineX-OS/pkg/bridge"
@@ -43,8 +44,9 @@ type copyWave struct {
 	local string   // the copy
 	p     peerDeck // the source's deck as it holds the song now
 	port  int
-	busy  bool // the picture is being fetched
-	hold  bool // and Engine here has not been given the copy: it waits
+	busy  bool     // the picture is being fetched
+	hold  bool     // and Engine here has not been given the copy: it waits
+	asked []string // the source's loads of the song (deck keys) it has been asked about
 }
 
 // fetchShadowWave is rekordbox's large waveform of the track at Engine's address net, from the deck that has its stick: the
@@ -133,6 +135,9 @@ func (sh *shadowState) followCopyWaves(p peerDeck) {
 func (s *Server) startCopyWave(w *copyWave, hold bool) (wave, more <-chan []byte) {
 	w.busy, w.hold = true, hold && engineSharesWaves()
 	p, port := w.p, w.port
+	if !slices.Contains(w.asked, p.Key) {
+		w.asked = append(w.asked[max(0, len(w.asked)-7):], p.Key)
+	}
 	first, second := make(chan []byte, 1), make(chan []byte, 1)
 	go func() {
 		own, rekordbox := s.fetchCopyWaves(context.Background(), p, port, func() (peerDeck, bool) {
@@ -187,7 +192,7 @@ func (s *Server) copyAwaitsWave(local string, p peerDeck) bool {
 	if w == nil {
 		return false
 	}
-	again := w.p.Key != p.Key
+	again := !slices.Contains(w.asked, p.Key) // once for each load: two decks of the source may hold the same file
 	w.p = p
 	if !w.busy && again {
 		if _, err := os.Stat(local + shadowWaveExt); err != nil {

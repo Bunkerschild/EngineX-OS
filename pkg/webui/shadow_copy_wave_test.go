@@ -268,6 +268,26 @@ func TestCopyWithoutItsPictureAsksAgain(t *testing.T) {
 	if time.Sleep(100 * time.Millisecond); source.times() != asked {
 		t.Fatal("asked again for the same load, at every look")
 	}
+	// Two decks of the source hold the same file (an instant double): each load is asked about once, not in turns at every look.
+	other := p
+	other.Key = "0123456789abcdef-111111111111"
+	look := func(d peerDeck) {
+		b.shadow.mu.Lock()
+		b.shadow.peerDecks[1] = d
+		b.copyAwaitsWave(local, d)
+		b.shadow.mu.Unlock()
+	}
+	look(other)
+	none()
+	asked = source.times()
+	for range 6 {
+		look(p)
+		look(other)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := source.times(); n != asked {
+		t.Fatalf("asked %d more times for two decks that hold the same file", n-asked)
+	}
 	there := func(how string) {
 		t.Helper()
 		for end := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
