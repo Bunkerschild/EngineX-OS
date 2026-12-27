@@ -75,6 +75,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#578: Auto Mix Style `EQ`** | `tools/ui-mod/auto_mix_eq.h`, `tools/ui-mod/auto_mix.h`, `engine_ui_hook.c` (`auto_mix_piece`, `auto_mix_one`), `pkg/webui/auto_mix.go` | 1439 | 802a489de | maintainer's decision 2026-12-27; order of the mix by @Lorisic |
 | **#578: a deck emptied or reloaded on its way back keeps no in-between tempo (since r8)** | `tools/ui-mod/auto_mix.qml` (`scAmWaysLeft`, `scAmWayBack`) | 1440 | 5e87d52cd | found by the real-Engine cases `back` after `tempo`; the base does the same |
 | **#595: Sync Guard Tolerance let half and double time pairs through, which Engine plays at +100 % or -50 %** | `tools/ui-mod/build_packs.py` (`scSyncGuardBlocks`, `scMainSyncGuardBlocks`, `scSyncGuardBlocksLoad`) | 1441 | 90fa7462b | found by @djkavika (PRIME GO); official and ours measured side by side on JP11 and JP21 |
+| **#470: a streamed song keeps its hot cues, cue point, loops and grid when it is loaded with its Stems** | `pkg/webui/stems_carry.go`, `stems_carry_sound.go`, `stems_lists.go`; `tools/ui-mod/stems_carry.h`, `engine_ui_hook.c` | 1442 | f4d34fa27, 6e8c89e88, cee3bcd38 | the reporter's PRIME GO+ with real TIDAL |
 
 ## 1b. Deferred to the next update
 
