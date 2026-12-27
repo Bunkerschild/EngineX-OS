@@ -186,7 +186,7 @@ var Traktor = Timeline{Name: "traktor", Version: 1, Rules: []Rule{
 const evSerato = "#591, not sample exact: Mixxx measured Serato = its libmad decode + 1152 samples at 44.1 and 48 kHz for every " +
 	"MP3 header case, and that decode drops exactly the first frame and trims nothing; MP3s with a click at a known sample " +
 	"and hot cues set in Serato DJ Lite (Lavc, LAME and headerless at 44.1 kHz, LAME at 48 kHz) agree within the 3 ms of a " +
-	"cue placed by hand, and no other rule is within 20 ms"
+	"cue placed by hand; a fixed 50 ms fits as well (SeratoToEngine takes the earlier of the two), no other rule is within 20 ms"
 
 // Serato is Serato DJ's MP3 timeline, used to place the hot cues and loops Serato stores in an MP3 (#591): it counts
 // from the first MPEG frame and trims nothing, neither the tag frame nor the encoder or decoder delay. Inferred; VBRI,
