@@ -24,9 +24,12 @@ import glob
 import json
 import os
 import sqlite3
+import struct
 import sys
 import time
+import urllib.parse
 import urllib.request
+import zlib
 
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 p.add_argument("--port", type=int, default=9100)
@@ -690,7 +693,181 @@ def case_gain():
         back_to_list()
 
 
-CASES = {"gain": case_gain, "rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted, "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins, "soak": case_soak}
+# --- #470: what a DJ has prepared on a streamed song ---------------------------------------------------------------------
+# Positions in samples, odd on purpose: a cue that lands near is not a cue that lands right.
+PREP_HOT = [[i + 1, 30011 + i * 120007, name, color] for i, (name, color) in enumerate(
+    zip("Intro Verse Chorus Drop Break Build Outro Mix".split(),
+        "#ffff0000 #ffff8800 #ffffee00 #ff33cc33 #ff00cccc #ff3366ff #ff9933ff #ffff33aa".split()))]
+PREP_LOOPS = [[1, 0.20, 0.25, "Loop A", "#ff33cc33"], [3, 0.57, 0.65, "Loop B", "#ffff8800"]]  # parts of the song
+PREP_CUE = 0.3137
+
+
+def unpack(b):
+    return zlib.decompress(b[4:]) if b and len(b) > 4 else b""
+
+
+def quick_cues(b):
+    raw = unpack(b)
+    if not raw:
+        return None
+    n, at, hot = struct.unpack(">q", raw[:8])[0], 8, []
+    for i in range(n):
+        size = raw[at]
+        name = raw[at + 1:at + 1 + size].decode("utf-8", "replace")
+        at += 1 + size
+        pos = struct.unpack(">d", raw[at:at + 8])[0]
+        if pos != -1:
+            hot.append([i + 1, pos, name, "#" + raw[at + 8:at + 12].hex()])
+        at += 12
+    main, set_, first = struct.unpack(">d?d", raw[at:at + 17])
+    return {"hot": hot, "cue": main, "cueSet": set_, "firstCue": first}
+
+
+def saved_loops(b):
+    if not b:
+        return None
+    n, at, out = struct.unpack("<q", b[:8])[0], 8, []
+    for i in range(n):
+        size = b[at]
+        name = b[at + 1:at + 1 + size].decode("utf-8", "replace")
+        at += 1 + size
+        start, end, has_start, has_end = struct.unpack("<dd??", b[at:at + 18])
+        if has_start or has_end:
+            out.append([i + 1, start, end, name, "#" + b[at + 18:at + 22].hex()])
+        at += 22
+    return out
+
+
+def beat_grid(b):
+    """The sample rate, the length, and the two grids Engine keeps: its own and the DJ's (position, beat, beats to the next)."""
+    raw = unpack(b)
+    if not raw:
+        return None
+    rate, samples = struct.unpack(">dd", raw[:16])
+    at, grids = 17, []
+    for _ in range(2):
+        n = struct.unpack(">q", raw[at:at + 8])[0]
+        at += 8
+        grids.append([list(struct.unpack("<dqi", raw[at + 24 * i:at + 24 * i + 20])) for i in range(n)])
+        at += 24 * n
+    return {"rate": rate, "samples": samples, "set": raw[16], "own": grids[0], "dj": grids[1]}
+
+
+def track_data(b):
+    raw = unpack(b)
+    return list(struct.unpack(">dq", raw[:16])) if raw else None
+
+
+def library_rows():
+    """Every track of every library Engine has in the sandbox (read only), with its performance data."""
+    out = []
+    for f in sorted(glob.glob(a.root + "/data/**/Database2/*.db", recursive=True) + glob.glob(a.root + "/media/*/Engine Library/Database2/*.db")):
+        if os.path.basename(f) not in ("m.db", "stm.db"):
+            continue
+        try:
+            db = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(f), uri=True, timeout=10)
+            cur = db.execute("SELECT t.id, t.path, t.uri, t.title, t.isAnalyzed, t.isBeatGridLocked, p.trackData, p.beatData, p.quickCues, p.loops "
+                             "FROM Track t LEFT JOIN PerformanceData p ON p.trackId = t.id")
+            for i, path, uri, title, analyzed, locked, td, bd, qc, lp in cur.fetchall():
+                out.append({"lib": f[len(a.root):].replace("/data/AppDataUser/AIR Music Technology/Engine", "/engine"), "id": i, "path": path, "uri": uri,
+                            "title": title, "analyzed": analyzed, "locked": locked, "track": track_data(td), "grid": beat_grid(bd),
+                            "cues": quick_cues(qc), "loops": saved_loops(lp)})
+            db.close()
+        except sqlite3.Error as e:
+            say("INFO", "library not read", [f[len(a.root):], str(e)])
+    return out
+
+
+def print_rows(label):
+    for r in library_rows():
+        g, c = r["grid"], r["cues"]
+        print("ROW", label, json.dumps({"lib": r["lib"], "id": r["id"], "path": r["path"], "uri": r["uri"], "analyzed": r["analyzed"], "locked": r["locked"],
+                                        "track": r["track"], "grid": g and {"set": g["set"], "own": g["own"][:2], "dj": g["dj"][:2]},
+                                        "cues": c, "loops": r["loops"]}), flush=True)
+
+
+def on_deck(n=1):
+    """The hot cues, loops and cue point deck n shows."""
+    return js("""(() => { const g = p => { const t = Planck.getProperty('/Engine/Deck%d/Track/' + p); return t && t.translator };
+        const eight = [1, 2, 3, 4, 5, 6, 7, 8], at = p => Math.round(g(p).value * 1000) / 1000;
+        return { hot: eight.filter(i => g('QuickCue' + i + 'Exists').state).map(i => [i, at('QuickCue' + i + 'Position'), g('QuickCue' + i + 'Name').string, String(g('QuickCue' + i + 'Color').color)]),
+                 loops: eight.filter(i => g('LoopRegionFilled' + i).state).map(i => [i, at('LoopRegionInPosition' + i), at('LoopRegionOutPosition' + i), g('LoopRegionName' + i).string, String(g('LoopRegion' + i + 'Color').color)]),
+                 cue: at('CuePosition') } })()""" % n)
+
+
+def put(n, prop, field, value):
+    js("(Planck.getProperty('/Engine/Deck%d/Track/%s').translator.%s = %s, 1)" % (n, prop, field, json.dumps(value)))
+
+
+def press(n, prop):
+    put(n, prop, "state", True)
+    time.sleep(0.15)
+    put(n, prop, "state", False)
+    time.sleep(0.5)
+
+
+def seek(n, part):
+    put(n, "SetSongPosition", "value", part)
+    time.sleep(0.8)
+
+
+def prepare_deck(n=1, hot=PREP_HOT, loops=PREP_LOOPS, cue=PREP_CUE, nudge=5):
+    """As the DJ prepares a song on a paused deck: hot cues with names and colours, saved loops (LOOP IN, LOOP OUT, an empty loop pad),
+    the cue point (CUE), and the grid moved."""
+    for i, pos, name, color in hot:
+        put(n, "QuickCue%dSetPosition" % i, "value", pos)
+        time.sleep(0.2)
+        put(n, "QuickCue%dName" % i, "string", name)
+        put(n, "QuickCue%dColor" % i, "color", color)
+    for i, start, end, name, color in loops:
+        seek(n, start)
+        press(n, "LoopIn")
+        seek(n, end)
+        press(n, "LoopOut")
+        press(n, "LoopRegionActivate%d" % i)
+        put(n, "LoopRegionName%d" % i, "string", name)
+        put(n, "LoopRegion%dColor" % i, "color", color)
+        time.sleep(0.3)
+    if cue is not None:
+        seek(n, cue)
+        press(n, "CueAction")
+    for _ in range(nudge):
+        press(n, "OffsetPhaseForward")
+
+
+PLAIN_URI = "streaming://TIDAL/Track/77640617"
+
+
+def case_cues():
+    """#470: the streamed song is prepared, gets its Stems, and is loaded from the same playlist again: all of it is there."""
+    v = load("Plain Track", lambda v: v["loaded"] and v["uri"] == PLAIN_URI)
+    if not check(v and v["loaded"] and v["uri"] == PLAIN_URI, "cues: Plain Track streams from TIDAL", v):
+        return
+    until(lambda: [r for r in library_rows() if r["uri"] == PLAIN_URI and r["grid"]], bool, 45)
+    time.sleep(3)
+    fresh = on_deck()
+    prepare_deck()
+    time.sleep(3)
+    set_ = on_deck()
+    check([h[:2] for h in set_["hot"]] == [h[:2] for h in PREP_HOT] and len(set_["loops"]) == len(PREP_LOOPS) and set_["cue"] != fresh["cue"],
+          "cues: the streamed song is prepared", [fresh, set_])
+    shot("%s-cues-streamed" % a.board)
+    print_rows("prepared")
+    back_to_list()
+    rendered("Plain Track", stems("Plain Track"))
+    print_rows("after-stems")
+    v = load("Plain Track", lambda v: v["loaded"] and v["stemmed"])
+    time.sleep(6)
+    got = on_deck()
+    shot("%s-cues-stemmed" % a.board)
+    print_rows("loaded-again")
+    check(bool(v and v["loaded"] and v["stemmed"]), "cues: loaded again, the deck has its Stems", v)
+    check(got["hot"] == set_["hot"], "cues: the eight hot cues are there, with names and colours", got["hot"])
+    check(got["loops"] == set_["loops"], "cues: the saved loops are there", got["loops"])
+    check(got["cue"] == set_["cue"], "cues: the cue point is where the DJ put it", [got["cue"], set_["cue"]])
+
+
+CASES = {"cues": case_cues, "gain": case_gain,"rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted, "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins, "soak": case_soak}
 for name in a.cases:
     if name not in CASES:
         sys.exit("unknown case " + name)
@@ -705,7 +882,7 @@ try:
     if check(open_list("Mock Set", "Plain Track"), "TIDAL's playlist opens"):
         for r in js("rows()")["rows"]:
             say("INFO", "row", [r["song"], r["artist"], r["length"], r["uri"]])
-        for name in a.cases or [n for n in CASES if n not in ("twins", "soak", "gain")]:
+        for name in a.cases or [n for n in CASES if n not in ("twins", "soak", "gain", "cues")]:
             CASES[name]()
     stray = [r for r in asked() if r["auth"] == "other"]
     check(not stray, "every request to TIDAL carried the DJ's own login or none", stray[:3])
