@@ -82,6 +82,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#545: Delete Stems for streamed songs, on the held song and in a service's `Stems` list** | `pkg/webui/stems_streamed.go`, `stems_manager.go` (`stemsDeckResult`), `tools/ui-mod/build_packs.py` (Track Info, swipe, `scReStreamed`) | 1446 | 92126f6c8..35098cb77 | wish of an SC LIVE 4 owner (discussion 554) and the maintainer's order of 2026-12-27 |
 | **The linked player got nothing of rekordbox's by file: the drive's name on the network has its socket behind the label** | `pkg/webui/rekordbox_link_file.go` (`volumeFile`), `pkg/webui/shadow_wave.go` | 1447 | 34c92d033 | the maintainer's two SC5000 (log of 2026-12-27) |
 | **#579: the list of streamed songs for a CDJ is made anew when only their number changed** | `pkg/webui/cdj_streams.go` (`stampOf`) | 1448 | 9ecc225f5 | - |
+| **#506: a known record is not called "not recognised" for a moment without a place** | `pkg/webui/index.html`, `pkg/webui/console_dvs_status_test.go` | 1449 | f2cd94936 | ArthurEschner (PRIME 4) |
 
 ## 1b. Deferred to the next update
 
