@@ -664,6 +664,8 @@ func New(cfg Config, jobs *Jobs) *Server {
 	s.mux.HandleFunc("POST /v1/enginex/traktor", s.handleTraktorSettings)
 	s.mux.HandleFunc("POST /api/traktor/import", s.handleTraktorImport)
 	s.mux.HandleFunc("POST /v1/enginex/traktor/import", s.handleTraktorImport)
+	s.mux.HandleFunc("GET /api/traktor/folders", s.handleTraktorFolders)
+	s.mux.HandleFunc("GET /v1/enginex/traktor/folders", s.handleTraktorFolders)
 	s.mux.HandleFunc("POST /v1/enginex/media/prompt", s.handleMediaPrompt)
 	s.mux.HandleFunc("GET /v1/enginex/media/prompt/wait", s.handleMediaPromptWait)
 	s.mux.HandleFunc("POST /v1/enginex/media/prompt/reply", s.handleMediaPromptReply)

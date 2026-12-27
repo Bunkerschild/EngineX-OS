@@ -175,7 +175,12 @@ func (s *Server) handleTraktorImport(w http.ResponseWriter, r *http.Request) {
 		Budget:    traktorImportBudget,
 		Pace:      traktorPace,
 	}
-	if folder := strings.TrimSpace(q.Get("folder")); folder != "" {
+	// A folder picked with Browse may begin or end with a space; a typed one is trimmed.
+	folder := q.Get("folder")
+	if st, err := os.Stat(filepath.Join(driveDir, folder)); filepath.IsAbs(folder) || err != nil || !st.IsDir() {
+		folder = strings.TrimSpace(folder)
+	}
+	if folder != "" {
 		if !filepath.IsAbs(folder) {
 			folder = filepath.Join(driveDir, folder)
 		}
@@ -252,7 +257,8 @@ func (s *Server) handleTraktorImportNAS(w http.ResponseWriter, r *http.Request, 
 		fail(w, http.StatusForbidden, errors.New("read-only media: the import cannot be saved"))
 		return
 	}
-	folder := strings.Trim(path.Clean("/"+strings.TrimSpace(q.Get("folder"))), "/")
+	// Not trimmed: a folder picked with Browse may end with a space, and the page trims a typed one.
+	folder := strings.Trim(path.Clean("/"+q.Get("folder")), "/")
 	remotes := s.traktorNASRemotes(folder)
 	libs := s.traktorStreamLibs(opts.DryRun)
 	if !traktorImportMu.TryLock() {

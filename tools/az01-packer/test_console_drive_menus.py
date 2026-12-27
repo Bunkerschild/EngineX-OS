@@ -19,7 +19,7 @@ class Select { constructor() { this.options = []; this.dataset = {}; this.at = -
   get value() { return this.at < 0 ? '' : this.options[this.at].value }
   set value(v) { this.at = this.options.findIndex(o => o.value === v) }
   choose(v) { this.value = v; this.onchange && this.onchange() } }
-const menus = {dropDrive: new Select, rbWbDrive: new Select, tkDrive: new Select}, $ = id => menus[id];
+const menus = {dropDrive: new Select, rbWbDrive: new Select, tkDrive: new Select, tkFolder: {value: ''}}, $ = id => menus[id];
 const document = {createElement: () => new Option}, t = k => k, kinds = {}, gb = n => n, showStore = () => {}, renderQueue = () => {};
 let lastDrives = [], seenDrives = false, answer = [];
 const api = async () => answer, stick = {name: 'GIGS', kind: 'usb', free: 1}, card = {name: 'CARD', kind: 'sd', free: 2}, own = {name: 'internal', kind: 'internal', free: 3};
