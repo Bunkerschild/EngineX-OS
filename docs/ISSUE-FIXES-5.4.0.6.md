@@ -60,6 +60,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#591: Serato hot cues and saved loops from MP3 tags into the drive's library, on the Traktor import page (`Traktor` or `Serato`)** | `pkg/serato`, `pkg/id3tag` (ID3 reading shared with `pkg/traktor`), `pkg/enginedb/serato_import.go`, `pkg/offsetengine` (Serato timeline), `pkg/webui` | 1421 | f2bb07229, 61c764efb, f3fce07e8, fafba5b4b | the reporter's PRIME 4+ |
 | **#593: a Stems removal that does not count says why (reason on the request, `detail`, one line in each log) instead of "the deck did not answer"; why the reporter's removal does not count is not known** | `pkg/webui/stems_manager.go` (`stemsVerifyProblem`, `stemsNoteCheck`), `tools/ui-mod/build_packs.py` (`scMgrVerify`, `scReTimeout`, `scMgrReport`), `pkg/webui/index.html`, `tools/ui-mod/i18n.tsv` | 1422 | e853a984d | a PRIME 4+ with an SD card library and an internal drive |
 | **#593: a second try within a minute of a failed Recalculate or Delete asks again whether the files are gone** | `tools/ui-mod/build_packs.py` (`scMgrCheckRemoved`) | 1423 | 2017a068b | found on the bench; not the reporter's five tries (155 s or more apart) |
+| **#505, #591: the import page's drive menu stood on `NAS` although a drive was plugged in** | `pkg/webui/index.html` (`renderDrives`) | 1424 | 44e37f5a4 | - |
 
 ## 1b. Deferred to the next update
 
