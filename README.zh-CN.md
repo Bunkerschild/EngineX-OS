@@ -115,7 +115,7 @@ TIDAL、网易云音乐、Spotify、Deezer、SoundCloud、Beatport 与 Apple Mus
 滤波旋钮有 17 种 Color FX 可选，从 `Dub Echo`、`Space` 到 `Mobius Saw`，可以全局使用，也可以给每个按键各配一种。
 
 - Beat FX 列表里多了六种 PX 效果：Spiral、Pitch Echo、Slip Roll、Dub Echo、Space 与 Jet Flanger。
-- 一体机的主输出有自己的三段 `输出 EQ`；SC LIVE 4 与 SC LIVE 2 的麦克风可加混响或跟拍回声。
+- 一体机的主输出有自己的三段 `输出 EQ`；SC LIVE 4、SC LIVE 2 与三款 Mixstream 的麦克风可加混响或跟拍回声。
 - Color FX、输出 EQ 与麦克风效果默认关闭。
 
 **适用机型**：所有一体机；各效果的适用机型见下表 · [在指南中查看](https://enginexdj.com/?lang=s#fx)
@@ -312,7 +312,7 @@ TIDAL、网易云音乐、Spotify、Deezer、SoundCloud、Beatport 与 Apple Mus
 | **SYSTEM ONE** | **2** | 2 | – | ● | 官方功能 | ● | – | 官方功能 | 官方功能 |
 | **SC LIVE 2** | – | 2 | – | ● | ● | ● | ● | ● | ● |
 | **PRIME 2<br>PRIME GO<br>PRIME GO+** | – | 2 | – | ● | ● | ● | ● | ● | – |
-| **Mixstream Pro<br>Mixstream Pro+<br>Mixstream Pro Go** | – | 2 | – | ● | ● | ● | – | ● | – |
+| **Mixstream Pro<br>Mixstream Pro+<br>Mixstream Pro Go** | – | 2 | – | ● | ● | ● | – | ● | ● |
 | **SC5000<br>SC5000M<br>SC6000<br>SC6000M** | – | 2+2 | 两轨或四轨 | – | ● | – | – | – | – |
 
 <sub>DVS：PRIME 4、PRIME 4+ 与 PRIME 4 G2 的唱机接 CH3 和 CH4；SC LIVE 4 与 SYSTEM ONE 的第一台接 AUX（碟轨 1），第二台接 MIC 1 和 MIC 2（碟轨 2）。2+2：自己的两条碟轨，加上联机播放器的两条。“LINE 通道”：联机的播放器或 CDJ 显示在设为 LINE 的通道上。“官方功能”：由官方系统提供，EngineX 不改动。没有列出 DVS 的机型，唱机信号到不了它们的软件，所以那里没有这项设置。</sub>

@@ -34575,8 +34575,9 @@ class MicTwoRowsTest(unittest.TestCase):
 const assert = require('node:assert/strict');
 const rows = %(rows)s;
 function state(board, mic, mic2, aux) {
-    const root = {scBoard: board, scMicFx: mic, scMic2Fx: mic2, scMicAuxTr: null, scHasMicFx: ['JP20', 'JP21'].includes(board)};
+    const root = {scBoard: board, scMicFx: mic, scMic2Fx: mic2, scMicAuxTr: null};
     const PlanckGUI = {views: {micFx: null}}, scOff = () => false;
+    root.scHasMicFx = new Function('scBoard', 'scOff', 'PlanckGUI', 'return ' + %(own)s)(board, scOff, PlanckGUI);
     // only the SC LIVE 4 is asked for its selector
     root.scMicAuxTr = new Function('scHasMicFx', 'scBoard', 'root', 'return ' + %(auxTr)s)(root.scHasMicFx, board, {scTr: () => ({index: aux})});
     root.scHasMic2Fx = new Function('scHasMicFx', 'scBoard', 'scMicAuxTr', 'return ' + %(has)s)(root.scHasMicFx, board, root.scMicAuxTr);
@@ -34597,8 +34598,14 @@ assert.deepEqual(shown('JP21', 'reverb', 'echo', 0), ['Mic FX', hint, 'Mic FX Am
 // SC LIVE 4 with the second input on AUX: no Mic 2 rows, and no echo time for an effect that does not run
 assert.deepEqual(shown('JP21', 'reverb', 'echo', 1), ['Mic FX', 'Mic FX Amount']);
 assert.deepEqual(shown('JP21', 'echo', 'reverb', 1), ['Mic FX', 'Mic FX Amount', 'Mic Echo Beats']);
+// #589: the Mixstream Pro, Pro+ and Pro Go have one microphone, so their page is the SC LIVE 2's
+for (const board of ['NH08', 'NH08S', 'NH10']) {
+    assert.deepEqual(shown(board, 'off', 'same', 0), ['Mic FX'], board);
+    assert.deepEqual(shown(board, 'reverb', 'reverb', 0), ['Mic FX', 'Mic FX Amount'], board);
+    assert.deepEqual(shown(board, 'echo', 'reverb', 0), ['Mic FX', 'Mic FX Amount', 'Mic Echo Beats'], board);
+}
 // no other model has the rows
-for (const board of ['JC11', 'JC11S', 'NH08S', 'JP07', '']) assert.deepEqual(shown(board, 'reverb', 'echo', 0), [], board);
+for (const board of ['JC11', 'JC11S', 'JC16', 'JP11', 'JP11S', 'JP24', 'RMZ2', 'JP07', 'JP13', 'NH08X', '']) assert.deepEqual(shown(board, 'reverb', 'echo', 0), [], board);
 // the button that is lit
 const lit = v => new Function('root', 'values', 'ids', 'return ' + %(current)s)({scMic2Fx: v}, ['Same as Mic 1', 'Off', 'Reverb', 'Echo'], ['same', 'off', 'reverb', 'echo']);
 assert.deepEqual(['same', 'off', 'reverb', 'echo'].map(lit), ['Same as Mic 1', 'Off', 'Reverb', 'Echo']);
@@ -34607,7 +34614,7 @@ for (const [v, want] of [[{}, 'same'], [{micFx2: 'same'}, 'same'], [{micFx2: 'of
     assert.equal(new Function('v', 'let ' + %(applied)s + '; return scMic2Fx')(v), want, JSON.stringify(v));
 for (const [val, want] of [['off', 'off'], ['echo', 'echo'], ['same', 'same'], ['x', 'same']])
     assert.equal(new Function('key', 'val', 'let scMic2Fx; ' + %(keyed)s + '; return scMic2Fx')('micFx2', val), want, val);
-""" % {"rows": json.dumps([{"text": r["text"], "visible": r["visible"]} for r in self.rows()]),
+""" % {"rows": json.dumps([{"text": r["text"], "visible": r["visible"]} for r in self.rows()]), "own": json.dumps(self.expression("scHasMicFx")),
        "auxTr": json.dumps(self.expression("scMicAuxTr")), "has": json.dumps(self.expression("scHasMic2Fx")),
        "current": json.dumps(current), "applied": json.dumps(applied), "keyed": json.dumps(keyed)}
         result = subprocess.run(["node", "-"], input=script, capture_output=True, text=True)

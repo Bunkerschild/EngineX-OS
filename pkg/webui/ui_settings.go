@@ -105,11 +105,12 @@ type uiCapabilities struct {
 	DVSMics bool `json:"dvsMics"`
 	// OutputEQ: EngineX's own Output EQ (#511) on a mixer's Main output. Not on the 64-bit models: their Engine shows its own
 	// (Settings > Mixer), and two in a row would move every band twice. OutputEQBooth: the models
-	// whose second output pair is measured to be Booth (bluetoothLayers). MicFX: EngineX's own Mic FX (#493), SC LIVE 2 / SC LIVE 4.
+	// whose second output pair is measured to be Booth (bluetoothLayers). MicFX: EngineX's own Mic FX (#493), SC LIVE 2 / SC LIVE 4 and the
+	// Mixstreams (#589).
 	OutputEQ      bool `json:"outputEq"`
 	OutputEQBooth bool `json:"outputEqBooth"`
 	MicFX         bool `json:"micFx"`
-	// MicFX2: a second microphone with a Mic FX setting of its own. SC LIVE 4 only: the SC LIVE 2 has one microphone input.
+	// MicFX2: a second microphone with a Mic FX setting of its own. SC LIVE 4 only: the SC LIVE 2 and the Mixstreams have one microphone input.
 	MicFX2 bool `json:"micFx2"`
 	// MicEchoBeats: the official microphone echo can follow the lead deck's beat (#547), on the models whose Engine has it open for everybody.
 	MicEchoBeats bool `json:"micEchoBeats"`
@@ -173,7 +174,7 @@ func boardCapabilities(board string) uiCapabilities {
 		DVSMics:          dvsMicBoards[board],
 		OutputEQ:         !isPlayer && !isAZ04,
 		OutputEQBooth:    slices.Index(bluetoothLayers(board), "Booth") == 1,
-		MicFX:            board == "SCLIVE4" || board == "SCLIVE2",
+		MicFX:            board == "SCLIVE4" || board == "SCLIVE2" || isMixstream,
 		MicFX2:           board == "SCLIVE4",
 		MicEchoBeats:     isAZ04,
 		HeadphoneGain:    headphoneGainBoards[board],

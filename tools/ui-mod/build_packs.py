@@ -1895,10 +1895,10 @@ SERVICES_MAIN = """
 	property string scMicFxBeats: "0.5"
 	property string scMic2Fx: "same" // same (as Mic 1) | off | reverb | echo
 	property int scMic2FxAmount: 50
-	// Hardware reason: where the microphone enters the mixer is measured in the SC LIVE Engine only (mic_fx.h).
-	readonly property bool scHasMicFx: ["JP20", "JP21"].indexOf(scBoard) >= 0 && !scOff("dsp-guards") && !PlanckGUI.views.micFx
-	// Hardware reason: only the SC LIVE 4 has a second microphone (the SC LIVE 2 has one input), and it is a microphone or AUX by a
-	// switch (Engine's selector: 0 = Mic 2, 1 = Aux).
+	// Hardware reason: the units whose microphone EngineX's hook finds in the mixer (mic_fx_site): SC LIVE 2 / 4 and the Mixstreams (#589).
+	readonly property bool scHasMicFx: ["JP20", "JP21", "NH08", "NH08S", "NH10"].indexOf(scBoard) >= 0 && !scOff("dsp-guards") && !PlanckGUI.views.micFx
+	// Hardware reason: only the SC LIVE 4 has a second microphone (the SC LIVE 2 and the Mixstreams have one input), and it is a
+	// microphone or AUX by a switch (Engine's selector: 0 = Mic 2, 1 = Aux).
 	readonly property var scMicAuxTr: scHasMicFx && scBoard === "JP21" ? root.scTr("/Engine/Mixer/AuxMic2/InputSelect") : null
 	readonly property bool scHasMic2Fx: scHasMicFx && scBoard === "JP21" && !(scMicAuxTr && scMicAuxTr.index === 1)
 	// #547: the official microphone echo of PRIME 4 G2 and SYSTEM ONE on the lead deck's beat (mic_echo_beat.h); "off" is the official speed.

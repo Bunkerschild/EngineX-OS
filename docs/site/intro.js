@@ -293,9 +293,9 @@ window.ENGINEX_INTRO = {
           "e": "Six PX effects in the Beat FX list: Spiral, Pitch Echo, Slip Roll, Dub Echo, Space and Jet Flanger."
         },
         {
-          "s": "一体机的主输出有自己的三段 `输出 EQ`；SC LIVE 4 与 SC LIVE 2 的麦克风可加混响或跟拍回声。",
-          "t": "一體機的主輸出有自己的三段 `輸出 EQ`；SC LIVE 4 與 SC LIVE 2 的麥克風可加殘響或跟拍回聲。",
-          "e": "A three-band `Output EQ` for the main output of the all-in-ones; reverb or an echo in time for the microphone of SC LIVE 4 and SC LIVE 2."
+          "s": "一体机的主输出有自己的三段 `输出 EQ`；SC LIVE 4、SC LIVE 2 与三款 Mixstream 的麦克风可加混响或跟拍回声。",
+          "t": "一體機的主輸出有自己的三段 `輸出 EQ`；SC LIVE 4、SC LIVE 2 與三款 Mixstream 的麥克風可加殘響或跟拍回聲。",
+          "e": "A three-band `Output EQ` for the main output of the all-in-ones; reverb or an echo in time for the microphone of SC LIVE 4, SC LIVE 2 and the three Mixstreams."
         },
         {
           "s": "Color FX、输出 EQ 与麦克风效果默认关闭。",
@@ -543,7 +543,7 @@ window.ENGINEX_INTRO = {
       { "m": ["SYSTEM ONE"], "c": { "dvs": 2, "decks": 2, "linked": false, "stemseq": true, "stemsfx": "engine", "colorfx": true, "px": false, "outeq": "engine", "micfx": "engine" } },
       { "m": ["SC LIVE 2"], "c": { "dvs": 0, "decks": 2, "linked": false, "stemseq": true, "stemsfx": true, "colorfx": true, "px": true, "outeq": true, "micfx": true } },
       { "m": ["PRIME 2", "PRIME GO", "PRIME GO+"], "c": { "dvs": 0, "decks": 2, "linked": false, "stemseq": true, "stemsfx": true, "colorfx": true, "px": true, "outeq": true, "micfx": false } },
-      { "m": ["Mixstream Pro", "Mixstream Pro+", "Mixstream Pro Go"], "c": { "dvs": 0, "decks": 2, "linked": false, "stemseq": true, "stemsfx": true, "colorfx": true, "px": false, "outeq": true, "micfx": false } },
+      { "m": ["Mixstream Pro", "Mixstream Pro+", "Mixstream Pro Go"], "c": { "dvs": 0, "decks": 2, "linked": false, "stemseq": true, "stemsfx": true, "colorfx": true, "px": false, "outeq": true, "micfx": true } },
       { "m": ["SC5000", "SC5000M", "SC6000", "SC6000M"], "c": { "dvs": 0, "decks": "2+2", "linked": "full", "stemseq": false, "stemsfx": true, "colorfx": false, "px": false, "outeq": false, "micfx": false } }
     ],
     "words": {

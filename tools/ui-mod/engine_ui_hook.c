@@ -2819,7 +2819,7 @@ static void stem_solo_look(void);
 static int solo_on; // it is on now
 static int solo_late(void);
 static void solo_pads_shown(const void *pads);
-// #493 Mic FX (SC LIVE 2 / 4): mic_fx*= in settings.conf, see mic_fx_process.
+// #493 Mic FX (SC LIVE 2 / 4, and the Mixstreams, #589): mic_fx*= in settings.conf, see mic_fx_process.
 #define SC_MFX_SAME (-1) // mic_fx_2=same, and no mic_fx_2 line: Mic 2 plays what Mic 1 plays
 static int mfx_type[2]; // SC_MFX_* for Mic 1 and Mic 2; "same" is resolved by the settings thread
 static uint32_t mfx_amount_bits[2], mfx_seconds_bits;
@@ -9910,9 +9910,9 @@ static void sclive_aux_changed(void *control, void *property, uintptr_t a, uintp
     }
 }
 
-// #493 Mic FX: EngineX's own Reverb and beat Echo (mic_fx.h) on SC LIVE 2 / SC LIVE 4. Mixer::process of this Engine reads every
-// input from MixerBuffers: Mic 1 at +0xb0, Mic 2 at +0xb8 (left and right float *), +0x140 frames. The effect is written into our own
-// buffers and those two pairs point at them for this one call, so Engine's microphone level, EQ, talkover, on/off and routing follow
+// #493 Mic FX: EngineX's own Reverb and beat Echo (mic_fx.h) on SC LIVE 2 / SC LIVE 4 and, #589, on the Mixstream Pro, Pro+ and
+// Pro Go (mic_fx_site). Mixer::process of both 32-bit Engines reads every input from MixerBuffers: Mic 1 at +0xb0, Mic 2 at +0xb8
+// (left and right float *), +0x140 frames. The effect is written into our own buffers and those two pairs point at them for this one call, so Engine's microphone level, EQ, talkover, on/off and routing follow
 // as always, nothing else is touched, and the capture buffers stay as they were. Each microphone has its own effect, amount and delay
 // memory, so changing one never touches the other's tail. Mic 2 is left alone while its input is switched to AUX. Engine's own
 // licensed Mic FX is neither used nor changed.
@@ -9940,6 +9940,13 @@ static void mic_fx_process(void *mixer, void *buffers) {
     memcpy(&seconds, &bits, sizeof bits);
     for (unsigned i = 0; i < 4; i++) saved[i] = io[0x2c + i];
     for (unsigned m = 0; m < 2; m++) {
+        if (m && mixer) {
+            // Engine reads Mic 2 only where its mixer has an object for it (+0x9c, which Mixer::process asks too). The Mixstreams (#589)
+            // and SC LIVE 2 have the buffers and no second microphone: an effect there would run for nobody.
+            void *second;
+            memcpy(&second, (const char *)mixer + 0x9c, sizeof second);
+            if (!second) break;
+        }
         if (m && __atomic_load_n(&aux_input_select, __ATOMIC_ACQUIRE) != 0) {
             // What was said before the input went to AUX must not come back with it: forget it (cleared over the next blocks).
             if (mfx[m].type != SC_MFX_OFF) {
@@ -10135,14 +10142,24 @@ A32_ONLY static void prepare_aux(uintptr_t base, size_t page) {
     aux_ready = 1;
 }
 
-// After prepare_aux: on SC LIVE 4 the Mic FX sits in front of the AUX routing on the same site, on SC LIVE 2 (and with the AUX
-// input feature switched off) it has the site to itself.
-AZ04_EXEMPT("hardware N/A: SC LIVE 2 / SC LIVE 4 microphones only")
+static int mixstream_board(void);
+// Where Mixer::process of this Engine starts on a unit that gets the Mic FX, or 0. SC LIVE 2 / 4 and the Mixstream Pro+ / Pro Go
+// (NH08S, NH10) run 5.4.0-sclive4. The Mixstream Pro (NH08) runs the first-generation 5.4.0: its Mixer::process is the same
+// instruction for instruction, the microphones at the same places of MixerBuffers (#589). PRIME 4, PRIME 2 and PRIME GO run that
+// program too and get nothing.
+static uint32_t mic_fx_site(void) {
+    if (!strcmp(build->name, "5.4.0-sclive4")) return sclive_board() || mixstream_board() ? 0xd7334cu : 0;
+    return !strcmp(build->name, "5.4.0") && mixstream_board() ? 0xd6d9fcu : 0;
+}
+
+// After prepare_aux: on SC LIVE 4 the Mic FX sits in front of the AUX routing on the same site; on SC LIVE 2, on the Mixstreams and
+// with the AUX input feature switched off it has its site to itself.
+AZ04_EXEMPT("hardware N/A: SC LIVE 2 / SC LIVE 4 and Mixstream microphones only; the 64-bit Engine has its own Mic FX")
 A32_ONLY static void prepare_mic_fx(uintptr_t base, size_t page) {
     static const uint32_t stock[2] = {0xe16d42f4, 0xe1cd60f8}; // strd r4,[sp,#-36]!; strd r6,[sp,#8]
-    const uint32_t site = 0xd7334cu;
     micfx_next = NULL;
-    if (strcmp(build->name, "5.4.0-sclive4") || !sclive_board() || !hf_on(HF_DSP_GUARDS)) return;
+    const uint32_t site = mic_fx_site();
+    if (!site || !hf_on(HF_DSP_GUARDS)) return;
     if (aux_ready) {
         micfx_next = sclive_aux_process;
         aux_process_jump[1] = (uint32_t)(uintptr_t)mic_fx_process;
@@ -12851,7 +12868,7 @@ __attribute__((constructor)) static void edit_engine(void) {
 #if !defined(__aarch64__)
     AZ04_EXEMPT("hardware N/A: JP21 SC LIVE 4 AUX input only")
     prepare_aux(base, page);
-    AZ04_EXEMPT("hardware N/A: SC LIVE 2 / SC LIVE 4 microphones only")
+    AZ04_EXEMPT("hardware N/A: SC LIVE 2 / SC LIVE 4 and Mixstream microphones only")
     prepare_mic_fx(base, page);
     AZ04_EXEMPT("hardware N/A: Gen-1 armhf 48->96 kHz output players only; AZ04 has no such stage")
     prepare_src_mode(); // before prepare_config, which reads it

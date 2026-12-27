@@ -232,8 +232,8 @@ class SiteIntroSyncTest(unittest.TestCase):
         self.assertRegex(settings, r"StemsFX:\s+!isAZ04,")
         self.assertEqual(have("stemsfx", True), every - az04)
         self.assertEqual(have("stemsfx", "engine"), az04)
-        self.assertRegex(settings, r'MicFX:\s+board == "SCLIVE4" \|\| board == "SCLIVE2",')
-        self.assertEqual(have("micfx", True), {"SCLIVE4", "SCLIVE2"})
+        self.assertRegex(settings, r'MicFX:\s+board == "SCLIVE4" \|\| board == "SCLIVE2" \|\| isMixstream,')
+        self.assertEqual(have("micfx", True), {"SCLIVE4", "SCLIVE2"} | go_set(update, "mixstreamBoards"))
         self.assertEqual(have("micfx", "engine"), az04)
         body = hook[hook.index("static int px_selector_capable(") :]
         boards = set(re.findall(r'strcmp\(product, "(\w+)"\)', body[: body.index("\n}")]))
