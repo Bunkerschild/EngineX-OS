@@ -32,6 +32,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/Cd1s/EngineX-OS/pkg/analyzer"
 	"github.com/Cd1s/EngineX-OS/pkg/enginedb"
 )
 
@@ -71,8 +72,10 @@ type stemsCarry struct {
 
 // carryPrepared leaves for the hook what the DJ prepared on the streamed song named by uris, for its copy with Stems at copyPath. streams
 // are files that may be what Engine played for those uris. A song with nothing prepared, or a copy that has cues of its own, costs two
-// reads of the libraries and nothing else.
+// reads of the libraries and nothing else. It returns within stemsCarryAnswer: what only listening can tell comes with a later load.
 func (s *Server) carryPrepared(ctx context.Context, uris []string, official string, copyPath string, streams []string) {
+	ctx, cancel := context.WithTimeout(ctx, stemsCarryAnswer)
+	defer cancel()
 	c, why := s.stemsCarryRows(ctx, uris, official, copyPath)
 	if c == nil || c.source == nil {
 		if why != "" {
@@ -82,15 +85,41 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 	}
 	// The download the Stems were made from stands beside their folder; then the gateway's own file, and what Engine holds of its streams.
 	cache := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(copyPath))), filepath.Base(filepath.Dir(copyPath))+filepath.Ext(copyPath))
-	streams = append([]string{cache}, streams...)
-	sound, err := stemsSameSound(ctx, *c.source, c.copies, copyPath, append(streams, s.engineStreams()...))
-	if err != nil {
-		log.Printf("stream-sync: stems cues: not carried over: %v", err)
+	source, copies := *c.source, c.copies
+	files := stemsFiles(source, append(append([]string{cache}, streams...), s.engineStreams()...))
+	key := stemsPairKey(source, copyPath, len(files) > 0)
+	sound, err := stemsSameSound(ctx, source, copies, copyPath, files, nil)
+	switch {
+	case errors.Is(err, errStemsListen):
+		heard := s.compareByEar(key, func(ctx context.Context, ear analyzer.Ticker) (stemsSound, error) {
+			return stemsSameSound(ctx, source, copies, copyPath, files, ear)
+		})
+		if heard == nil {
+			return
+		}
+		select {
+		case <-heard.done:
+		default:
+			select {
+			case <-heard.done:
+			case <-ctx.Done():
+				return // the deck gets its copy now; a later load has what was heard
+			}
+		}
+		if sound, err = heard.sound, heard.err; err != nil {
+			return // said once, where it was heard
+		}
+	case err != nil:
+		if s.stemsEar.refused(key, err) {
+			log.Printf("stream-sync: stems cues: not carried over: %v", err)
+		}
 		return
 	}
-	statements, what, err := stemsCarrySQL(*c.source, c.copies, sound)
+	statements, what, err := stemsCarrySQL(source, copies, sound)
 	if err != nil {
-		log.Printf("stream-sync: stems cues: not carried over: %v", err)
+		if s.stemsEar.refused(key+"\x00sql", err) {
+			log.Printf("stream-sync: stems cues: not carried over: %v", err)
+		}
 		return
 	}
 	if statements == "" {

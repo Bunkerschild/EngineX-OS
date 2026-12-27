@@ -13,9 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/Cd1s/EngineX-OS/pkg/analyzer"
 	"github.com/Cd1s/EngineX-OS/pkg/enginedb"
 	"github.com/Cd1s/EngineX-OS/pkg/providers"
 )
@@ -136,8 +140,11 @@ func newCarryDeck(t *testing.T, copySound []int16) *carryDeck {
 	was := []string{shadowDataRoot, shadowMediaRoot, stemsCarryDir, stemsCarriedDir}
 	shadowDataRoot, shadowMediaRoot = data, media
 	stemsCarryDir, stemsCarriedDir = filepath.Join(run, "carry"), filepath.Join(run, "carried")
+	answer := stemsCarryAnswer
+	stemsCarryAnswer = time.Minute // a slow build host must not turn a comparison into "later"
 	t.Cleanup(func() {
 		shadowDataRoot, shadowMediaRoot, stemsCarryDir, stemsCarriedDir = was[0], was[1], was[2], was[3]
+		stemsCarryAnswer = answer
 	})
 	d := &carryDeck{
 		lib:      filepath.Join(data, "AppDataUser/AIR Music Technology/Engine/Engine Library"),
@@ -439,8 +446,8 @@ func TestStemsCarryDoesNothingForASongNobodyPrepared(t *testing.T) {
 	d := newCarryDeck(t, carrySong(carryLen))
 	d.exec(t, d.prepared, "UPDATE PerformanceData SET beatData=?, quickCues=?, loops=? WHERE trackId=4", carryBeats(t, carryLen, 0), carryCues(t, nil, 120007, false), carryLoops(nil))
 	was := decodeSong
-	decodeSong = func(context.Context, string) (decodedSong, error) {
-		t.Fatal("a song was decoded for nothing")
+	decodeSong = func(context.Context, string, analyzer.Ticker, [][2]int) (decodedSong, error) {
+		t.Error("a song was decoded for nothing")
 		return decodedSong{}, nil
 	}
 	defer func() { decodeSong = was }()
@@ -450,11 +457,29 @@ func TestStemsCarryDoesNothingForASongNobodyPrepared(t *testing.T) {
 	}
 }
 
+// heard is a decoded file as decodeSong keeps it: the stretches asked for.
+func heard(all []float32, keep [][2]int) decodedSong {
+	d := decodedSong{total: int64(len(all)), rate: carryRate, exact: true}
+	for _, k := range keep {
+		from, to := max(k[0], 0), min(k[1], len(all))
+		d.parts = append(d.parts, stretch{from: from, s: all[from:max(from, to)]})
+	}
+	return d
+}
+
+type neverPause struct{}
+
+func (neverPause) Tick() error { return nil }
+
 // Music that repeats is like itself at many places: then no place is the answer.
 func TestSoundLag(t *testing.T) {
 	a := make([]float32, carryLen)
 	for i, v := range carrySong(carryLen) {
 		a[i] = float32(v) / 32768
+	}
+	lagOf := func(a, b []float32) (int, bool) {
+		ofA, ofB := comparedStretches(len(a), 3*carryRate)
+		return soundLag(neverPause{}, heard(a, ofA), heard(b, ofB), len(a), 3*carryRate)
 	}
 	for _, by := range []int{0, 1, -1, 529, -1105, 2112, 88200} {
 		b := make([]float32, carryLen+100000)
@@ -463,7 +488,7 @@ func TestSoundLag(t *testing.T) {
 				b[i] = a[j]
 			}
 		}
-		if lag, ok := soundLag(a, b, 3*carryRate); !ok || lag != by {
+		if lag, ok := lagOf(a, b); !ok || lag != by {
 			t.Errorf("moved by %d: found %d (%v)", by, lag, ok)
 		}
 	}
@@ -471,7 +496,199 @@ func TestSoundLag(t *testing.T) {
 	for i := range loop {
 		loop[i] = a[i%22050]
 	}
-	if lag, ok := soundLag(loop, loop, 3*carryRate); ok {
+	if lag, ok := lagOf(loop, loop); ok {
 		t.Errorf("a loop of half a second: found %d, want no answer", lag)
 	}
+}
+
+// decoding wraps decodeSong: every call is counted, takes `each` longer, and says how many ran at once.
+type decoding struct {
+	mu               sync.Mutex
+	calls, now, most int
+	kept             int // samples kept of the last file
+}
+
+func slowDecoder(t *testing.T, each time.Duration) *decoding {
+	t.Helper()
+	d, was := &decoding{}, decodeSong
+	decodeSong = func(ctx context.Context, path string, ticker analyzer.Ticker, keep [][2]int) (decodedSong, error) {
+		d.mu.Lock()
+		d.calls, d.now = d.calls+1, d.now+1
+		d.most = max(d.most, d.now)
+		d.mu.Unlock()
+		time.Sleep(each)
+		song, err := was(ctx, path, ticker, keep)
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.now, d.kept = d.now-1, 0
+		for _, p := range song.parts {
+			d.kept += len(p.s)
+		}
+		return song, err
+	}
+	t.Cleanup(func() { decodeSong = was })
+	return d
+}
+
+func (d *decoding) count() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.calls
+}
+
+// The deck that asks for the copy has the stream on it and may be started: the answer does not wait for two files to be decoded. What is
+// heard afterwards is there at the next load, without decoding again.
+func TestStemsCarryDoesNotKeepTheDeckWaiting(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen)[1105:])
+	slow := slowDecoder(t, 2*time.Second)
+	stemsCarryAnswer = 300 * time.Millisecond
+	began := time.Now()
+	d.carry()
+	if took := time.Since(began); took > 2*time.Second {
+		t.Fatalf("the answer took %v", took)
+	}
+	if d.statements() != "" {
+		t.Fatal("statements before anything was heard")
+	}
+	d.s.stemsEar.running.Wait()
+	calls := slow.count()
+	began = time.Now()
+	d.carry()
+	if took := time.Since(began); took > time.Second || slow.count() != calls {
+		t.Fatalf("the next load took %v and decoded %d more times", took, slow.count()-calls)
+	}
+	row, _ := d.read(t)
+	d.wants(t, row, -1105)
+}
+
+// Of a file only the stretches around the compared places are kept, whatever its length.
+func TestStemsCarryKeepsOnlyWhatItCompares(t *testing.T) {
+	for _, minutes := range []int{5, 12} {
+		first, second := comparedStretches(minutes*60*carryRate, 3*carryRate)
+		kept := 0
+		for i := range first {
+			kept += first[i][1] - first[i][0] + second[i][1] - second[i][0]
+		}
+		// Both files together, 4 bytes a sample: about 11 MB at any length, where the two whole songs of 5 minutes are over 100 MB.
+		if kept*4 > 12<<20 {
+			t.Errorf("%d minutes: %d bytes kept", minutes, kept*4)
+		}
+	}
+	d := newCarryDeck(t, carrySong(carryLen)[1105:])
+	slow := slowDecoder(t, 0)
+	d.carry()
+	if _, second := comparedStretches(carryLen, 3*carryRate); slow.kept == 0 || slow.kept > 3*(second[0][1]-second[0][0]) {
+		t.Fatalf("kept %d samples of the last file", slow.kept)
+	}
+}
+
+// What could not be told about a pair is kept too: it is not decoded at every load of that song.
+func TestStemsCarryHearsAPairOnce(t *testing.T) {
+	other := carrySong(carryLen)
+	r := rand.New(rand.NewPCG(9, 9))
+	for i := range other {
+		other[i] = int16(r.IntN(40000) - 20000)
+	}
+	d := newCarryDeck(t, other)
+	slow := slowDecoder(t, 0)
+	for range 3 {
+		d.carry()
+		d.s.stemsEar.running.Wait()
+	}
+	if slow.count() != 2 || d.statements() != "" {
+		t.Fatalf("decoded %d times in three loads, want the two files once", slow.count())
+	}
+	// The copy made anew is another pair.
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(d.copyPath, later, later); err != nil {
+		t.Fatal(err)
+	}
+	d.carry()
+	d.s.stemsEar.running.Wait()
+	if slow.count() != 4 {
+		t.Fatalf("decoded %d times, want the new copy heard", slow.count())
+	}
+}
+
+// Two decks ask for two songs at once: one is heard after the other, and both have theirs at the next load.
+func TestStemsCarryHearsOneSongAtATime(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen)[1105:])
+	// A second prepared song with its copy, in the same libraries; its file has another size.
+	const uri = "streaming://TIDAL/Track/77640620"
+	song := append(slices.Clone(carrySong(carryLen + 4000)[4000:]), 1, 2, 3)
+	stream := filepath.Join(shadowDataRoot, "downloads/TIDAL/0123456789012345678901234567890123456789.wav")
+	second := filepath.Join(shadowDataRoot, "enginex/Stream/Stems/official-tidal-77640620/Other Artist - Second Plain Track.wav")
+	carryWAV(t, stream, song)
+	carryWAV(t, second, song[2000:])
+	d.exec(t, d.prepared, "INSERT INTO Track(id, path, uri, isAnalyzed, fileBytes) VALUES(5, ?, ?, 1, ?)", uri, uri, 44+2*len(song))
+	d.exec(t, d.prepared, "INSERT OR REPLACE INTO PerformanceData(trackId, trackData, beatData, quickCues, loops) VALUES(5,?,?,?,?)",
+		carryTrackData(t, len(song)), carryBeats(t, len(song), 0), carryCues(t, map[int]float64{1: 90000}, 0, false), carryLoops(nil))
+	slow := slowDecoder(t, 500*time.Millisecond)
+	stemsCarryAnswer = 200 * time.Millisecond
+	load := func() {
+		var both sync.WaitGroup
+		both.Add(2)
+		go func() { defer both.Done(); d.carry() }()
+		go func() {
+			defer both.Done()
+			d.s.carryPrepared(context.Background(), []string{uri}, "tidal-77640620", second, nil)
+		}()
+		both.Wait()
+	}
+	load()
+	d.s.stemsEar.running.Wait()
+	if slow.most != 1 {
+		t.Fatalf("%d files were decoded at once", slow.most)
+	}
+	calls := slow.count()
+	stemsCarryAnswer = time.Minute
+	load()
+	if slow.count() != calls {
+		t.Fatalf("decoded again at the next load: %d more", slow.count()-calls)
+	}
+	if d.statements() == "" {
+		t.Fatal("nothing for the first song")
+	}
+	if b, _ := os.ReadFile(filepath.Join(stemsCarryDir, stemsCarryKey(second))); len(b) == 0 {
+		t.Fatal("nothing for the second song")
+	}
+}
+
+// The comparison waits while a deck loads or the screen is browsed, as the other background decoding does.
+func TestStemsCarryWaitsForTheScreen(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen)[1105:])
+	stemsCarryAnswer = 100 * time.Millisecond
+	stop := make(chan struct{})
+	var browsing sync.WaitGroup
+	browsing.Add(1)
+	d.s.MarkUIBusy("browse")
+	go func() {
+		defer browsing.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(200 * time.Millisecond):
+				d.s.MarkUIBusy("browse")
+			}
+		}
+	}()
+	d.carry()
+	finished := make(chan struct{})
+	go func() { d.s.stemsEar.running.Wait(); close(finished) }()
+	select {
+	case <-finished:
+		t.Fatal("heard while the screen was browsed")
+	case <-time.After(1500 * time.Millisecond):
+	}
+	close(stop)
+	browsing.Wait()
+	select {
+	case <-finished:
+	case <-time.After(time.Minute):
+		t.Fatal("not heard after the screen was quiet")
+	}
+	d.carry()
+	row, _ := d.read(t)
+	d.wants(t, row, -1105)
 }

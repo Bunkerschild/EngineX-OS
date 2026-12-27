@@ -208,6 +208,7 @@ type Server struct {
 	stemsMu         sync.Mutex // streaming-stems.json
 	stemsRoot       string     // under stemsMu: the NAS root whose NAS Stems entries are served (#335)
 	stemsImportMu   sync.Mutex // one streamed row at a time is named, recorded and swept
+	stemsEar        stemsEar   // #470: comparisons of a copy with Stems and its stream, one at a time
 	stemsMgr        stemsManagerState
 	mediaPrompt     mediaPromptBroker
 	dvs             dvsSupervisor
@@ -1005,6 +1006,7 @@ func (s *Server) Close() {
 		close(s.closed)
 		s.shadow.stopCopyWorkers()
 	})
+	s.stemsEar.close() // #470
 	s.historyMu.Lock()
 	if !s.historyClosed {
 		s.historyClosed = true

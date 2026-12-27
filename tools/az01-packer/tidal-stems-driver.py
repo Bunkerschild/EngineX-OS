@@ -28,6 +28,7 @@ import sqlite3
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -768,10 +769,10 @@ def library_rows():
             continue
         try:
             db = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(f), uri=True, timeout=10)
-            cur = db.execute("SELECT t.id, t.path, t.uri, t.title, t.isAnalyzed, t.isBeatGridLocked, p.trackData, p.beatData, p.quickCues, p.loops "
+            cur = db.execute("SELECT t.id, t.path, t.uri, t.title, t.isAnalyzed, t.isBeatGridLocked, p.trackData, p.beatData, p.quickCues, p.loops, t.lastEditTime "
                              "FROM Track t LEFT JOIN PerformanceData p ON p.trackId = t.id")
-            for i, path, uri, title, analyzed, locked, td, bd, qc, lp in cur.fetchall():
-                out.append({"lib": f[len(a.root):].replace("/data/AppDataUser/AIR Music Technology/Engine", "/engine"), "id": i, "path": path, "uri": uri,
+            for i, path, uri, title, analyzed, locked, td, bd, qc, lp, edit in cur.fetchall():
+                out.append({"lib": f[len(a.root):].replace("/data/AppDataUser/AIR Music Technology/Engine", "/engine"), "id": i, "path": path, "uri": uri, "edit": edit,
                             "title": title, "analyzed": analyzed, "locked": locked, "track": track_data(td), "grid": beat_grid(bd),
                             "cues": quick_cues(qc), "loops": saved_loops(lp)})
             db.close()
@@ -978,7 +979,9 @@ def case_cueslist():
 
 def case_cuesshift():
     """#470: the file the Stems are made of starts 1105 samples later in the song than what Engine streams (another encoder's lead-in, a cut):
-    every cue, loop and grid marker of the copy stands exactly that much earlier."""
+    only comparing the sound can tell. That is made slow on purpose once (the screen counts as browsed, which the comparison waits for): the
+    deck has its answer at once and the first load has the Stems and no cues; at the next one every cue, loop and grid marker of the copy
+    stands exactly 1105 samples earlier."""
     set_, uri = prepared_song()
     if not set_:
         return
@@ -989,8 +992,28 @@ def case_cuesshift():
     http("/agent/media?file=" + urllib.parse.quote(shifted))
     rendered("Plain Track", stems("Plain Track"))
     http("/agent/media?file=")
-    stemmed_again("Plain Track")
     first = streamed_row(uri)
+    stop = threading.Event()
+
+    def browsing():
+        while not stop.is_set():
+            urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8080/v1/enginex/ui-busy?kind=browse", method="POST"), timeout=10).close()
+            stop.wait(0.5)
+
+    screen = threading.Thread(target=browsing, daemon=True)
+    screen.start()
+    began = time.time()
+    urllib.request.urlopen("http://127.0.0.1:8080/v1/enginex/stems/local?uri=" + urllib.parse.quote(uri, safe=""), timeout=60).close()
+    took = time.time() - began
+    check(took < 3, "cues, a slow comparison: the answer does not wait for it", "%.2f s" % took)
+    stemmed_again("Plain Track")
+    check(on_deck()["hot"] == [] and on_deck()["loops"] == [], "cues, a slow comparison: the first load has the Stems and no cues yet", on_deck())
+    stop.set()
+    screen.join()
+    time.sleep(25)  # the comparison runs now, behind the decks
+    back_to_list()
+    stemmed_again("Plain Track")
+    say("INFO", "cues: the streamed row's edit time before the first load and after the second", [first["edit"], (streamed_row(uri) or {}).get("edit")])
     got = on_deck()
     moved = {"hot": [[i, p - cut, n, c] for i, p, n, c in set_["hot"]], "loops": [[i, x - cut, y - cut, n, c] for i, x, y, n, c in set_["loops"]],
              "cue": set_["cue"] - cut}
