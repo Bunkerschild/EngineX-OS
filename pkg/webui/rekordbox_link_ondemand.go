@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -31,6 +32,9 @@ import (
 
 const (
 	rbLinkAnswerBudgetDefault = 750 * time.Millisecond
+	// A row's question may take as long as one to a stick in this player (SC_RBS_LINK_TIMEOUT_DEFAULT_MS in rekordbox_stage.h, which waits a little
+	// longer than this): the stick over there is no quicker, and without the row the song is analysed anew and comes without its hot cues.
+	rbLinkRowBudgetDefault    = 1400 * time.Millisecond
 	rbLinkFilledRelayTimeout  = 2 * time.Second
 	rbLinkPeerCacheTTL        = 5 * time.Minute
 	rbLinkPeerNegTTL          = 60 * time.Second
@@ -225,14 +229,16 @@ func (s *Server) ownLinkUUID() string {
 	return ""
 }
 
-func (s *Server) rbLinkBudget() time.Duration {
+func (s *Server) rbLinkBudget() time.Duration { return s.rbLinkBudgetOr(rbLinkAnswerBudgetDefault) }
+
+func (s *Server) rbLinkBudgetOr(usual time.Duration) time.Duration {
 	s.rbLinkMu.Lock()
 	b := s.rbLinkAnswerBudget
 	s.rbLinkMu.Unlock()
 	if b > 0 {
 		return b
 	}
-	return rbLinkAnswerBudgetDefault
+	return usual
 }
 
 func (s *Server) rbLinkHTTPClient() *http.Client {
@@ -654,15 +660,12 @@ func (s *Server) probeLinkOwner(ctx context.Context, endpoint, peerUUID, libUUID
 }
 
 // resolveLinkOwner is the single owner-resolution path shared by both track-data and
-// track-filled: cached owner -> exact shadow peerDecks match -> known shadow peers ->
-// 2-deck Engine Link TCP fallback -> ARP fallback (still read when earlier tiers found
-// only unrelated peers).
+// track-filled: exact shadow peerDecks match (heard a moment ago) -> cached owner -> known
+// shadow peers -> 2-deck Engine Link TCP fallback -> ARP fallback (still read when earlier
+// tiers found only unrelated peers). A player that is heard comes before the address it had:
+// nothing of the time for its answer has to be kept back for looking for it elsewhere.
 func (s *Server) resolveLinkOwner(ctx context.Context, peerUUID, libUUID, volHint, excludeEP string) rbLinkOwnerResult {
 	now := time.Now()
-	if ep, ok := s.getCachedLinkPeer(peerUUID, now); ok && ep != excludeEP {
-		return rbLinkOwnerResult{endpoint: ep, fromCache: true}
-	}
-
 	var shadowPeers []string
 	if s.shadow != nil {
 		s.shadow.mu.Lock()
@@ -678,6 +681,9 @@ func (s *Server) resolveLinkOwner(ctx context.Context, peerUUID, libUUID, volHin
 			}
 		}
 		s.shadow.mu.Unlock()
+	}
+	if ep, ok := s.getCachedLinkPeer(peerUUID, now); ok && ep != excludeEP {
+		return rbLinkOwnerResult{endpoint: ep, fromCache: true}
 	}
 
 	tried := map[string]bool{}
@@ -851,7 +857,7 @@ func (s *Server) serveRekordboxLinkRelay(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), s.rbLinkBudget())
+	ctx, cancel := context.WithTimeout(r.Context(), s.rbLinkBudgetOr(rbLinkRowBudgetDefault))
 	defer cancel()
 
 	// Resolve verified owner; a refused, timed-out, or reassigned cached address is transient,
@@ -1203,7 +1209,7 @@ func (s *Server) handlePeerRekordboxOnDemand(w http.ResponseWriter, r *http.Requ
 		fail(w, http.StatusForbidden, errors.New("LAN peers only"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), s.rbLinkBudget())
+	ctx, cancel := context.WithTimeout(r.Context(), s.rbLinkBudgetOr(rbLinkRowBudgetDefault))
 	defer cancel()
 	release, err := s.acquireLANLinkSlot(ctx)
 	if err != nil {
@@ -1285,6 +1291,7 @@ func (s *Server) handlePeerRekordboxOnDemand(w http.ResponseWriter, r *http.Requ
 
 	// Never forward caller-supplied BPM/Key/Length: resolveOnDemandIdentityWithImportKey
 	// keys and builds strictly from this owner's own m.db Track row.
+	asked := time.Now()
 	res, err := s.buildOnDemandCachedWithImportKey(ctx, bridge.OnDemandRequest{
 		Mount:      mount,
 		UUID:       libUUID,
@@ -1292,6 +1299,9 @@ func (s *Server) handlePeerRekordboxOnDemand(w http.ResponseWriter, r *http.Requ
 		EngineID:   req.ID,
 		EngineKey:  -1,
 	}, true, req.ImportKey)
+	if took := time.Since(asked); took > rbLinkAnswerBudgetDefault {
+		log.Printf("stream-sync: rekordbox's data of a track for a linked player took %d ms (the drive is slow)", took.Milliseconds())
+	}
 	if err != nil {
 		writeOnDemandError(w, err)
 		return

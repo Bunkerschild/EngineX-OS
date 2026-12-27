@@ -52,7 +52,7 @@
 #define SC_RBS_ONDEMAND_FILLED_ROUTE "/v1/enginex/rekordbox/track-filled"
 #define SC_RBS_ONDEMAND_MAX_BODY (4 << 20)
 #define SC_RBS_ONDEMAND_TIMEOUT_DEFAULT_MS 1500
-#define SC_RBS_LINK_TIMEOUT_DEFAULT_MS 800
+#define SC_RBS_LINK_TIMEOUT_DEFAULT_MS 1500 // as for a drive in this player: the one over there is no quicker (rbLinkRowBudgetDefault in pkg/webui)
 #define SC_RBS_FILLED_NOTIFY_TIMEOUT_MS 150
 #define SC_RBS_NEG_SLOTS 64
 #define SC_RBS_INFLIGHT_SLOTS 16
@@ -1015,7 +1015,7 @@ static void sc_rbs_ondemand_load_env_locked(void) {
     const char *env_link_ms = getenv("ENGINEX_RB_LINK_TIMEOUT_MS");
     if (env_link_ms && env_link_ms[0]) {
         int v = atoi(env_link_ms);
-        if (v >= 50 && v <= 1400) sc_rbs_link_timeout_ms = v;
+        if (v >= 50 && v <= 15000) sc_rbs_link_timeout_ms = v;
     }
 }
 
@@ -1995,6 +1995,9 @@ static const char *sc_rbs_fill(const struct sc_rbx_sqlite *q, void *db, const ch
                 if (pre_od_hash && pre_od_hash != od_hash)
                     sc_rbs_neg_put_locked(pre_od_hash, ttl);
                 pthread_mutex_unlock(&sc_rbs_mu);
+                if (is_net && ttl == SC_RBS_NEG_TTL_TEMP_NS)
+                    fprintf(stderr, "engine-ui-hook: rekordbox's data over Engine Link did not come (status %d after %.0f ms)\n", http_status,
+                            (double)(sc_rbs_mono_ns() - od_deadline + (long long)timeout_ms * 1000000LL) / 1e6);
                 why = (http_status == 404 || http_status == 422)
                           ? "skipped (ondemand degraded/missing)"
                           : "ondemand fetch failed";

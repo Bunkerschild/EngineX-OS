@@ -1845,6 +1845,16 @@ int main(int argc, char **argv) {
         assert(!strcmp(text(net_db, ROW, n_tmo), INSERTED));
         sc_rbs_link_timeout_ms = SC_RBS_LINK_TIMEOUT_DEFAULT_MS;
 
+        // 15f2. A slow stick in the other player: a row that takes a second still comes with the first load (800 ms were too short, two real SC5000).
+        pthread_mutex_lock(&lmock.mu);
+        lmock.delay_ms = 1000;
+        snprintf(lmock.key, sizeof lmock.key, "contents/linkslow.mp3");
+        pthread_mutex_unlock(&lmock.mu);
+        net_fake_main = "net://cccc0014-1111-2222-3333-444455556666/NEXTLIB/Engine Library/Database2/m.db";
+        long long n_slow = track(net_db, "../Contents/LinkSlow.mp3", 1, 1);
+        res = sc_rbs_fill_path(&net_engine, net_db, net_fake_main, "../Contents/LinkSlow.mp3", -1, &out_id);
+        assert(starts(res, "filled link on-demand (") && out_id == n_slow && !strcmp(text(net_db, ROW, n_slow), FILLED));
+
         // 15g. Concurrent two-connection net:// race coalesces to 1 HTTP fetch and 1 filled notify.
         pthread_mutex_lock(&lmock.mu);
         lmock.status = 200;

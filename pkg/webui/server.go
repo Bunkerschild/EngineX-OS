@@ -177,7 +177,7 @@ type Server struct {
 	rbLinkPeers          map[string]rbLinkPeerEntry // normalized Engine Link peer UUID -> IP/host:port
 	rbLinkPeerNeg        map[string]time.Time       // peer UUID -> negative-cache expiry (verified unsupported owner)
 	rbLinkPeerClient     *http.Client
-	rbLinkAnswerBudget   time.Duration                  // test override; 0 uses rbLinkAnswerBudgetDefault (750 ms)
+	rbLinkAnswerBudget   time.Duration                  // test override; 0 uses rbLinkAnswerBudgetDefault, or rbLinkRowBudgetDefault for a row
 	rbLinkPeerCandidates func(context.Context) []string // test override for 2-deck TCP peer discovery
 	rbLinkARPCandidates  func(context.Context) []string // test override for 2-deck ARP peer discovery
 	rbLinkProcReadFile   func(string) ([]byte, error)   // test override for /proc file reads
