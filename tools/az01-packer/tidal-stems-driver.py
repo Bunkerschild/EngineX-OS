@@ -959,16 +959,18 @@ def case_cuesoff():
 
 
 def case_cueslist():
-    """#470: the same, taken from the service's Stems list instead of the playlist."""
-    set_, uri = prepared_song()
+    """#470: the same, taken from the service's Stems list instead of the playlist. (With the DJ's own TIDAL sign-in the lists under TIDAL are
+    TIDAL's: EngineX's Stems lists stand under its own services, so this is Deezer's.)"""
+    set_, uri = prepared_song("deezer", "Mock Chart", "Charted Track")
     if not set_:
         return
     back_to_list()
-    rendered("Plain Track", stems("Plain Track"))
+    rendered("Charted Track", stems("Charted Track"))
     open_service("tidal")
-    if not check(open_list("Stems", "Plain Track"), "cues: TIDAL's Stems list opens"):
+    open_service("deezer")
+    if not check(open_list("Stems", "Charted Track"), "cues: Deezer's Stems list opens"):
         return
-    stemmed_again("Plain Track")
+    stemmed_again("Charted Track")
     shot("%s-cues-stemslist" % a.board)
     first_load_with_all("cues, from the Stems list", set_)
     print_rows("from-stems-list")
