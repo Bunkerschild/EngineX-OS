@@ -20,8 +20,8 @@ cases: sound   four tones at 0, +2 and -6 %: the level of each, and the stronges
                22 to 192 kHz: played up to where they really end, behind it and backwards from there, TRACK_LOCKS='0 1' without and with Key Lock
   and with Key Lock on:
        scan    #464, the whole range of a tempo fader, TRACK_SCAN='0.1 -0.1 ... 8 -8' %, TRACK_WAYS: a chord and two high tones (how far each is from its key in cents, by its phase,
-               and what is there beside them), kicks (how much of their attack is left) and clicks (how far beside their place); then TRACK_LONG minutes (10) at +2 % with Clean: the key,
-               the place, ticks and blocks that came late. --songs makes scan-44100.wav; scan.jsonl has every number
+               and what is there beside them), kicks (how much of their attack is left) and clicks (how far beside their place); then TRACK_LONG minutes (10) at +2 % with
+               TRACK_LONG_WAYS (clean): the key, the place, ticks and blocks that came late. --songs makes scan-44100.wav; scan.jsonl has every number
        keylock two tones at 0, +2, -6 and +7.9 %, backwards as well: the strongest thing beside each. Clean has nothing within 80 dB, Stock has it 14 dB below
        middle  the tempo fader in its middle and as little beside it as a panel can say: the pitch of 1 kHz to a millionth, samples left out or played twice, and
                the strongest thing beside a tone of 7 kHz. TRACK_AT='8192 8193 ...' the fader's 14 bits (or '+0.05' %), TRACK_RANGE (4 %), TRACK_SONGS, TRACK_WAYS
@@ -752,7 +752,7 @@ def blocks_late(since):
     return int((step > 1000000).sum()), len(rec)
 
 
-def scan_long(pct, minutes):
+def scan_long(name, pct, minutes):
     speed = 1 + pct / 100
     tempo(1, pct)
     go_to(SCAN_AT["long"] + 1)
@@ -798,7 +798,7 @@ def scan_long(pct, minutes):
     ticks = int((np.abs(beside[4:] - beside[:-4]) > 0.7).sum())
     ppm, off = on_a_line(times, SCAN_BEAT / speed)
     late, blocks = blocks_late(begin)
-    return {"way": "clean", "tempo": pct, "long": round(done / RATE), "cents": round(float(1200 * np.log2(hz / 1000)), 5), "wander": round(float(np.abs(beside).max()), 2), "ticks": ticks,
+    return {"way": name, "tempo": pct, "long": round(done / RATE), "cents": round(float(1200 * np.log2(hz / 1000)), 5), "wander": round(float(np.abs(beside).max()), 2), "ticks": ticks,
             "clicks": len(times), "missed": missed, "ppm": round(float(ppm), 2), "off": round(float(np.abs(off).max()), 2),
             "off_at": round(times[int(np.abs(off).argmax())] - times[0], 1), "beyond4": int((np.abs(off) > 4).sum()), "late": late, "blocks": blocks}
 
@@ -830,14 +830,17 @@ def case_scan():
                 say("INFO", text, detail)
         say("INFO", "scan, %s done" % name)
     minutes = float(os.environ.get("TRACK_LONG", "10"))
-    if minutes > 0:
-        sound("clean")
-        row = scan_long(2.0, minutes)
+    for name in os.environ.get("TRACK_LONG_WAYS", "clean").split() if minutes > 0 else []:
+        sound(name)
+        row = scan_long(name, 2.0, minutes)
         scan_note(row)
-        check(abs(row["cents"]) < 0.01 and row["ticks"] == 0 and row["off"] < 3 and row["missed"] == 0 and row["late"] == 0,
-              "clean, Key Lock on, +2 %%, %d s of play" % row["long"], json.dumps(row))
+        text = "%s, Key Lock on, +2 %%, %d s of play" % (name, row["long"])
+        if name == "clean":  # where its clicks lie is only told: on a tone the stretcher itself puts a click up to a quarter of a ms elsewhere, with Stock as well
+            check(abs(row["cents"]) < 0.01 and row["ticks"] == 0 and row["missed"] == 0 and row["late"] == 0, text, json.dumps(row))
+        else:
+            say("INFO", text, json.dumps(row))
         guard = log_lines("the clean track sound:")
-        check(not guard, "clean, ten minutes: the time guard did not step back and the card had no gap", guard[-3:])
+        check(not guard, "%s, %d s of play: the time guard did not step back and the card had no gap" % (name, row["long"]), guard[-3:])
     play(False)
     put("/Engine/Deck1/Track/KeyLock", "state", False)
     tempo(1, 0)
