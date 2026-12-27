@@ -58,7 +58,8 @@
 		const look = scAmLook(d), b = scAmBefore[d] || (scAmBefore[d] = {song: "", ms: 0, heard: 0, since: 0, open: false}), open = scAmOpen(d)
 		if (b.since) { b.ms += Math.max(0, now - b.since); if (b.open || open) b.heard += Math.max(0, now - b.since) } // heard: the room could, not the headphones alone
 		if (b.song !== look.song) { b.song = look.song; b.ms = 0; b.heard = 0 }
-		else if (!look.plays && look.len > 0 && look.len - look.pos < 1000) b.ms = 60000
+		// A stop at its end. A song that has just been loaded stands where the last one ended for a moment, and it has not been played.
+		else if (b.since && !look.plays && look.len > 0 && look.len - look.pos < 1000) b.ms = 60000
 		b.since = look.plays ? now : 0; b.open = open
 	}
 	function scAmWasPlayed(d, song) {
@@ -248,12 +249,12 @@
 		for (let d = 1; d <= 4; d++) {
 			const look = looks[d]
 			if (!look) continue
-			const h = scAm.heard[d] || (scAm.heard[d] = {song: look.song, ms: 0, at: now, touched: 0, ownUntil: 0, ownLooks: 0, tempoLooks: 0, pos: look.pos, loaded: 0, moved: false, analysed: look.analysed, fresh: 0})
+			const h = scAm.heard[d] || (scAm.heard[d] = {song: look.song, ms: 0, at: now, touched: 0, ownUntil: 0, ownLooks: 0, tempoLooks: 0, seekLooks: 0, pos: look.pos, loaded: 0, moved: false, analysed: look.analysed, fresh: 0})
 			let touched = false
 			// While a deck loads nothing it says about its song counts: the new path stands beside the old song's "loaded", and then it has none for a moment.
 			if (look.loading) { h.at = now; h.pos = look.pos; continue }
 			if (h.song !== look.song) {
-				h.song = look.song; h.ms = 0; h.loaded = now; h.moved = false
+				h.song = look.song; h.ms = 0; h.loaded = now; h.moved = false; h.seekLooks = scAmSureLooks // Engine says the last song's place for a moment
 				delete scAm.played[d]; delete scAm.ours[d] // also when it is the same one again: somebody has loaded it
 				// The song we have asked for, also when it comes after we have given up waiting (a slow stream): it is not the DJ's.
 				if (scAm.coming && scAm.coming.deck === d && look.song && look.song !== scAm.coming.before && now - scAm.coming.at < 180000) {
@@ -266,6 +267,7 @@
 			else if (look.plays) { if (scAmOpen(d)) h.ms += Math.min(1000, now - h.at) }
 			// A song that has never been on this unit: when its analysis ends, Engine puts it on its first beat, 50 ms later. No hand.
 			else if (h.pos < 5 && look.analysed && (!h.analysed || h.fresh > 0)) {}
+			else if (h.seekLooks > 0) {} // we have put it there, or its load has
 			// It stands, and its place moves: a hand. On the deck of a transition we move it ourselves, except while the DJ's own song waits there.
 			else if (Math.abs(look.pos - h.pos) > 5 && (scAm.into !== d || scAm.phase === "ready" && now - scAm.at > 500)) {
 				touched = true
@@ -280,6 +282,7 @@
 			if (touched && now >= h.ownUntil && !(h.ownLooks > 0)) h.touched = now
 			if (h.tempoLooks > 0) h.tempoLooks--
 			if (h.ownLooks > 0) h.ownLooks--
+			if (h.seekLooks > 0) h.seekLooks--
 			h.hands = hands; h.at = now; h.pos = look.pos
 			// After a transition that the DJ took over, the old song runs out beside the new one. Continue would play another one there.
 			if (scAm.guard[d] && (scAm.guard[d] !== look.song || !look.plays)) delete scAm.guard[d]
@@ -292,6 +295,7 @@
 	// Our own writes to a deck's tempo are no hand on it, though they move what its pitch fader is said to stand at.
 	// For so long, and for so many looks: after the screen has stood still the time alone is over before they are seen.
 	function scAmOwnTempo(d) { const h = scAm.heard[d]; if (h) { h.tempoUntil = scAmNow + 800; h.tempoLooks = scAmSureLooks } }
+	function scAmOwnSeek(d, ms, len) { const h = scAm.heard[d]; if (h) h.seekLooks = scAmSureLooks; scAmSeek(d, ms, len) }
 	function scAmOwnHand(d, ms) { const h = scAm.heard[d]; if (h) { h.ownUntil = scAmNow + ms; h.ownLooks = scAmSureLooks } }
 	function scAmUnSync(d) { scAmOwnTempo(d); scPress("/Engine/Deck" + d + "/UnSync") }
 	function scAmPct(d) { return parseFloat(scAmProp(d, "SpeedRange").string) || 8 }
@@ -566,7 +570,7 @@
 		if (b.loading) { scAm.at = now; if ((scAm.plan.toMs - a.pos) / a.rate < scAmShortestMs) { scAm.none = true; scAmBack("the next song did not come") } return }
 		if (here) {
 			if (b.plays) { if (scAm.stopped && now - scAm.at > 500) { scAmPlay(scAm.into, false); scAm.at = now } scAm.stopped = true; return }
-			if (scAm.stopped) scAmSeek(scAm.into, 0, b.len)
+			if (scAm.stopped) scAmOwnSeek(scAm.into, 0, b.len)
 			scAmFull([scAm.into])
 			scAm.bring = b.song; scAm.phase = "ready"; scAm.at = now
 			return
@@ -768,7 +772,7 @@
 		if (look.plays) { if (now - h.stopped > 500) { h.stopped = now; scAmPlay(h.deck, false) } return }
 		if (now - (h.stopped || h.here) < (h.stopped ? 300 : 1000)) return
 		if (book) { scAmOwnHand(h.deck, 1000); book.touched = 0; book.moved = false }
-		if (h.stopped) scAmSeek(h.deck, 0, look.len)
+		if (h.stopped) scAmOwnSeek(h.deck, 0, look.len)
 		scAm.ours[h.deck] = look.song
 		over()
 	}

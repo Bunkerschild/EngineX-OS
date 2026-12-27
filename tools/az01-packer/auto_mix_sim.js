@@ -66,7 +66,8 @@ function unit(source, opts) {
         switch (n) {
         case "Track/SampleRate": return {value: s ? rate : 0}
         case "Track/TrackLength": return {unnormalized: s ? s.len / 1000 * rate : 0}
-        case "Track/TrackPosition": return {unnormalized: (sim.stale ? sim.stale[d].pos : x.pos) / 1000 * rate}
+        // A song that has just been loaded: its place is still the last song's for a moment (recorded in the real Engine).
+        case "Track/TrackPosition": return {unnormalized: (sim.stale ? sim.stale[d].pos : x.lastUntil > sim.now ? Math.min(x.lastPos, s ? s.len : 0) : x.pos) / 1000 * rate}
         case "Track/SongLoaded": return {state: !!s && !none}
         case "Track/SongAnalyzed": return {state: !!s && !(x.freshUntil > sim.now)}
         case "Track/SongLoading": return {state: !!x.coming}
@@ -184,6 +185,7 @@ function unit(source, opts) {
             }
             if (x.coming && sim.now >= x.loadingUntil) {
                 const s = x.song = x.coming
+                x.lastPos = x.lastEnd ? s.len : x.pos; x.lastUntil = sim.now + 30; x.lastEnd = false
                 x.coming = null; x.pos = s.cue || 0; x.freshUntil = s.fresh ? sim.now + s.fresh : 0
                 // Recorded in the real Engine every 5 ms: 50 ms after the analysis of a new song has ended it stands on its first beat, if it still stood at its beginning.
                 if (s.fresh) sim.later.push([sim.now + s.fresh + 50, () => { s.fresh = 0; if (x.song === s && !x.plays && x.pos === 0) x.pos = s.first }])
@@ -194,12 +196,15 @@ function unit(source, opts) {
             if (x.plays && x.song) {
                 if (!x.was) sim.starts.push([sim.now, d, x.song.id, "mix"])
                 if (!(x.loop && !x.loopRuns)) x.pos += ms * (1 + pct(d) / 100)
-                if (x.pos >= x.song.len) { x.pos = x.song.len; x.plays = false; sim.log.push([sim.now, "end " + d]); if (sim.cont) sim.load(d, sim.advance(d), true) }
+                if (x.pos >= x.song.len) { x.pos = x.song.len; x.lastEnd = true; x.plays = false; sim.log.push([sim.now, "end " + d]); if (sim.cont) sim.load(d, sim.advance(d), true) }
             }
             x.was = x.plays
             // Engine tells the page of a PLAY, a stop and a load (its Connections), also while Auto Mix is off
             const told = x.plays + "|" + !!props(d, "Track/SongLoaded").state
-            if (told !== x.told) { x.told = told; if (root.scAmBeforeTold) root.scAmBeforeTold(d, sim.now) }
+            if (told !== x.told) {
+                x.told = told
+                if (root.scAmBeforeTold) { root.scAmBeforeTold(d, sim.now); if (props(d, "Track/SongLoaded").state) root.scAmBeforeTold(d, sim.now) } // of a load it tells more than once
+            }
         }
         const heard = [1, 2, 3, 4].filter(d => D[d].plays && D[d].gain > 0.02)
         if (heard.length > 1) sim.over += ms

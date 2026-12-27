@@ -976,6 +976,29 @@ for (const at of [4000, 9000]) {
 }
 """)
 
+    def test_a_song_loaded_where_another_one_ran_out_has_not_been_played(self):
+        # Recorded in the real Engine: a song that has just been loaded stands at the last one's place for a moment. Where that one had run to its very end
+        # the new one counted as played to its end: Auto Mix loaded the next song of the list over it, or left it out.
+        self.sim(self.LIST + """
+const long = [song(1, 120, 120000), ...list.slice(1)], mine = () => song(50, 120, 200000), old = () => song(60, 120, 30000)
+const u = make({decks: 2, list: long, others: [mine(), old()]}); u.cont = false; u.root.scAutoMixOn = false // switched on afterwards
+u.deck[2].song = old(); u.deck[2].plays = u.deck[2].was = true; u.run(31000); assert.equal(u.deck[2].plays, false); assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true, "that one was")
+u.cont = true; u.begin(1, 0); u.root.scAutoMixOn = true; u.run(1000); u.load(2, mine(), false); u.run(4000)
+assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), false)
+u.until(s => s.starts.some(x => x[3] === "mix")); assert.deepEqual(u.starts.filter(x => x[3] === "mix")[0].slice(1), [2, 50, "mix"], "the DJ's own is the next one")
+assert.equal(u.said("press Track/NextTrack").length, 0, "nothing was loaded over it")
+""")
+
+    def test_our_own_seek_is_no_hand(self):
+        # Continue's song that is stopped behind a transition is put back to its beginning by us, and it stays ours.
+        self.sim(self.LIST + """
+for (const more of [0, 700, 2000]) {
+  const u = make({list}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "mix" && s.deck[1].pos > s.root.scAm.plan.toMs - 500); u.stall(2600)
+  u.until(s => s.root.scAm.hush); u.until(s => !s.root.scAm.hush); if (more) u.stall(more); u.run(2000)
+  assert.equal(u.deck[1].song.id, 3); assert.equal(u.root.scAm.ours[1], u.root.scAmLook(1).song, "still for " + more); assert.equal(u.root.scAm.heard[1].moved, false)
+}
+""")
+
     def test_the_three_choices_and_the_official_switch(self):
         self.sim("""
 const u = make({list: []}), r = u.root, calls = () => u.log.splice(0).map(l => l[1])
