@@ -190,6 +190,11 @@ def both_lanes(label: str, keep: Path, n: int = 1) -> None:
         both.save(keep / f"{label}-A-over-B.png")
 
 
+def guessed(peaks: list[float]) -> bool:
+    """Peaks nobody measured (enginedb.GuessedPeaks): each its band's default or a whole number of steps of a waveform's byte."""
+    return all(abs(v - d) < 0.0005 or abs(v - round(v / step) * step) < 0.0005 for v, d, step in zip(peaks, (0.68, 0.40, 0.18), (0.0066, 0.0035, 0.0016)))
+
+
 def compare(a: dict, b: dict) -> dict:
     """Both pictures block by block: how many differ, and how high B's bands are beside A's."""
     wa, wb = a["w"], b["w"]
@@ -266,8 +271,8 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
     asks = {name: (lambda f=f: load_file(f, src, n)) for name, f in files.items()}
     if stick:
         rb_stick.synth = lambda secs, bpm, first_ms, seed=1: pop(rb_stick.RATE, bpm, first_ms / 1000, int(secs), seed)
-        # Our import guesses Engine's band peaks from these maxima. With these the guess is as far off as on the song of the report:
-        # calculated with it, the bass comes out at about 0.55 of rekordbox's picture, the mids 1.8 and the highs 3 times as tall.
+        # Our import guesses Engine's band peaks from these maxima. With these the guess is far off in the direction of the report:
+        # calculated with it, the bass comes out lower than in rekordbox's picture and the mids and highs several times as tall.
         rb_stick.PWV7_SCALE = (138, 32, 18)
         anlz = ("DAT",) if songs[stick[0]][0] == "nodetail" else ("DAT", "EXT", "2EX")
         plug_specs([rb_stick.Spec("rows-stick", "mp3", ROW_SONG[3], float(songs[stick[0]][2]), ROW_SONG[4] * 1000, title="rows-stick", anlz=anlz)])
@@ -327,8 +332,8 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
                               "after the load, ms: A's picture": a["ended"] - wall, "B's job begins": b["began"] - wall, "B's picture": b["ended"] - wall,
                               "B's lane first drawn": first, "B drew": who, "A knew the peaks": a["known"], "A's peaks": a["peaks"], "B knew": b["known"], "B's peaks": b["peaks"],
                               "row afterwards": stick_row(f) if name in stick else peaks_of(row_of(src, f)[1]), **r}), flush=True)
-            mixed = "," in args.style  # two styles have other blocks: then the band peaks each drew with are what has to agree
-            if (max(abs(x - y) for x, y in zip(a["peaks"], b["peaks"])) > 0.002) if mixed else (r["differ"] or r["lanes apart"] > 8):
+            # Two styles have other blocks, and other numbers for their band peaks: then the receiver must only not have calculated with a guess.
+            if (b["known"] and guessed(b["peaks"])) if "," in args.style else (r["differ"] or r["lanes apart"] > 8):
                 bad.append(f"{label}: {r['differ']} blocks differ, the lanes {r['lanes apart']} of 255 apart, B's heights beside A's {r.get('B/A low mid high')}")
         except AssertionError as e:
             bad.append(str(e))
