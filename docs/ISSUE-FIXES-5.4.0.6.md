@@ -74,6 +74,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#578: Back to Own BPM `Auto` and `2 Bars`, Auto Mix Length `16 Bars`** | `pkg/webui/auto_mix.go`, `tools/ui-mod/auto_mix.qml`, `tools/ui-mod/build_packs.py` | 1438 | 0681de5e4 | maintainer's decision 2026-12-27 |
 | **#578: Auto Mix Style `EQ`** | `tools/ui-mod/auto_mix_eq.h`, `tools/ui-mod/auto_mix.h`, `engine_ui_hook.c` (`auto_mix_piece`, `auto_mix_one`), `pkg/webui/auto_mix.go` | 1439 | 802a489de | maintainer's decision 2026-12-27; order of the mix by @Lorisic |
 | **#578: a deck emptied or reloaded on its way back keeps no in-between tempo (since r8)** | `tools/ui-mod/auto_mix.qml` (`scAmWaysLeft`, `scAmWayBack`) | 1440 | 5e87d52cd | found by the real-Engine cases `back` after `tempo`; the base does the same |
+| **#595: Sync Guard Tolerance let half and double time pairs through, which Engine plays at +100 % or -50 %** | `tools/ui-mod/build_packs.py` (`scSyncGuardBlocks`, `scMainSyncGuardBlocks`, `scSyncGuardBlocksLoad`) | 1441 | 90fa7462b | found by @djkavika (PRIME GO); official and ours measured side by side on JP11 and JP21 |
 
 ## 1b. Deferred to the next update
 
