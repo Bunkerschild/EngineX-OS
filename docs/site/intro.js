@@ -567,6 +567,16 @@ window.ENGINEX_INTRO = {
     "title": { "s": "{v} 的新内容", "t": "{v} 的新內容", "e": "New in {v}" },
     "items": [
       {
+        "s": "**Key Lock 每个速度都在调上**：打开 Key Lock 后歌曲不再偏低，高音旁边的杂音也小得多（`曲目声音` 为 `纯净`，默认）。",
+        "t": "**Key Lock 每個速度都在調上**：打開 Key Lock 後歌曲不再偏低，高音旁邊的雜音也小得多（`曲目聲音` 為 `純淨`，預設）。",
+        "e": "**Key Lock in tune at every tempo**: your songs are no longer a little flat with Key Lock on, and the false tones beside the high notes are far quieter (`Track Sound` on `Clean`, the default)."
+      },
+      {
+        "s": "**自动混音更像你自己在混**：你在空闲碟轨上备好的歌从你停的位置进，还可以用 EQ 来混（`自动混音方式`）。所有机型都有。",
+        "t": "**自動混音更像你自己在混**：你在空閒碟軌上備好的歌從你停的位置進，還可以用 EQ 來混（`自動混音方式`）。所有機型都有。",
+        "e": "**Auto Mix works more like you do**: the song you have ready comes in from where you left it, and it can mix with the EQ (`Auto Mix Style`). On every model."
+      },
+      {
         "s": "**歌曲边下载边播放**：SoundCloud、网易云和你自己服务器上的歌曲，载入一两秒后就能播放，网络慢时也一样。",
         "t": "**歌曲邊下載邊播放**：SoundCloud、網易雲和你自己伺服器上的歌曲，載入一兩秒後就能播放，網路慢時也一樣。",
         "e": "**Songs play while they come in**: songs of SoundCloud, NetEase and your own server play a second or two after LOAD, on a slow line, too."
@@ -575,16 +585,6 @@ window.ENGINEX_INTRO = {
         "s": "**SYNC 可以跟随 CDJ-3000**：CDJ 是 MASTER 时，在碟机上按 SYNC，碟轨就跟上它的速度和拍子。",
         "t": "**SYNC 可以跟隨 CDJ-3000**：CDJ 是 MASTER 時，在播放機上按 SYNC，碟軌就跟上它的速度和拍子。",
         "e": "**SYNC follows a CDJ-3000**: when the CDJ is MASTER, press SYNC on your unit, and your deck takes its tempo and beat."
-      },
-      {
-        "s": "**Serato 的 Hot Cue 和 Loop**：网页控制台读取 Serato 写在 MP3 文件里的 Hot Cue（连同名称和颜色）与已存 Loop。",
-        "t": "**Serato 的 Hot Cue 和 Loop**：網頁主控台讀取 Serato 寫在 MP3 檔案裡的 Hot Cue（連同名稱和顏色）與已存 Loop。",
-        "e": "**Hot cues and loops from Serato**: the Web Console reads the hot cues, with names and colours, and the saved loops that Serato wrote into your MP3 files."
-      },
-      {
-        "s": "**DVS 会说明原因**：碟轨不跟随唱片时，屏幕用一句话告诉你要检查什么。",
-        "t": "**DVS 會說明原因**：碟軌不跟隨唱片時，螢幕用一句話告訴你要檢查什麼。",
-        "e": "**DVS says why**: when a deck doesn't follow its record, one sentence on the screen tells you what to look at."
       }
     ],
     "before": {
@@ -596,9 +596,9 @@ window.ENGINEX_INTRO = {
           "e": "**A CDJ-3000 beside your unit**: it opens the rekordbox stick in your unit the way it does in its own port, and finds your streaming songs on an SD card."
         },
         {
-          "s": "**自动混音，所有机型**：在控制中心的 `连续播放` 旁边选择它，歌单的下一首就会对着拍子进歌。碰一下推子或转盘，就由你接管。",
-          "t": "**自動混音，所有機型**：在控制中心的 `連續播放` 旁邊選擇它，歌單的下一首就會對著拍子進歌。碰一下推桿或轉盤，就由你接管。",
-          "e": "**Auto Mix on every model**: choose it beside `Continue` in the Control Center, and the next song of your list comes in on the beat. Touch a fader or the jog wheel, and the decks are yours."
+          "s": "**自动混音，所有机型**：在控制中心的 `连续播放` 旁边选择它，下一首就会对着拍子进歌。碰一下通道推子或转盘，就由你接管。",
+          "t": "**自動混音，所有機型**：在控制中心的 `連續播放` 旁邊選擇它，下一首就會對著拍子進歌。碰一下聲道推桿或轉盤，就由你接管。",
+          "e": "**Auto Mix on every model**: choose it beside `Continue` in the Control Center, and the next song comes in on the beat. Touch a channel fader or the jog wheel, and the decks are yours."
         },
         {
           "s": "**rekordbox 的星级和封面**：U 盘里歌曲的星级会显示在列表中，新歌的封面不再丢失。",
