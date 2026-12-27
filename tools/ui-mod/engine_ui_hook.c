@@ -9911,9 +9911,8 @@ static void sclive_aux_changed(void *control, void *property, uintptr_t a, uintp
 }
 
 // #493 Mic FX: EngineX's own Reverb and beat Echo (mic_fx.h) on SC LIVE 2 / SC LIVE 4 and, #589, on the Mixstream Pro, Pro+ and
-// Pro Go (mic_fx_site). Mixer::process of both 32-bit Engines reads every
-// input from MixerBuffers: Mic 1 at +0xb0, Mic 2 at +0xb8 (left and right float *), +0x140 frames. The effect is written into our own
-// buffers and those two pairs point at them for this one call, so Engine's microphone level, EQ, talkover, on/off and routing follow
+// Pro Go (mic_fx_site). Mixer::process of both 32-bit Engines reads every input from MixerBuffers: Mic 1 at +0xb0, Mic 2 at +0xb8
+// (left and right float *), +0x140 frames. The effect is written into our own buffers and those two pairs point at them for this one call, so Engine's microphone level, EQ, talkover, on/off and routing follow
 // as always, nothing else is touched, and the capture buffers stay as they were. Each microphone has its own effect, amount and delay
 // memory, so changing one never touches the other's tail. Mic 2 is left alone while its input is switched to AUX. Engine's own
 // licensed Mic FX is neither used nor changed.
@@ -10143,8 +10142,6 @@ A32_ONLY static void prepare_aux(uintptr_t base, size_t page) {
     aux_ready = 1;
 }
 
-// After prepare_aux: on SC LIVE 4 the Mic FX sits in front of the AUX routing on the same site, on SC LIVE 2 (and with the AUX
-// input feature switched off) it has the site to itself.
 static int mixstream_board(void);
 // Where Mixer::process of this Engine starts on a unit that gets the Mic FX, or 0. SC LIVE 2 / 4 and the Mixstream Pro+ / Pro Go
 // (NH08S, NH10) run 5.4.0-sclive4. The Mixstream Pro (NH08) runs the first-generation 5.4.0: its Mixer::process is the same
@@ -10155,6 +10152,8 @@ static uint32_t mic_fx_site(void) {
     return !strcmp(build->name, "5.4.0") && mixstream_board() ? 0xd6d9fcu : 0;
 }
 
+// After prepare_aux: on SC LIVE 4 the Mic FX sits in front of the AUX routing on the same site; on SC LIVE 2, on the Mixstreams and
+// with the AUX input feature switched off it has its site to itself.
 AZ04_EXEMPT("hardware N/A: SC LIVE 2 / SC LIVE 4 and Mixstream microphones only; the 64-bit Engine has its own Mic FX")
 A32_ONLY static void prepare_mic_fx(uintptr_t base, size_t page) {
     static const uint32_t stock[2] = {0xe16d42f4, 0xe1cd60f8}; // strd r4,[sp,#-36]!; strd r6,[sp,#8]
