@@ -63,6 +63,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#505, #591: the import page's drive menu stood on `NAS` although a drive was plugged in** | `pkg/webui/index.html` (`renderDrives`) | 1424 | 44e37f5a4 | - |
 | **#589: Mic FX (reverb, echo on the beat) on the three Mixstreams** | `tools/ui-mod/engine_ui_hook.c` (`mic_fx_site`, `mic_fx_process`), `tools/ui-mod/build_packs.py` (`scHasMicFx`), `pkg/webui/ui_settings.go` (`MicFX`) | 1425 | 2643f88f5 | a real Mixstream Pro Go (the reporter's): by ear, and that the microphone is where Engine reads it |
 | **#589: no second effect where the mixer has no second microphone** | `tools/ui-mod/engine_ui_hook.c` (`mic_fx_process`) | 1426 | 6c764fc10 | - |
+| **#593: a Stems removal resumes jobs Engine holds suspended (seen to give the reported picture; what would suspend them on a unit is not known), and an unanswered removal says what Engine was doing** | `tools/ui-mod/build_packs.py` (`scReResumeJobs`, `scReJobState`, `scReTimeout`, `scMgrReport`), `pkg/webui/stems_manager.go` (the result's `detail`) | 1427 | 2611dddae | a PRIME 4+ with an SD card library and an internal drive |
 
 ## 1b. Deferred to the next update
 
