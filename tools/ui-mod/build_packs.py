@@ -20433,6 +20433,10 @@ def edits(dev: bool):
             "            if (t && t.path === path) return t\n"
             "        return null\n"
             "    }\n")],
+        # The official row "Acapella/Instrumental FX" (PRIME 4 G2, SYSTEM ONE) says whether an arrow leaves its echo alone or with SHIFT. EngineX's own
+        # 32-bit Stems FX reads the same official property, so the row is shown there while our pads are on and the model has the arrows.
+        prefs + "Entries/StemFxBehavior.qml": [("active: Planck.stemsFxFeature && Config.device.hasStemsOverrideButtons",
+            'active: (Planck.stemsFxFeature && Config.device.hasStemsOverrideButtons) || (typeof root !== "undefined" && !!root && !!root.scStemsFxOn && !!root.scHasParameterButtons)')],
         v + "BrowseView/Components/Components/StemsIcon.qml": [(
             "visible: (Planck.hasStemsPreRenderedPlayback() || (!!row.modelData.isDemoTrack && Config.device.hasDemoContentPreRenderedStems) ) && row.modelData.stems !== 0",
             f'visible: ({az04_official_stems} ? (Planck.hasStemsPreRenderedPlayback() || (!!row.modelData.isDemoTrack && Config.device.hasDemoContentPreRenderedStems)) : true) && row.modelData.stems !== 0')],
@@ -22686,7 +22690,10 @@ def edits(dev: bool):
         '    // and sfx_arrow), as on the 64-bit models. The lights of all four FX pads are set here: a part can go out and come back before the screen has\n'
         '    // seen it (scStemsFxBack in main.qml). False: Stems FX Pads are off.\n'
         '    function scStemsFxArrow(deckPath, all) {\n'
-        '        const arm = scStemsFx ? scPadTranslator(deckPath + "Stems/AcapellaEcho") : null, echo = scGlobalConfig.shift\n'
+        '        const arm = scStemsFx ? scPadTranslator(deckPath + "Stems/AcapellaEcho") : null\n'
+        '        const behavior = Planck.getProperty("/Client/Preferences/Profile/Application/StemFxBehavior")\n'
+        '        const fxOnPlain = !!(behavior && behavior.translator && !behavior.translator.state)\n'
+        '        const echo = fxOnPlain ? !scGlobalConfig.shift : scGlobalConfig.shift\n'
         '        if (!arm || !all) return false\n'
         '        const played = [1, 2, 3, 4].map(part => scStemsFxPlays(deckPath, part))\n'
         '        if (echo) arm.state = true\n'
