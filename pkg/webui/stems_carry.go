@@ -43,7 +43,8 @@ var (
 const (
 	stemsCarryAny = "any"            // there while some statement waits: all the hook looks at when none does
 	stemsCarryTTL = 10 * time.Minute // a load that never came
-	// stemsCarrySlack is how far a length Engine counted may be from one counted here for the same encoded file (an encoder's padding).
+	// stemsCarrySlack is how far a length Engine counted may be from one counted here for the same encoded file (an encoder's padding),
+	// for a row that does not say how large the file was.
 	stemsCarrySlack = 4608
 )
 
@@ -54,11 +55,12 @@ type perfRow struct {
 	track, overview, beat, cues, loops  []byte
 	activeLoops, bpm, bpmAnalyzed, tkey sql.NullFloat64
 	locked                              sql.NullBool
+	bytes                               sql.NullInt64 // the size of the file Engine analysed the row from
 }
 
 const perfSelect = `SELECT (SELECT uuid FROM Information), t.id, coalesce(t.lastEditTime, 0), p.trackData, p.overviewWaveFormData,
 	p.beatData, p.quickCues, p.loops, p.activeOnLoadLoops, t.bpm, t.bpmAnalyzed, t.key, t.isBeatGridLocked, coalesce(t.path, ''),
-	coalesce(t.uri, '') FROM Track t LEFT JOIN PerformanceData p ON p.trackId = t.id `
+	coalesce(t.uri, ''), t.fileBytes FROM Track t LEFT JOIN PerformanceData p ON p.trackId = t.id `
 
 // stemsCarry is one load's work: the prepared rows of the streamed song and the rows of its copy.
 type stemsCarry struct {
@@ -78,7 +80,10 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 		}
 		return
 	}
-	sound, err := stemsSameSound(ctx, *c.source, c.copies, copyPath, append(s.engineStreams(), streams...))
+	// The download the Stems were made from stands beside their folder; then the gateway's own file, and what Engine holds of its streams.
+	cache := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(copyPath))), filepath.Base(filepath.Dir(copyPath))+filepath.Ext(copyPath))
+	streams = append([]string{cache}, streams...)
+	sound, err := stemsSameSound(ctx, *c.source, c.copies, copyPath, append(streams, s.engineStreams()...))
 	if err != nil {
 		log.Printf("stream-sync: stems cues: not carried over: %v", err)
 		return
@@ -109,7 +114,10 @@ func (s *Server) stemsCarryRows(ctx context.Context, uris []string, official str
 	for _, uri := range uris {
 		where, args = append(where, "t.uri = ?"), append(args, uri)
 	}
-	if _, id, ok := strings.Cut(official, "-"); ok { // another player's spelling of an official song ("Amazon%20Music")
+	// From the Stems list only the number of an official song is known, not how Engine spells its service ("Amazon%20Music"): that takes a
+	// pass over every row, where an exact name takes the index.
+	spelled := slices.ContainsFunc(uris, func(uri string) bool { id, ok := officialTrackID(uri); return ok && id == official })
+	if _, id, ok := strings.Cut(official, "-"); ok && !spelled && !strings.HasPrefix(official, "tidal-") {
 		where, args = append(where, `(t.uri LIKE 'streaming://%' AND t.uri LIKE ? ESCAPE '\')`), append(args, "%/Track/"+likeEscape(id))
 	}
 	if len(where) == 0 {
@@ -186,7 +194,7 @@ func readPerfRows(ctx context.Context, mdb, where string, args []any, keep func(
 		var uuid sql.NullString
 		var path, uri string
 		if err := rows.Scan(&uuid, &r.id, &r.edit, &r.track, &r.overview, &r.beat, &r.cues, &r.loops, &r.activeLoops, &r.bpm, &r.bpmAnalyzed,
-			&r.tkey, &r.locked, &path, &uri); err != nil {
+			&r.tkey, &r.locked, &path, &uri, &r.bytes); err != nil {
 			return nil, fmt.Errorf("%s: %w", mdb, err)
 		}
 		r.uuid = uuid.String
@@ -643,12 +651,14 @@ func writeStemsCarry(copyPath, statements string) error {
 			return err
 		}
 	}
-	return os.WriteFile(filepath.Join(stemsCarryDir, stemsCarryAny), nil, 0o600)
+	// Written anew each time: the hook drops one that is older than stemsCarryTTL.
+	return os.WriteFile(filepath.Join(stemsCarryDir, stemsCarryAny), []byte("waiting\n"), 0o600)
 }
 
 // --- the same sound ----------------------------------------------------------------------------------------------------
 
-// engineStreams are the finished downloads Engine holds of the streams on its decks, newest first.
+// engineStreams are the downloads Engine holds of the streams on its decks, newest first. One still named .temp counts once it is as
+// large as the file the prepared row was analysed from.
 func (s *Server) engineStreams() []string {
 	all, _ := filepath.Glob(filepath.Join(s.shadow.dataRoot, "downloads", "*", "*"))
 	type file struct {
@@ -657,13 +667,13 @@ func (s *Server) engineStreams() []string {
 	}
 	var files []file
 	for _, p := range all {
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Size() > 0 && slices.Contains(shadowAudioExt, strings.ToLower(filepath.Ext(p))) {
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Size() > 0 && (strings.HasSuffix(p, ".temp") || slices.Contains(shadowAudioExt, strings.ToLower(filepath.Ext(p)))) {
 			files = append(files, file{p, st.ModTime()})
 		}
 	}
 	slices.SortFunc(files, func(a, b file) int { return b.at.Compare(a.at) })
 	var out []string
-	for _, f := range files[:min(len(files), 6)] {
+	for _, f := range files[:min(len(files), 8)] { // a deck each, and what was loaded just before
 		out = append(out, f.path)
 	}
 	return out

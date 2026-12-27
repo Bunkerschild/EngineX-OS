@@ -141,6 +141,11 @@ int main(void) {
     assert(!utime(old, &past));
     assert(!sc_stems_carry_fill(&api, db, 1));
     assert(number(db, "SELECT count(*) FROM PerformanceData WHERE quickCues IS NOT NULL") == 0);
+    // And "any" of that age goes: no query at any read from then on.
+    snprintf(old, sizeof old, "%s/any", carry);
+    assert(!utime(old, &past));
+    statements = 0;
+    assert(!sc_stems_carry_fill(&api, db, 1) && statements == 0 && !there(carry, "any"));
     sqlite3_close(db);
 
     char rm[96];

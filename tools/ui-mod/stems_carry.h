@@ -25,11 +25,16 @@ static const char *sc_stems_carry_dir = "/run/enginex/stems-carry";
 static const char *sc_stems_carried_dir = "/data/enginex/state/stems-carried";
 static const long sc_stems_carry_ttl = 600; /* seconds: a load that never came */
 
-/* Whether any statement waits: the only thing done at a read while none does. */
+/* Whether any statement waits: the only thing done at a read while none does. "any" older than the statements may be is removed,
+ * so a load that never came does not cost a query at every read from then on. */
 static int sc_stems_carry_waits(void) {
     char any[256];
+    struct stat st;
     snprintf(any, sizeof any, "%s/any", sc_stems_carry_dir);
-    return !access(any, F_OK);
+    if (stat(any, &st)) return 0;
+    if (time(NULL) - st.st_mtime <= sc_stems_carry_ttl) return 1;
+    unlink(any);
+    return 0;
 }
 
 /* The name a row's path gives: FNV-1a of its last two parts, "<song>/<file>". */

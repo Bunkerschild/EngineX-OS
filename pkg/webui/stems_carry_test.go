@@ -168,7 +168,8 @@ func newCarryDeck(t *testing.T, copySound []int16) *carryDeck {
 		return db
 	}
 	d.own, d.prepared = open(d.lib, "uuid-own"), open(d.drive, "uuid-stick")
-	d.exec(t, d.prepared, "INSERT INTO Track(id, path, uri, isAnalyzed, bpm, bpmAnalyzed, key, isBeatGridLocked) VALUES(4, ?, ?, 1, 117, 117.02, 7, 0)", carryURI, carryURI)
+	d.exec(t, d.prepared, "INSERT INTO Track(id, path, uri, isAnalyzed, bpm, bpmAnalyzed, key, isBeatGridLocked, fileType, fileBytes) VALUES(4, ?, ?, 1, 117, 117.02, 7, 0, 'wav', ?)",
+		carryURI, carryURI, 44+2*carryLen)
 	d.source = perfRow{track: carryTrackData(t, carryLen), overview: []byte("overview"), beat: carryBeats(t, carryLen, 22615),
 		cues: carryCues(t, carryHot, 120007, true), loops: carryLoops(carryLoop)}
 	d.exec(t, d.prepared, "INSERT OR REPLACE INTO PerformanceData(trackId, trackData, overviewWaveFormData, beatData, quickCues, loops, activeOnLoadLoops) VALUES(4,?,?,?,?,?,2)",
@@ -358,6 +359,38 @@ func TestStemsCarryNeverOverwritesWhatCameInBetween(t *testing.T) {
 	row, _ := d.read(t)
 	if !reflect.DeepEqual(row.cues, theirs) {
 		t.Fatal("a hot cue set in between was overwritten")
+	}
+}
+
+// The row says how large the file was that Engine analysed it from. The quality of the stream changed since: what the deck holds now is not
+// that file, although the Stems are made of it, and nothing is carried over. That file may still be named .temp, or be gone and stand beside
+// the Stems' folder as the download they were made from: it is known by its size in both places.
+func TestStemsCarryKnowsTheFileTheSongWasPreparedOn(t *testing.T) {
+	t.Run("another quality now", func(t *testing.T) {
+		d := newCarryDeck(t, carrySong(carryLen))
+		longer := carrySong(carryLen + 2112)
+		carryWAV(t, d.stream, longer)
+		carryWAV(t, d.copyPath, longer)
+		d.carry()
+		if s := d.statements(); s != "" {
+			t.Fatalf("statements wait although the DJ prepared on another file:\n%s", s)
+		}
+	})
+	for name, file := range map[string]func(d *carryDeck) string{
+		"still named .temp": func(d *carryDeck) string { return strings.TrimSuffix(d.stream, ".wav") + ".temp" },
+		"beside the Stems": func(*carryDeck) string {
+			return filepath.Join(shadowDataRoot, "enginex/Stream/official-tidal-77640617.wav")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newCarryDeck(t, carrySong(carryLen)[1105:])
+			if err := os.Rename(d.stream, file(d)); err != nil {
+				t.Fatal(err)
+			}
+			d.carry()
+			row, _ := d.read(t)
+			d.wants(t, row, -1105)
+		})
 	}
 }
 

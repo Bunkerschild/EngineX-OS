@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 
 	"github.com/Cd1s/EngineX-OS/pkg/analyzer"
 	"github.com/Cd1s/EngineX-OS/pkg/deemixclient"
@@ -24,9 +25,9 @@ type stemsSound struct {
 
 var errStemsSoundDiffers = errors.New("the sound of the copy is not that of the streamed song")
 
-// stemsSameSound compares the copy with the song as it was prepared. source.track holds the length Engine counted for it; streams are files
-// that may be what Engine played. In this order: a stream that holds the very audio of the copy; a stream of the prepared song's length,
-// compared sample by sample; without one, the very same length.
+// stemsSameSound compares the copy with the song as it was prepared. source holds the length Engine counted for it and the size of the file
+// it analysed; streams are files that may be that one. A file of that size is it: with the audio of the copy, or else compared with the copy
+// sample by sample. Without one, only the very same length says that it is the same sound.
 func stemsSameSound(ctx context.Context, source perfRow, copies []perfRow, copyPath string, streams []string) (stemsSound, error) {
 	var none stemsSound
 	rate, prepared, ok := trackLength(source.track)
@@ -67,33 +68,38 @@ func stemsSameSound(ctx context.Context, source perfRow, copies []perfRow, copyP
 		return nil
 	}
 	near := func(a, b int64) bool { return max(a, b)-min(a, b) <= stemsCarrySlack }
+	// The files that can be the one the row was analysed from.
+	size := source.bytes.Int64
 	var others []string
 	for _, p := range streams {
-		same, err := deemixclient.SameAudio(copyPath, p)
-		if err != nil || !same {
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() || size > 0 && st.Size() != size || size <= 0 && strings.HasSuffix(p, ".temp") {
+			continue
+		}
+		if same, err := deemixclient.SameAudio(copyPath, p); err != nil || !same {
 			others = append(others, p)
 			continue
 		}
+		if size > 0 { // the very file the DJ prepared on
+			if !counted {
+				length = prepared
+			}
+			return stemsSound{samples: length, how: "the same file as the stream"}, nil
+		}
+		// The row does not say which file it was: the lengths have to agree.
 		if length == 0 {
 			if err := decodeCopy(); err != nil {
 				return none, err
 			}
 			length = song.length()
 		}
-		if !near(length, prepared) {
-			continue // the stream of now, but not what was prepared (another quality then)
+		if near(length, prepared) && (!counted || length == prepared) {
+			return stemsSound{samples: prepared, how: "the same file as the stream"}, nil
 		}
-		if !counted {
-			length = prepared
-		}
-		return stemsSound{samples: length, how: "the same file as the stream"}, nil
 	}
 	for _, p := range others {
-		if _, n, ok := losslessLength(p); ok && !near(n, prepared) {
-			continue
-		}
 		stream, err := decodeSong(ctx, p)
-		if err != nil || float64(stream.rate) != rate || !near(stream.length(), prepared) {
+		if err != nil || float64(stream.rate) != rate || size <= 0 && !near(stream.length(), prepared) {
 			continue // another deck's song, or a format nothing here reads
 		}
 		if err := decodeCopy(); err != nil {
