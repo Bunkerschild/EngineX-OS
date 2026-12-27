@@ -120,13 +120,13 @@
 
 	function scAmFresh() {
 		return {phase: "wait", out: 0, into: 0, song: "", plan: null, asked: false, next: null, inTime: false, unfit: "", looks: 0, at: 0, before: "", glide: null,
-			hands: {}, last: {}, coming: null, ours: {}, played: {}, heard: {}, guard: {}, why: "", row: -1, rowAt: 0}
+			hands: {}, last: {}, coming: null, ours: {}, played: {}, heard: {}, guard: {}, ways: {}, why: "", row: -1, rowAt: 0}
 	}
 	function scAmSwitched() {
 		if (scAutoMixOn) return
 		if (scAm.phase === "mix" || scAm.phase === "close") scAmLetGo("off")
 		else if (scAm.phase !== "wait") scAmLeave("off") // Continue goes on from here
-		scAm.glide = null
+		scAm.glide = null; scAm.ways = {}
 		scAmQuick = Object.keys(scAmOwed).length > 0
 	}
 	function scAmProp(d, name) { return root.scTr("/Engine/Deck" + d + "/" + name) || scShadowEmptyObject }
@@ -265,7 +265,7 @@
 	function scAmPitchBack(d) {
 		const s = root.scTr("/Engine/Deck" + d + "/Speed"), mine = scAmPitch[d]
 		if (s && mine && Math.abs(s.value - mine.now) < 0.0005) s.value = mine.was
-		delete scAmPitch[d]
+		delete scAmPitch[d]; delete scAm.ways[d]
 	}
 	function scAmSyncBack() {
 		if (scAmSyncWas < 0) return
@@ -335,6 +335,7 @@
 		const looks = [null, null, null, null, null]
 		for (let d = 1; d <= 4; d++) if (scAmUsable(d) || d === scAm.out || d === scAm.into) looks[d] = scAmLook(d)
 		scAmKeepBook(looks, now)
+		scAmWaysLeft(looks, now)
 		if (scAm.glide) scAmGlide(looks, now)
 		if (scAm.phase === "wait") scAmWait(looks, now)
 		else {
@@ -600,7 +601,33 @@
 		if (scAmPitch[d] && speed) scAmPitch[d].now = speed.value
 		if (scAm.unsync) { scAmKeepSpeed = d; scAm.unsync = false; scPress("/Engine/Deck" + d + "/UnSync") }
 		scAmOver("")
-		if (inTime && scAutoMixReturn) scAm.glide = {deck: d, song: b.song, at: now + 1000, ms: scAmBackOver(b.bpm, b.own || b.bpm) * 4 * 60000 / Math.max(60, (b.bpm + (b.own || b.bpm)) / 2), from: -1, wrote: -1} // the tempo moves evenly: its middle counts the bars
+		if (inTime && scAutoMixReturn && speed) {
+			scAm.glide = scAmWayBack(d, b, now + 1000, 0.5)
+			scAm.ways[d] = {song: b.song, to: scAmPitch[d] ? scAmPitch[d].was : 0.5, now: speed.value, hand: speed.softValue}
+		}
+	}
+	// The way of a deck's tempo from where it is to `to`, over the chosen bars of the song there. It moves evenly: its middle counts the bars.
+	function scAmWayBack(d, b, at, to) {
+		const own = b.own || b.bpm
+		return {deck: d, song: b.song, to: to, at: at, ms: scAmBackOver(b.bpm, own) * 4 * 60000 / Math.max(60, (b.bpm + own) / 2), from: -1, wrote: -1}
+	}
+	// A way back that has not come to its end is kept in mind for its deck, also after a pause or a transition that was taken over: {song: whose it is,
+	// to: where the deck's tempo stood before the transition, now: what we have left there, hand: where the pitch fader stood}. When that song is gone or
+	// another one is there, the tempo goes to where it stood, or the next song would come in as far off as the way back was from its end.
+	function scAmWaysLeft(looks, now) {
+		for (const d in scAm.ways) {
+			const w = scAm.ways[d], b = looks[d], speed = root.scTr("/Engine/Deck" + d + "/Speed")
+			if (b && (b.loading || b.song === w.song)) continue
+			delete scAm.ways[d]
+			// Not ours to set: a copy, a record or a player on Line by now; or a hand has been on the tempo since our last step.
+			if (!b || !speed || scDvsOn[d] || Math.abs(speed.value - w.now) > 0.002 || Math.abs(speed.softValue - w.hand) > 0.03 && speed.softValue !== speed.value) continue
+			delete scAmPitch[d]
+			if (!b.plays) speed.value = w.to
+			else { // the next song has started already, as Continue does it: no jump, the way goes on
+				scAm.glide = scAmWayBack(Number(d), b, now, w.to)
+				scAm.ways[d] = {song: b.song, to: w.to, now: speed.value, hand: speed.softValue}
+			}
+		}
 	}
 	function scAmLetGo(why) {
 		scAmFull([scAm.out, scAm.into])
@@ -614,18 +641,21 @@
 	// Back to the song's own tempo over 2 to 64 bars, in steps nobody hears. Ends where a hand takes the tempo.
 	function scAmGlide(looks, now) {
 		const g = scAm.glide, b = looks[g.deck], speed = root.scTr("/Engine/Deck" + g.deck + "/Speed")
-		if (!b || !speed || b.song !== g.song || !b.plays) { scAm.glide = null; return }
+		if (!b || !speed || b.song !== g.song || !b.plays) { scAm.glide = null; return } // scAm.ways keeps it in mind
 		if (now < g.at) return
 		// SYNC that the DJ has lit stays lit (#590). The deck that leads has a tempo of its own all the same, and who follows it comes along.
 		const bound = b.sync !== "Off" && !scAmProp(g.deck, "DeckIsMaster").state
+		const w = scAm.ways[g.deck]
 		if (g.from < 0) {
-			if (bound) { if (now - g.at > 3000) scAm.glide = null; return }
+			if (bound) { if (now - g.at > 3000) { scAm.glide = null; delete scAm.ways[g.deck] } return } // SYNC has the tempo: it is the DJ's
 			g.from = g.wrote = speed.value; g.hand = speed.softValue; g.at = now
+			if (w) { w.now = g.wrote; w.hand = g.hand }
 			return
 		}
-		if (bound || Math.abs(speed.value - g.wrote) > 0.002 || Math.abs(speed.softValue - g.hand) > 0.03 && speed.softValue !== speed.value) { scAm.glide = null; return }
+		if (bound || Math.abs(speed.value - g.wrote) > 0.002 || Math.abs(speed.softValue - g.hand) > 0.03 && speed.softValue !== speed.value) { scAm.glide = null; delete scAm.ways[g.deck]; return }
 		const k = Math.min(1, (now - g.at) / g.ms)
-		g.wrote = speed.value = k >= 1 ? 0.5 : g.from + (0.5 - g.from) * k
+		g.wrote = speed.value = k >= 1 ? g.to : g.from + (g.to - g.from) * k
 		if (scAmPitch[g.deck]) scAmPitch[g.deck].now = g.wrote
-		if (k >= 1) scAm.glide = null
+		if (w) w.now = g.wrote
+		if (k >= 1) { scAm.glide = null; delete scAm.ways[g.deck] }
 	}

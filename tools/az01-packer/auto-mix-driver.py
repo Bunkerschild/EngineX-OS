@@ -798,7 +798,11 @@ def case_back(names, ends):
             quiet_decks()
             continue
         looks = w.looks[:went + 1]
-        i = next(k for k, d in enumerate(looks[-1]["decks"]) if d["song"] == pair[1] and d["plays"])
+        i = next((k for k, d in enumerate(looks[-1]["decks"]) if d["song"] == pair[1] and d["plays"]), None)
+        if not check(i is not None, "%s: the new song plays when the way back ends" % what, "" if i is not None else
+                     [(went - k, q["phase"], q["why"], q["glide"], [(d["song"][3:8], d["plays"], round(d["pos"], 1)) for d in q["decks"][:2]]) for k, q in list(enumerate(looks))[-30::3] + [(0, looks[0])]]):
+            quiet_decks()
+            continue
         way = [(v["now"], v["decks"][i]) for v in looks if v["decks"][i]["song"] == pair[1]]
         first = max(k for k, (_, d) in enumerate(way) if abs(d["speed"] - way[-1][1]["speed"]) > 0 and d["sync"] != "Off") if any(d["sync"] != "Off" for _, d in way) else 0
         moves = [k for k in range(first + 1, len(way)) if way[k][1]["speed"] != way[k - 1][1]["speed"]]

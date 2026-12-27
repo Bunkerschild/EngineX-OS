@@ -602,6 +602,40 @@ const w = make({list}); w.root.scAutoMixReturn = false; w.begin(1, 0); w.until(x
 assert.ok(Math.abs(w.bpm(w.starts[0][1]) - 120) < 0.01)
 """)
 
+    def test_a_way_back_that_does_not_end_leaves_no_tempo_behind(self):
+        # #578, since r8: a deck that was emptied, or got another song, on the way back kept the in-between tempo, and the next song loaded by hand played
+        # that far off (84.9 for 90 BPM in the real Engine, `back` after `tempo`).
+        self.sim("""
+const list = [song(1, 120, 80000), song(2, 126, 200000), song(3, 118, 90000)], other = song(77, 100, 300000)
+const midway = (more) => { const u = make({decks: 2, list, others: [other]}); if (more) more(u); u.begin(1, 0)
+  u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(5000); const d = u.starts[0][1], D = u.deck[d]; return [u, d, D, D.speed] }
+const after = (u, what) => { what(); u.run(600) }
+let [u, d, D, at] = midway(); assert.ok(Math.abs(at - 0.5) > 0.02, "on its way: " + at)
+after(u, () => { D.song = null }); assert.equal(D.speed, 0.5, "emptied while it played")
+;[u, d, D, at] = midway(); after(u, () => { D.plays = false }); assert.equal(D.speed, at, "paused: the song is there, nothing moves")
+after(u, () => { D.song = null }); assert.equal(D.speed, 0.5, "stopped, then emptied")
+;[u, d, D, at] = midway(); after(u, () => { D.plays = false }); after(u, () => { D.song = other; D.pos = 0 }); assert.equal(D.speed, 0.5, "another song")
+after(u, () => { D.plays = true }); assert.equal(u.bpm(d), 100, "at its own tempo")
+// the deck had a pitch of its own before the transition: that one is there again
+;[u, d, D, at] = midway(x => { x.deck[2].speed = x.deck[2].hand = 0.5625 }); after(u, () => { D.plays = false }); after(u, () => { D.song = null })
+assert.equal(D.speed, 0.5625)
+// the DJ's hand meanwhile: the pitch fader, or the tempo itself. Theirs stays
+for (const [what, hand] of [["the fader", D => { D.hand = 0.62 }], ["the fader, taking effect", D => { D.hand = D.speed = 0.7 }], ["the tempo", D => { D.speed = 0.31 }]]) {
+  ;[u, d, D, at] = midway(); after(u, () => { D.plays = false }); hand(D); u.run(300); const theirs = D.speed; after(u, () => { D.song = null })
+  assert.equal(D.speed, theirs, what)
+}
+// SYNC that the DJ lights on the way has the tempo from then on
+;[u, d, D, at] = midway(); Object.assign(u.deck[3 - d], {song: list[2], plays: true, master: true}); D.sync = "BeatOrBarSync"; D.master = false; u.run(600); const held = D.speed
+assert.equal(u.root.scAm.glide, null); after(u, () => { D.song = null }); assert.equal(D.speed, held, "a follower of SYNC")
+// a song that plays there at once, as Continue does it: no jump, the way goes on to where the tempo stood
+;[u, d, D, at] = midway(); u.speeds = []; D.song = other; D.pos = 0; u.run(600); assert.ok(u.speeds.length && Math.abs(u.speeds[0][2] - at) < 0.002, "no jump: " + u.speeds[0] + " from " + at)
+u.until(s => !s.root.scAm.glide); assert.equal(D.speed, 0.5)
+for (let i = 1; i < u.speeds.length; i++) assert.ok(Math.abs(u.speeds[i][2] - u.speeds[i - 1][2]) * 16 < 0.1, "a step of " + Math.abs(u.speeds[i][2] - u.speeds[i - 1][2]) * 16 + " %")
+// a way back that has ended leaves nothing in mind, and a deck under a control record is left alone
+;[u, d, D, at] = midway(); u.until(s => !s.root.scAm.glide); assert.deepEqual(Object.keys(u.root.scAm.ways), [])
+;[u, d, D, at] = midway(); after(u, () => { D.plays = false }); u.root.scDvsOn = [false, d === 1, d === 2, false, false]; const n = u.speeds.length; after(u, () => { D.song = null }); assert.equal(u.speeds.length, n)
+""")
+
     def test_back_to_own_bpm_on_auto_takes_as_long_as_it_is_far(self):
         # #578: 4 bars for each BPM of difference, never fewer than 8 and never more than 64.
         self.sim("""
