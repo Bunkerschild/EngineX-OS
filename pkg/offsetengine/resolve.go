@@ -83,6 +83,16 @@ func TraktorToEngine(f Facts) Result {
 	return Resolve(Traktor, Engine53, f)
 }
 
+// SeratoToEngine is the offset the Serato import (#591) applies to the positions Serato stored for the file described
+// by f: a Serato time t is at t - Delta on Engine's timeline. As for Traktor, an inferred Delta is used as it is, and
+// nothing is imported for an open class or a non-MP3 file.
+func SeratoToEngine(f Facts) Result {
+	if f.Format != "mp3" {
+		return Result{Class: f.Class(), Why: "Serato import reads MP3 files only"}
+	}
+	return Resolve(Serato, Engine53, f)
+}
+
 // possibleDelta reports whether some source behaviour in the atom lattice gives delta against a target trim.
 func possibleDelta(f Facts, targetTrim, delta int) bool {
 	var atoms []Atom

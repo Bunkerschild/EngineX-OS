@@ -56,7 +56,8 @@ type Pending struct {
 	TrackMetadata []PendingTrackMetadata `json:"trackMetadata,omitempty"`
 	// BeatGrids are AI beatgrid repairs (beatgrid_repair.go): only the adjusted grid changes.
 	BeatGrids []PendingBeatgrid `json:"beatGrids,omitempty"`
-	// Traktor imports (traktor_import.go, #505): merged with the row as it is when applied.
+	// Traktor imports (traktor_import.go, #505) and Serato imports (serato_import.go, #591, Source
+	// "serato"): merged with the row as it is when applied.
 	Traktor []PendingTraktor `json:"traktor,omitempty"`
 	// Last says why edits are still here after an insertion that should have applied them.
 	Last *PendingNote `json:"last,omitempty"`
@@ -163,14 +164,23 @@ type PendingCounts struct {
 	TrackMetadata int `json:"trackMetadata,omitempty"`
 	BeatGrids     int `json:"beatGrids,omitempty"`
 	Traktor       int `json:"traktor,omitempty"`
+	Serato        int `json:"serato,omitempty"`
 }
 
 func (c PendingCounts) Total() int {
-	return c.Relocate + c.HotCues + c.TrackMetadata + c.BeatGrids + c.Traktor
+	return c.Relocate + c.HotCues + c.TrackMetadata + c.BeatGrids + c.Traktor + c.Serato
 }
 
 func (p Pending) counts() PendingCounts {
-	return PendingCounts{len(p.Relocate), len(p.HotCues), len(p.TrackMetadata), len(p.BeatGrids), len(p.Traktor)}
+	c := PendingCounts{Relocate: len(p.Relocate), HotCues: len(p.HotCues), TrackMetadata: len(p.TrackMetadata), BeatGrids: len(p.BeatGrids)}
+	for _, e := range p.Traktor {
+		if e.Source == SourceSerato {
+			c.Serato++
+		} else {
+			c.Traktor++
+		}
+	}
+	return c
 }
 
 // PendingResult is what ApplyPendingEdits did.

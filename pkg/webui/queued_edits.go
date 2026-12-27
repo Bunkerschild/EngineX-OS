@@ -92,6 +92,7 @@ func driveQueue(d dropDrive) *queuedEdits {
 			sum.TrackMetadata += q.TrackMetadata
 			sum.BeatGrids += q.BeatGrids
 			sum.Traktor += q.Traktor
+			sum.Serato += q.Serato
 			if sum.Why == "" {
 				sum.Why = q.Why
 			}
