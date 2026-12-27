@@ -75,7 +75,7 @@ static void write_rx_bytes(void *dst, const void *src, size_t n, size_t page) {
 
 /* Qt's QObject::setObjectName and objectName, and the screen behind them: it answers a number it knows within the call that sets the name (#536). */
 static struct qt6_qstring_view screen_name;  /* the object's name now */
-static int screen_keeps, screen_asked, screen_sets;
+static int screen_keeps, screen_asks, screen_sets;
 static uint16_t kept_buf[64], own_buf[64], asked_buf[64];
 static void fake_set_name(void *object, const void *name) {
     (void)object;
@@ -83,7 +83,7 @@ static void fake_set_name(void *object, const void *name) {
     screen_sets++;
     screen_name = *n;
     if (!qstring_says(n, "enginex-load")) return;
-    screen_asked++;
+    screen_asks++;
     for (intptr_t i = 0; i <= n->size && i < 64; i++) asked_buf[i] = i < n->size ? n->ptr[i] : 0;
     if (screen_keeps) screen_name = make_qstr("enginex-kept=7", kept_buf, 64);
 }
@@ -312,33 +312,33 @@ static void test_binary(const char *path, size_t page) {
     screen_name = make_qstr("the object's own name", own_buf, 64);
     object_name.set = fake_set_name;
     object_name.get = fake_get_name;
-    screen_asked = screen_sets = 0;
+    screen_asks = screen_sets = 0;
     screen_keeps = 1;
     reset_spy();
     entry(&dummy_self, &path_qs, 1, &load_qs, 5);
-    assert(g_spy.calls == 0 && screen_asked == 1 && asked_buf[13] == '7' && asked_buf[14] == 0); /* the deck keeps its song */
+    assert(g_spy.calls == 0 && screen_asks == 1 && asked_buf[13] == '7' && asked_buf[14] == 0); /* the deck keeps its song */
     assert(screen_name.ptr == own_buf); /* and the object its name */
     screen_keeps = 0;
     entry(&dummy_self, &path_qs, 1, &load_qs, 5);
-    assert(g_spy.calls == 1 && g_spy.deck == 1 && g_spy.path == &path_qs && g_spy.universal_id == 5 && screen_asked == 2);
+    assert(g_spy.calls == 1 && g_spy.deck == 1 && g_spy.path == &path_qs && g_spy.universal_id == 5 && screen_asks == 2);
     assert(g_spy.uri != &load_qs && ((const struct qt6_qstring_view *)g_spy.uri)->size == 0 && !((const struct qt6_qstring_view *)g_spy.uri)->ptr); /* a file has no address */
     assert(screen_name.ptr == own_buf);
     screen_keeps = 1; /* a load of the DJ's own, an import: nobody is asked */
     entry(&dummy_self, &path_qs, 1, &normal_qs, 5);
     entry(&dummy_self, &path_qs, 1, &empty_null_ptr, 5);
-    assert(g_spy.calls == 3 && screen_asked == 2);
+    assert(g_spy.calls == 3 && screen_asks == 2);
     entry(&dummy_self, &path_qs, 1, &import_qs, 5);
-    assert(g_spy.calls == 3 && screen_asked == 2);
+    assert(g_spy.calls == 3 && screen_asks == 2);
     struct qt6_qstring_view almost = make_qstr("enginex-loading", lbuf, 64);
     entry(&dummy_self, &path_qs, 1, &almost, 5);
-    assert(g_spy.calls == 4 && g_spy.uri == &almost && screen_asked == 2);
+    assert(g_spy.calls == 4 && g_spy.uri == &almost && screen_asks == 2);
     pthread_t other; /* not the screen's thread: it cannot answer, the load goes on */
     assert(pthread_create(&other, NULL, ask_elsewhere, (void *)entry) == 0 && pthread_join(other, NULL) == 0);
-    assert(g_spy.calls == 5 && g_spy.deck == 2 && screen_asked == 2);
+    assert(g_spy.calls == 5 && g_spy.deck == 2 && screen_asks == 2);
     object_name.set = NULL; /* no Qt that we know: the same */
     load_qs = make_qstr("enginex-load=7", lbuf, 64);
     entry(&dummy_self, &path_qs, 1, &load_qs, 5);
-    assert(g_spy.calls == 6 && g_spy.uri != &load_qs && screen_asked == 2);
+    assert(g_spy.calls == 6 && g_spy.uri != &load_qs && screen_asks == 2);
 
     munmap(image, len);
     free(file);
