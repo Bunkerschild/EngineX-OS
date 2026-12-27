@@ -7,8 +7,12 @@ more; with --stick also from a rekordbox stick), unit B shows it as its shadow. 
 the kicks of the picture come from there, whatever a codec puts before the music. The grid is what the stopped deck answers: the
 position and BeatNumber, at four places of the song. A grid that stands beside the kicks on either unit, or a block that differs, fails.
 
+--rows: A's library rows of those songs have no waveform peaks (all zero, 5.0.4's 44 bytes, or no track data at all), and A's Engine takes
+a real SC5000's time for its waveform (--slow ms for 1,000 blocks): A learns the peaks from the audio it draws, and B has to show the
+same blocks and heights. --style rgb, --volume, --pair draw the same with other styles; the pictures of both lanes go to out/rows-*/.
+
     ENGINEX_WAVE_RECORD=1 SHADOW_TWIN_WORK=<fresh> python3 tools/shadow-twin/twin.py build --local
-    SHADOW_TWIN_WORK=<same> enginex-run exclusive -- python3 tools/shadow-twin/check_shadow_waves.py [--only wav,mp3]
+    SHADOW_TWIN_WORK=<same> enginex-run exclusive -- python3 tools/shadow-twin/check_shadow_waves.py [--only wav,mp3] [--stick | --rows]
 """
 
 from __future__ import annotations
@@ -17,13 +21,17 @@ import argparse
 import json
 import os
 import shutil
+import sqlite3
 import struct
 import subprocess
 import sys
 import time
+import zlib
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_link_ondemand as clo  # noqa: E402
@@ -60,6 +68,209 @@ LIMIT_MS = float(os.environ.get("CSW_LIMIT_MS", "3"))  # the grid against the dr
 RB_LIMIT_MS = LIMIT_MS + 3  # rekordbox's picture has a step of 6.7 ms and rises a little earlier
 EARLY = 0.62  # of a block of 9.5 ms: how far before the kick the picture's low band has come half way up (measured on the lossless songs)
 PAIR_MS = 0.1  # the shadow's grid against the source's
+
+
+# --rows: the forms of a library row without peaks, and "stick": a song of a rekordbox stick, whose row our import gave guessed peaks
+ROWS = ("zero", "short", "none", "stick")
+ROW_SONG = ("wav", ["-c:a", "pcm_s16le"], 44100, 110.0, 0.5)
+
+
+def pop(rate: int, bpm: float, first: float, seconds: int, seed: int) -> np.ndarray:
+    """A song as they are sung: a held bass, and loud short hits in the mids and far up, so that its peaks are far from what an overview's
+    maxima would guess for them."""
+    n = rate * seconds
+    t = np.arange(n) / rate
+    beat = 60.0 / bpm
+    since = np.where(t >= first, np.mod(t - first, beat), 9.0)
+    bar = np.floor(np.maximum(0, t - first) / beat).astype(int) % 4
+    rng = np.random.default_rng(seed)
+    bass = np.sin(2 * np.pi * 55.0 * t) * (0.75 + 0.25 * np.exp(-since * 6.0))
+    voice = sum(np.sin(2 * np.pi * f * t + p) for f, p in ((620.0, 0.2), (930.0, 1.1), (1420.0, 2.4))) / 3
+    snare = np.where((since < 9) & (bar % 2 == 1), np.exp(-since * 55.0), 0.0) * (voice + 0.6 * np.sin(2 * np.pi * 1180.0 * since))
+    half = np.mod(since + beat / 2, beat)
+    noise = rng.standard_normal(n)
+    hiss = np.diff(noise, prepend=0.0) / 1.4  # most of it far up
+    hats = np.where(since < 9, np.exp(-half * 150.0), 0.0) * hiss
+    return np.clip(0.30 * bass + 0.07 * voice + 0.75 * snare + 0.45 * hats, -0.98, 0.98).astype("<f4")
+
+
+def make_pop(name: str, folder: Path, seconds: int) -> str:
+    ext, args, rate, bpm, first = ROW_SONG
+    f = folder / f"rows-{name}.{ext}"
+    pcm = pop(rate, bpm, first, seconds, len(name))
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(rate), "-ac", "1", "-i", "-", "-ac", "2", *args, "-metadata", f"title=Pop {name}", str(f)],
+                   input=pcm.tobytes(), check=True)
+    return f.name
+
+
+def stick_row(file: str) -> list:
+    """What the row of the stick's own library says about its peaks."""
+    db_file = twin.WORK / "A/tmp/vols" / VOLUME / "Engine Library/Database2/m.db"
+    with closing(sqlite3.connect(db_file, timeout=20)) as db:
+        hit = db.execute("SELECT p.trackData FROM Track t JOIN PerformanceData p ON p.trackId = t.id WHERE t.filename = ?", (file,)).fetchone()
+    return list(peaks_of(hit[0] if hit else None))
+
+
+def library(side: str) -> Path:
+    return twin.WORK / side / "data/AppDataUser/AIR Music Technology/Engine/Engine Library/Database2/m.db"
+
+
+def row_of(side: str, file: str) -> tuple[int, bytes | None]:
+    with closing(sqlite3.connect(library(side), timeout=20)) as db:
+        hit = db.execute("SELECT id FROM Track WHERE filename = ?", (file,)).fetchone()
+        assert hit, f"no row of {file} in {side}'s library"
+        raw = db.execute("SELECT trackData FROM PerformanceData WHERE trackId = ?", (hit[0],)).fetchone()
+        return hit[0], raw[0] if raw else None
+
+
+def peaks_of(raw: bytes | None) -> tuple[int, list[float]]:
+    """The length of the row's track data and the three peaks in it."""
+    if not raw or len(raw) < 5:
+        return 0, []
+    data = zlib.decompress(raw[4:])
+    return len(data), [round(x, 3) for x in struct.unpack(">3d", data[20:44])] if len(data) >= 44 else []
+
+
+def strip_peaks(side: str, file: str, form: str) -> None:
+    """As another program, or 5.0.4, or a row Engine never finished leaves it. The unit's Engine must not be running."""
+    tid, raw = row_of(side, file)
+    data = zlib.decompress(raw[4:]) if raw and len(raw) > 4 else b""
+    assert len(data) >= 20 and peaks_of(raw)[1] != [0, 0, 0], f"{file}: nothing to take away: {peaks_of(raw)}"
+    new = {"zero": data[:20] + bytes(len(data) - 20), "short": data[:20] + bytes(24), "none": b""}[form]
+    blob = struct.pack(">I", len(new)) + zlib.compress(new) if new else None
+    with closing(sqlite3.connect(library(side), timeout=20)) as db, db:
+        db.execute("UPDATE PerformanceData SET trackData = ? WHERE trackId = ?", (blob, tid))
+
+
+def shot(side: str, out: Path) -> None:
+    """The lane of Deck 1 as the screen has it."""
+    f = twin.WORK / side / "tmp/rows.png"
+    f.unlink(missing_ok=True)
+    ev(side, "(root.parent||root).grabToImage(function(r){r.saveToFile('/tmp/rows.png')});'grab'")
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        if f.is_file() and f.stat().st_size > 1024 and f.read_bytes().endswith(b"IEND\xaeB`\x82"):
+            Image.open(f).convert("RGB").save(out)
+            return
+        time.sleep(0.05)
+
+
+def lane_difference(label: str, keep: Path) -> float:
+    """How far the two screens' lanes of Deck 1 are apart, mean of 255 (check_shadow_cover.py: an empty lane beside a drawn one has 20 to 50)."""
+    x, y = (np.asarray(Image.open(keep / f"{label}-{s}.png").crop((40, 492, 1268, 588))).astype(int) for s in "AB")
+    return round(float(np.abs(x - y).mean()), 2)
+
+
+def both_lanes(label: str, keep: Path) -> None:
+    for s in "AB":
+        shot(s, keep / f"{label}-{s}.png")
+    lanes = [Image.open(keep / f"{label}-{s}.png").crop((0, 440, 1280, 640)) for s in "AB" if (keep / f"{label}-{s}.png").is_file()]
+    if len(lanes) == 2:
+        both = Image.new("RGB", (1280, 404), (255, 255, 255))
+        for i, im in enumerate(lanes):
+            both.paste(im, (0, i * 204))
+        both.save(keep / f"{label}-A-over-B.png")
+
+
+def compare(a: dict, b: dict) -> dict:
+    """Both pictures block by block: how many differ, and how high B's bands are beside A's."""
+    wa, wb = a["w"], b["w"]
+    if wa.shape != wb.shape:
+        return {"blocks": [len(wa), len(wb)], "differ": -1}
+    silent = (wa == 0xFFFF).all(axis=1) | (wb == 0xFFFF).all(axis=1)
+    x, y = wa[~silent, :3].astype(float), wb[~silent, :3].astype(float)
+    return {"blocks": len(wa), "differ": int((np.abs(wa.astype(int) - wb.astype(int)).max(axis=1) > 655).sum()),
+            "B/A low mid high": [round(float(y[:, c].mean() / max(1.0, x[:, c].mean())), 2) for c in range(3)]}
+
+
+def set_style(style: str) -> None:
+    for side in "AB":
+        ev(side, f"root.rtTr('/Client/Preferences/Profile/Application/WaveformStyle').index={int(style == 'rgb')}; 'style'")
+
+
+def rows_case(names: list[str], seconds: int, slow: int, style: str, keep: Path) -> list[str]:
+    folder = twin.WORK / "A/data/music"
+    stick = "stick" in names
+    names = [n for n in names if n != "stick"]
+    files = {n: make_pop(n, folder, seconds) for n in names}
+    stop("B")  # B never sees the songs while their rows have peaks
+    for n, f in files.items():
+        load_file(f)
+        wait(lambda: (d := deck("A")) and d["file"].endswith(f) and d["loaded"] and d["an"] and not d["loading"] and d["bpm"], 180, f"{f}: A analysed")
+        time.sleep(2)
+        ev("A", "root.rtTr('/Engine/Deck1/Unload').state=true; root.rtTr('/Engine/Deck1/Track/Unload').state=true; 'out'")
+        time.sleep(1.5)
+    time.sleep(2)
+    stop("A")
+    for n, f in files.items():
+        print(json.dumps({"row": n, "before": peaks_of(row_of("A", f)[1])}), flush=True)
+        strip_peaks("A", f, n)
+    (twin.WORK / "A/tmp/wave-slow").write_text(f"{slow}\n")
+    asks = {n: (lambda f=f: load_file(f)) for n, f in files.items()}
+    if stick:
+        rb_stick.synth = lambda secs, bpm, first_ms, seed=1: pop(rb_stick.RATE, bpm, first_ms / 1000, int(secs), seed)
+        # Our import guesses Engine's band peaks from these maxima. With these the guess is as far off as on the song of the report:
+        # calculated with it, the bass comes out at about 0.55 of rekordbox's picture, the mids 1.8 and the highs 3 times as tall.
+        rb_stick.PWV7_SCALE = (138, 32, 18)
+        plug_specs([rb_stick.Spec("rows-stick", "mp3", ROW_SONG[3], float(seconds), ROW_SONG[4] * 1000, title="rows-stick")])
+        files["stick"], asks["stick"] = "rows-stick.mp3", lambda: load_row("rows-stick")
+        stop("A")
+    for s in "AB":
+        shutil.rmtree(twin.WORK / s / "tmp/waves", ignore_errors=True)
+        # as after the units were switched off: what the source's Engine drew a moment ago is gone, a real first load has nothing there
+        for f in (twin.WORK / s / "run/enginex/waves").glob("*.wave"):
+            f.unlink()
+        clo.start_side_custom(s, twin.REPO, extra_args=f"-extraDriveDir=/media/{VOLUME}" if stick and s == "A" else "")
+    for s in "AB":
+        clo.wait_ui_pack_ready(s)
+    if stick:
+        # On real units a drive's name on the network ends in its socket ("NAME (USB 2)") and releases up to 5.4.0.5-r10 answer every question
+        # for a file by that name with 404: rekordbox's waveform does not come over Engine Link. The twin's names have no socket: A refuses.
+        subprocess.run(["ip", "netns", "exec", twin.SIDE_CFG["A"]["netns"], "iptables", "-I", "INPUT", "-p", "tcp", "-m", "string",
+                        "--string", "peer/rekordbox", "--algo", "bm", "-j", "REJECT", "--reject-with", "tcp-reset"], check=True)
+    if style:  # Engine keeps a setting over a Turn Off only, not over being stopped here
+        set_style(style)
+    time.sleep(3)
+    bad: list[str] = []
+    seen = {s: {x["n"] for x in waves(s)} for s in "AB"}
+    for n, f in files.items():
+        label = f"row {n}"
+        try:
+            for s in "AB":
+                ev(s, "if (PlanckGUI.views.sourceScreenView.visible) PlanckGUI.views.sourceScreenView.close(); 'shut'")
+            t0 = time.monotonic()
+            asks[n]()
+            # B's copy has the song's name, not the file's
+            new = lambda s: [x for x in waves(s) if x["n"] not in seen[s] and (s == "B" or x["name"].lower().endswith(f.lower()))]
+            wait(lambda: (d := deck("A")) and d["file"].endswith(f) and d["loaded"], 60, f"{label}: A has it")
+            time.sleep(1.2)  # A is still calculating: what B's lane shows meanwhile
+            if not new("B"):
+                shot("B", keep / f"{n}-B-waiting.png")
+            wait(lambda: new("A"), 90, f"{label}: A's waveform")
+            t_a = time.monotonic() - t0
+            wait(lambda: (d := deck("B")) and d["ready"] and d["loaded"] and d["an"] and not d["loading"] and d["bpm"] and d, 90, f"{label}: B shows it")
+            wait(lambda: new("B"), 90, f"{label}: B's waveform")
+            t_b = time.monotonic() - t0
+            time.sleep(1.5)
+            ev("A", "root.rtTr('/Engine/Deck1/Track/SetSongPosition').value=0.37; 'sought'")
+            time.sleep(2.5)
+            both_lanes(n, keep)
+            a, b = new("A")[-1], new("B")[-1]
+            r = compare(a, b)
+            r["lanes apart"] = lane_difference(n, keep)
+            print(json.dumps({"load": label, "A_s": round(t_a, 1), "B_s": round(t_b, 1), "A's job ms": a["ended"] - a["began"],
+                              "B's job after A's ms": b["began"] - a["ended"], "A knew the peaks": a["known"], "A's peaks": a["peaks"],
+                              "B knew": b["known"], "B's peaks": b["peaks"], "row afterwards": stick_row(f) if n == "stick" else peaks_of(row_of("A", f)[1]), **r}), flush=True)
+            if r["differ"] or r["lanes apart"] > 8:
+                bad.append(f"{label}: {r['differ']} blocks differ, the lanes {r['lanes apart']} of 255 apart, B's heights beside A's {r.get('B/A low mid high')}")
+        except AssertionError as e:
+            bad.append(str(e))
+            print("FAIL", e, flush=True)
+        for s in "AB":
+            seen[s].update(x["n"] for x in waves(s))
+        ev("A", "root.rtTr('/Engine/Deck1/Unload').state=true; root.rtTr('/Engine/Deck1/Track/Unload').state=true; 'out'")
+        time.sleep(3)
+    return bad
 
 
 def synth(rate: int, bpm: float, first: float, seed: int) -> np.ndarray:
@@ -110,7 +321,9 @@ def waves(side: str) -> list[dict]:
     for p in sorted((twin.WORK / side / "tmp/waves").glob("*.wave")):
         b = p.read_bytes()
         known, frames, _, count, n, _ = struct.unpack("<6i", b[5:29])
-        out.append(dict(n=int(p.stem), known=known, frames=frames, name=b[57 : 57 + n].decode().split("/")[-1],
+        began, ended = struct.unpack("<2q", b[29:45])
+        out.append(dict(n=int(p.stem), known=known, frames=frames, name=b[57 : 57 + n].decode().split("/")[-1], began=began, ended=ended,
+                        peaks=[round(x, 3) for x in struct.unpack("<3f", b[45:57])],
                         w=np.frombuffer(b, dtype="<u2", count=6 * count, offset=57 + n).reshape(-1, 6)))
     return out
 
@@ -205,11 +418,14 @@ def one(label: str, song: str, file: str, ask, seen: dict) -> list[str]:
 
 
 def plug_stick(names: list[str]) -> dict[str, str]:
+    return plug_specs([rb_stick.Spec(n, STICK[n][0], STICK[n][1], float(SECONDS), STICK[n][2] * 1000, title=n) for n in names])
+
+
+def plug_specs(specs: list) -> dict[str, str]:
     """A rekordbox stick in A, taken over by rb-bridge as the mount hook does it, and A's Engine started with it."""
     stop("A")
     root = twin.WORK / "A/tmp/vols" / VOLUME
     shutil.rmtree(root, ignore_errors=True)
-    specs = [rb_stick.Spec(n, STICK[n][0], STICK[n][1], float(SECONDS), STICK[n][2] * 1000, title=n) for n in names]
     rb_stick.write_stick(root, specs)
     shutil.copy2(twin.WORK / "bin/enginex-suite", twin.WORK / "A/tmp/rb-bridge-bin")
     subprocess.run(twin.ns_chroot_cmd("A", f"mkdir -p /media/{VOLUME} && mount --bind /tmp/vols/{VOLUME} /media/{VOLUME} && ln -sf rb-bridge-bin /tmp/rb-bridge && "
@@ -224,9 +440,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", default="", help="comma list of songs")
     ap.add_argument("--stick", action="store_true", help="the rekordbox stick's songs in place of A's own files")
+    ap.add_argument("--rows", action="store_true", help="songs whose row in A's library has no waveform peaks")
+    ap.add_argument("--seconds", type=int, default=240, help="--rows: how long the songs are")
+    ap.add_argument("--slow", type=int, default=125, help="--rows: milliseconds A's Engine takes for 1,000 blocks of its waveform")
+    ap.add_argument("--style", choices=("bands", "rgb"), default="", help="--rows: both units' Waveform Style")
     ap.add_argument("--keep", action="store_true", help="leave both units running")
     a = ap.parse_args()
-    names = [s for s in (STICK if a.stick else SONGS) if not a.only or s in a.only.split(",")]
+    names = [s for s in (ROWS if a.rows else STICK if a.stick else SONGS) if not a.only or s in a.only.split(",")]
     for s in "AB":
         shutil.rmtree(twin.WORK / s / "tmp/waves", ignore_errors=True)  # an earlier run's: the hook counts from 0 again
     twin.cmd_up(argparse.Namespace(ref=None, fetch=False, local=True, mode="engine", delay_ms=2.0, jitter_ms=1.1, build_hook=False, minimal=False, prebuilt=True))
@@ -234,6 +454,19 @@ def main() -> int:
     try:
         folder = twin.WORK / "A/data/music"
         folder.mkdir(parents=True, exist_ok=True)
+        if a.style and not a.rows:
+            set_style(a.style)
+        if a.rows:
+            keep = twin.WORK / "out" / f"rows-{a.style or 'bands'}-{a.seconds}"
+            shutil.rmtree(keep, ignore_errors=True)
+            keep.mkdir(parents=True)
+            bad = rows_case(names, a.seconds, a.slow, a.style, keep)
+            for side in "AB":
+                shutil.copy(twin.WORK / side / "logs/engine.log", keep / f"engine-{side}.log")
+                for line in (keep / f"engine-{side}.log").read_text(errors="replace").splitlines():
+                    if "waveform" in line and "engine-ui-hook" in line:
+                        print(f"   {side}:", line)
+            return report(bad, len(names))
         files = plug_stick(names) if a.stick else {s: make(s, folder) for s in names}
         seen = {s: {x["n"] for x in waves(s)} for s in "AB"}
         for s in names:
@@ -251,9 +484,13 @@ def main() -> int:
     finally:
         if not a.keep:
             twin.cmd_down(argparse.Namespace(clean=False))
+    return report(bad, 2 * len(names))
+
+
+def report(bad: list[str], loads: int) -> int:
     for b in bad:
         print("FAIL", b)
-    print(f"{len(bad)} failure(s), {2 * len(names)} loads")
+    print(f"{len(bad)} failure(s), {loads} loads")
     return 1 if bad else 0
 
 
