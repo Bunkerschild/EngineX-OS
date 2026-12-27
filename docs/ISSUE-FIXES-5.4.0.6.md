@@ -57,6 +57,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **A temporary file of the streamed songs' list no longer stays behind after a power cut (found by ourselves)** | `pkg/deemixclient/fetch.go` | 1418 | 96880e236 | nobody has reported it |
 | **#592: Stems from the Folder view found no song (the list's numbers went to the queue); found by the file in the drive's library instead, imported first if needed, with a sentence when it cannot be done** | `tools/ui-mod/build_packs.py` (`scStemFile`), `pkg/webui/tidal_gateway.go` (`stemsTrackID`), `tools/ui-mod/i18n.tsv` | 1419 | 612c41d2a, 609cffa69, d46ff4eda, 7ab7d9f88, be55e8cb2 | the reporter's PRIME 4+ (SD card and internal SSD) |
 | **#464: with Key Lock on and the tempo a hair above 0 the clean track sound was 3.4 cents flat and rough: the stretcher is asked for a key higher by that hair and leaves the song as it is** | `tools/ui-mod/engine_ui_hook.c` (`keylock_key`, `hook_keylock_stretch`, `hook_keylock_tempo`), `tools/ui-mod/keylock_curve.h` | 1420 | d94d55140 | an SC5000M, the measurement of the report once more |
+| **#591: Serato hot cues and saved loops from MP3 tags into the drive's library, on the Traktor import page (`Traktor` or `Serato`)** | `pkg/serato`, `pkg/id3tag` (ID3 reading shared with `pkg/traktor`), `pkg/enginedb/serato_import.go`, `pkg/offsetengine` (Serato timeline), `pkg/webui` | 1421 | f2bb07229, 61c764efb, f3fce07e8, fafba5b4b | the reporter's PRIME 4+ |
 
 ## 1b. Deferred to the next update
 
