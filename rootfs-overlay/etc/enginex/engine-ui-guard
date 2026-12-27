@@ -296,6 +296,7 @@ mixer_cue_files() {
     print "    property int scCueLeft: 0"
     print "    property int scCueWas: 0"
     print "    property bool scCuePressed: false"
+    print "    property string scCueSaid: \"\""
     print "    property Timer scCueTimer: Timer {"
     print "        interval: 120"
     print "        onTriggered: Midi.sendSysEx(\"F0 00 02 0B 00 08 4D 00 00 F7\")"
@@ -312,7 +313,18 @@ mixer_cue_files() {
     print "        scCueTimer.restart()"
     print "    }"
     print ""
+    print "    // A channel on LINE with CUE goes to the headphones inside the mixer hardware: the journal says when that changes."
+    print "    function scCueSay(bits) {"
+    print "        const line = n => { const p = Planck.getProperty(\"/Engine/Mixer/Channel%1/Line\".arg(n)); return Boolean(p && p.translator && p.translator.state) }"
+    print "        const on = [1, 2, 3, 4].filter(n => bits & (1 << (n - 1)) && line(n)).map(n => \"CH\" + n).join(\" \")"
+    print "        if (on !== scCueSaid) {"
+    print "            scCueSaid = on"
+    print "            console.log(\"EngineX mixer: CUE of a channel on LINE: \" + (on || \"none\"))"
+    print "        }"
+    print "    }"
+    print ""
     print "    function scCueAnswer(bits) {"
+    print "        scCueSay(bits)"
     print "        const cue = [1, 2, 3, 4].map(n => Planck.getProperty(\"/Engine/Mixer/Channel%1/PFL\".arg(n)).translator)"
     print "        const there = j => Boolean(bits & (1 << j))"
     print "        scCuePressed = false"
@@ -375,11 +387,12 @@ END { exit parts == 2 ? 0 : 1 }' "$f" > "$p" || {
             rm -f "$patched/${cm_board}"_Mixer_*.qml
             return 0
         }
-        # The same time at every start, so that Engine finds its compiled copy again, and never the official file's.
+        # The same time at every start, so that Engine finds its compiled copy again, and never the official file's. Another one whenever what we write into
+        # it changes (600 until 5.4.0.5 r10), so that it is compiled anew.
         _mc_time=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 1700000000)
         case $_mc_time in ''|*[!0-9]*) _mc_time=1700000000 ;; esac
-        [ "$_mc_time" -gt 600 ] || _mc_time=1700000000
-        touch -d "@$((_mc_time - 600))" "$p" 2>/dev/null || :
+        [ "$_mc_time" -gt 660 ] || _mc_time=1700000000
+        touch -d "@$((_mc_time - 660))" "$p" 2>/dev/null || :
     done
     for f in $_mc_files; do
         mount --bind "$patched/${f##*/}" "$f" && continue
