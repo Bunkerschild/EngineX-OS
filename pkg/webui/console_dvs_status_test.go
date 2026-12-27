@@ -25,7 +25,7 @@ func TestConsoleDVSStatusNamesTheRecord(t *testing.T) {
 	if row := regexp.MustCompile(`(?m)^dvsUnknown:\[.*$`).Find(page); strings.Count(string(row), "','") != 3 {
 		t.Fatalf("dvsUnknown is not there in four languages: %s", row)
 	}
-	for _, k := range []string{"dvsBound", "dvsRefused"} { // t() fills in {0}; "%1" stood on the page as it is
+	for _, k := range []string{"dvsBound", "dvsRefused", "dvsNoPlace"} { // t() fills in {0}; "%1" stood on the page as it is
 		if row := regexp.MustCompile(`(?m)^` + k + `:\[.*$`).Find(page); strings.Count(string(row), "{0}") != 4 {
 			t.Errorf("%s has no place for its value in every language: %s", k, row)
 		}
@@ -42,6 +42,13 @@ func TestConsoleDVSStatusNamesTheRecord(t *testing.T) {
 			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=5219 traktor_b 1.00"},
 		{`{` + bound + `,"decks":[{"deck":4,"active":true,"signal":true,"locked":false,"profile":"","pitch":0,"pair":3,"pairPeak":5219}]}`,
 			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=5219 dvsUnknown"},
+		// #506: a record that is known, and for a moment its place is not read (dust, a scratch, a hand): its owner read "record not recognised" beside a deck that played on.
+		{`{` + bound + `,"decks":[{"deck":4,"active":true,"signal":true,"locked":false,"profile":"traktor_b","carrierHz":2000,"pitch":1.0004,"pair":3,"pairPeak":5219}]}`,
+			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=5219 dvsNoPlace(traktor_b)"},
+		{`{` + bound + `,"decks":[{"deck":4,"active":true,"signal":true,"locked":false,"profile":"traktor_b","carrierHz":0,"pitch":0,"pair":3,"pairPeak":5219}]}`,
+			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=5219 dvsUnknown"},
+		{`{` + bound + `,"decks":[{"deck":4,"active":true,"signal":true,"locked":false,"why":"left","profile":"traktor_b","carrierHz":2000,"pitch":0,"pair":3,"pairPeak":5219}]}`,
+			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=5219 dvsWhy_left"},
 		{`{` + bound + `,"decks":[{"deck":4,"active":true,"signal":true,"locked":false,"why":"left","profile":"","pitch":0,"pair":3,"pairPeak":5219}]}`,
 			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=5219 dvsWhy_left"},
 		{`{` + bound + `,"decks":[{"deck":4,"active":true,"signal":true,"locked":false,"why":"a word of a later version","profile":"","pitch":0,"pair":3,"pairPeak":5219}]}`,
