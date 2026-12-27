@@ -1579,8 +1579,9 @@ def moved_cue(n, slot, pos, where):
 
 def case_cuesback():
     """#470, after the first carry: the work follows the song from the row it leaves. Cues on the stream, Stems, two cues changed on the
-    copy, Delete Stems, Turn Off: the stream has the changed ones. One changed there, Stems made again: the copy has it too. Changed on both
-    between two carries (the stream on deck 1 from before the Stems, the copy on deck 2): neither is overwritten."""
+    copy, Delete Stems: the stream has the changed ones at its next load. One changed there, Stems made again: the copy has it too. Again on
+    the copy, Delete Stems, Turn Off and a new start: the stream has it. Changed on both between two carries (the stream on deck 1 from
+    before the Stems, the copy on deck 2): neither is overwritten."""
     set_, uri = prepared_song()
     if not set_:
         return
@@ -1594,9 +1595,6 @@ def case_cuesback():
     delete_stems()
     waiting = until(statements_waiting, bool, 30)
     check(len(waiting) == 1 and waiting[0].startswith("u-"), "cuesback: the copy's work waits for the streamed row", [waiting, sync_said("stems cues")[-3:]])
-    turn_off()
-    restart_deck()
-    check(statements_waiting() == waiting, "cuesback: it still waits after Turn Off and a new start", statements_waiting())
     playlist()
     on_layer(1, "Plain Track", False)
     got = on_deck()
@@ -1616,11 +1614,22 @@ def case_cuesback():
     shot("%s-cuesback-stemmed" % a.board)
     check(got == on_stream, "cuesback: the Stems made again: the copy has the cue changed on the stream", [got, on_stream])
 
-    delete_stems()  # nothing new on the copy
-    check(not statements_waiting(), "cuesback: nothing new on the copy, nothing waits for the stream", [statements_waiting(), sync_said("stems cues")[-3:]])
+    on_copy = moved_cue(1, 6, 666666, "the copy")
+    delete_stems()
+    waiting = until(statements_waiting, bool, 30)
+    check(len(waiting) == 1 and waiting[0].startswith("u-"), "cuesback: again the copy's work waits for the streamed row", [waiting, sync_said("stems cues")[-3:]])
+    turn_off()
+    check(statements_waiting() == waiting, "cuesback: it still waits after Turn Off", statements_waiting())
+    restart_deck()
     playlist()
     on_layer(1, "Plain Track", False)
-    check(on_deck() == on_stream, "cuesback: the streamed song is as before", [on_deck(), on_stream])
+    check(on_deck() == on_copy, "cuesback: after a new start the streamed song has the cue changed on the copy", [on_deck(), on_copy])
+    check(not statements_waiting(), "cuesback: and nothing waits", statements_waiting())
+    with open(a.out + "/engine.log", errors="replace") as f:
+        said = [l.strip() for l in f if "stems cues for track" in l]
+    check(any(l.endswith("filled") for l in said), "cuesback: the hook of the new start filled the row", said)
+
+    # Both sides change between two carries. A stream stands on a deck while its song has Stems only if it was loaded before they were made.
     back_to_list()
     playlist()
     rendered("Plain Track (a third time)", stems("Plain Track"))
@@ -1628,6 +1637,7 @@ def case_cuesback():
     on_layer(2, "Plain Track", True)
     v = js("deck(1)")
     check(str(v["uri"]).startswith("streaming:") and v["song"] == "Plain Track", "cuesback: deck 1 still holds the stream", v)
+    check(on_deck(2) == on_copy, "cuesback: deck 2 has the copy as it was", [on_deck(2), on_copy])
     copy_mine = moved_cue(2, 4, 444444, "the copy on deck 2")
     stream_mine = moved_cue(1, 5, 555555, "the stream on deck 1")
     said = len(sync_said("both the streamed song and its copy"))
