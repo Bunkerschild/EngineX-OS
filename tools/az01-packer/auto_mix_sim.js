@@ -83,7 +83,7 @@ function unit(source, opts) {
         case "SyncMode": return {string: x.sync}
         case "SpeedRange": return {string: String(o.range)}
         case "DeckIsMaster": return {state: x.master}
-        case "Speed": return {get value() { return x.speed }, set value(v) { x.speed = v; sim.speeds = sim.speeds || []; sim.speeds.push([sim.now, d, v]) }, get softValue() { return x.hand }}
+        case "Speed": return {get value() { return x.speed }, set value(v) { x.speed = x.hand = v; sim.speeds = sim.speeds || []; sim.speeds.push([sim.now, d, v]) }, get softValue() { return x.hand }}
         case "ExternalScratchWheelTouch": return {state: x.touch}
         case "Track/KeyLock": return {state: x.key}
         case "Track/LoopEnableState": return {state: x.loop}
@@ -137,7 +137,8 @@ function unit(source, opts) {
                     answer({taken: o.hook && !(o.hookDies && sim.fades.length > o.hookDies)})
                 } else {
                     const s = o.list.concat(o.others || []).find(x => String(x.id) === q.get("trackId"))
-                    answer(!s || s.unknown || (s.knownAt && sim.now < s.knownAt) ? {known: false} : sim.plan(s, Number(q.get("bars"))))
+                    if (q.has("at")) sim.asked = (sim.asked || []).concat([[s && s.id, Number(q.get("at"))]])
+                    answer(!s || s.unknown || (s.knownAt && sim.now < s.knownAt) ? {known: false} : sim.plan(s, Number(q.get("bars")), q.has("at") ? Number(q.get("at")) : -1))
                 }
             }}
         },
@@ -148,11 +149,13 @@ function unit(source, opts) {
     })
     sim.root = root
     // what pkg/webui/auto_mix.go says, for a song on a straight grid
-    sim.plan = (s, bars) => {
+    sim.plan = (s, bars, at) => {
         const bar = 240000 / s.bpm, end = Math.min(s.end || s.len, s.len - 400)
-        if (s.wild) return {known: true, lengthMs: s.len, fromMs: end - Math.min(bars * bar, end / 3), toMs: end, beat: false, bpm: s.bpm, inMs: s.first, inBeat: false, inBpm: 0}
+        // From the DJ's place: the first beat at it or behind it (pkg/webui/auto_mix.go).
+        const from = at >= 0 ? s.first + Math.ceil((at - 40 - s.first) / (bar / 4)) * (bar / 4) : s.cue || s.first
+        if (s.wild) return {known: true, lengthMs: s.len, fromMs: end - Math.min(bars * bar, end / 3), toMs: end, beat: false, bpm: s.bpm, inMs: at >= 0 ? at : s.first, inBeat: false, inBpm: 0}
         const to = s.first + Math.floor((end - s.first) / bar) * bar
-        return {known: true, lengthMs: s.len, fromMs: to - bars * bar, toMs: to, beat: true, bpm: s.bpm, inMs: s.cue || s.first, inBeat: true, inBpm: s.bpm, cue: !!s.cue,
+        return {known: true, lengthMs: s.len, fromMs: to - bars * bar, toMs: to, beat: true, bpm: s.bpm, inMs: from, inBeat: true, inBpm: s.bpm, cue: !!s.cue,
             midMs: to - bars * bar / 2, beatMs: bar / 4, inBeatMs: bar / 4, bassLate: s.bassLate || 0}
     }
     const f = x => 0.46 * Math.sin(Math.PI / 2 * x) + 0.54 * x

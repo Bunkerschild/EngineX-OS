@@ -363,6 +363,32 @@ func TestAutoMixFeed_578(t *testing.T) {
 	}
 }
 
+// A song that the DJ has left at a place of their own comes in from there: the first beat of its grid at it or behind it, whatever beat of the bar.
+func TestAutoMixFromTheDJsPlace_578(t *testing.T) {
+	near := func(a, b float64) bool { return math.Abs(a-b) < 0.01 }
+	s := autoMixSong{lengthMS: 80000, lastMS: 78000, beats: autoMixGrid(120, 250, 80000, 0), bpm: 120, cueMS: 10250, low: make([]byte, 800), binMS: 100}
+	for _, c := range []struct{ place, in float64 }{
+		{30130, 30250}, {30250, 30250}, {30280, 30250}, {30291, 30750}, {0, 250},
+		{74000, 74250}, // behind the song's own place to go out: still on the beat
+	} {
+		if p := s.planFrom(4, c.place); !p.InBeat || p.Cue || !near(p.InMS, c.in) || !near(p.InBeatMS, 500) {
+			t.Errorf("from %v: %+v", c.place, p)
+		}
+	}
+	if p := s.planFrom(4, -1); !p.Cue || !near(p.InMS, 10250) {
+		t.Errorf("no place of their own: %+v", p)
+	}
+	// Too near the end for a tempo, and a song without a grid: from the place itself, not on a beat.
+	if p := s.planFrom(4, 79000); p.InBeat || !near(p.InMS, 79000) {
+		t.Errorf("at the very end: %+v", p)
+	}
+	none := s
+	none.beats = nil
+	if p := none.planFrom(4, 30130); p.InBeat || !near(p.InMS, 30130) {
+		t.Errorf("no grid: %+v", p)
+	}
+}
+
 func TestAutoMixSongRequests_578(t *testing.T) {
 	s := New(Config{AccessToken: "c", UIDir: t.TempDir(), StateDir: t.TempDir()}, nil)
 	s.shadow.dataRoot, s.shadow.mediaRoot = t.TempDir(), t.TempDir()
@@ -373,12 +399,12 @@ func TestAutoMixSongRequests_578(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &p)
 		return w.Code, p
 	}
-	for _, q := range []string{"databaseUuid=u&trackId=1", "bars=5&trackId=1", "bars=4&net=" + strings.Repeat("a", trackGainRawMax+1)} {
+	for _, q := range []string{"databaseUuid=u&trackId=1", "bars=5&trackId=1", "bars=4&net=" + strings.Repeat("a", trackGainRawMax+1), "bars=4&at=-1", "bars=4&at=NaN", "bars=4&at=x", "bars=4&at="} {
 		if code, _ := get(q); code != http.StatusBadRequest {
 			t.Errorf("%.40s: %d", q, code)
 		}
 	}
-	for _, q := range []string{"bars=4&databaseUuid=nobody&trackId=1", "bars=2&net=&uri=&tid=", "bars=8&uri=" + url.QueryEscape("streaming://TIDAL/Track/5")} {
+	for _, q := range []string{"bars=4&at=30130&databaseUuid=nobody&trackId=1", "bars=4&databaseUuid=nobody&trackId=1", "bars=2&net=&uri=&tid=", "bars=8&uri=" + url.QueryEscape("streaming://TIDAL/Track/5")} {
 		if code, p := get(q); code != 200 || p.Known {
 			t.Errorf("%s: %d %+v", q, code, p)
 		}

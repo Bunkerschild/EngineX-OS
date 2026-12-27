@@ -124,6 +124,7 @@ const (
 	autoMixSteady   = 0.015 // beats of one transition may differ by this from their mean, else the grid is not one to mix by
 	autoMixUsualBPM = 120.0 // for the length of a fade when nobody knows the tempo
 	autoMixBassFrom = 0.35  // EQ style: a beat has bass when its low band reaches this much of the song's strong ones
+	autoMixOnBeat   = 40.0  // ms: a place the DJ has left this little behind a beat is on it
 )
 
 type autoMixSong struct {
@@ -237,7 +238,11 @@ func autoMixTempo(beats []enginedb.DisplayBeat, a, b int) (bpm float64, steady b
 func autoMixDownbeat(b enginedb.DisplayBeat) bool { return b.Number%4 == 0 }
 
 // plan works out both places for a transition of so many bars.
-func (s autoMixSong) plan(bars int) autoMixPlan {
+func (s autoMixSong) plan(bars int) autoMixPlan { return s.planFrom(bars, -1) }
+
+// planFrom is plan for a song that the DJ has left at a place of their own, in ms (below 0: none): it comes in from there, with the first beat of
+// its grid at that place or behind it.
+func (s autoMixSong) planFrom(bars int, place float64) autoMixPlan {
 	p := autoMixPlan{Known: true, LengthMS: s.lengthMS}
 	end := max(0, min(s.lastMS, s.lengthMS-autoMixTailMS))
 	first := min(s.firstMS, end)
@@ -272,14 +277,19 @@ func (s autoMixSong) plan(bars int) autoMixPlan {
 		p.FromMS = end - min(float64(bars*4)*60000/bpm, third)
 	}
 
-	// Coming in: at the DJ's Cue, else at the first bar with sound.
+	// Coming in: at the DJ's place, else at their Cue, else at the first bar with sound.
 	p.InMS = first
-	if s.cueMS >= 0 && s.cueMS < p.FromMS-2*(p.ToMS-p.FromMS) {
+	if place >= 0 {
+		p.InMS = min(place, s.lengthMS)
+	} else if s.cueMS >= 0 && s.cueMS < p.FromMS-2*(p.ToMS-p.FromMS) {
 		p.InMS, p.Cue = s.cueMS, true
 	}
 	at, near := -1, math.Inf(1)
+	if place >= 0 { // any beat of the bar: it is the one the DJ has chosen
+		at = slices.IndexFunc(s.beats, func(b enginedb.DisplayBeat) bool { return b.MS >= place-autoMixOnBeat })
+	}
 	for i, b := range s.beats {
-		if !autoMixDownbeat(b) {
+		if place >= 0 || !autoMixDownbeat(b) {
 			continue
 		}
 		if off := b.MS - p.InMS; p.Cue && math.Abs(off) < near && off < 60000/bpm/2 || !p.Cue && off >= -1 && math.IsInf(near, 1) {
@@ -291,7 +301,7 @@ func (s autoMixSong) plan(bars int) autoMixPlan {
 	}
 	if at >= 0 {
 		var steady bool
-		if p.InBPM, steady = autoMixTempo(s.beats, at, min(at+bars*4, len(s.beats)-1)); steady && s.beats[at].MS < p.FromMS {
+		if p.InBPM, steady = autoMixTempo(s.beats, at, min(at+bars*4, len(s.beats)-1)); steady && (place >= 0 || s.beats[at].MS < p.FromMS) {
 			p.InBeat = true
 			p.InMS = s.beats[at].MS
 			p.InBeatMS, p.BassLate = 60000/p.InBPM, s.bassLate(at, bars)
@@ -374,7 +384,8 @@ func autoMixStreamed(ctx context.Context, lib, uri string) (autoMixSong, bool) {
 	return autoMixRow(ctx, db, id)
 }
 
-// autoMixSongGet: GET /v1/enginex/automix/song?bars=4&databaseUuid=U&trackId=T, or net=, uri= and tid=. A song that is not known is no error.
+// autoMixSongGet: GET /v1/enginex/automix/song?bars=4&databaseUuid=U&trackId=T, or net=, uri= and tid=; &at= the place in ms from which the DJ's own
+// song comes in. A song that is not known is no error.
 func (s *Server) autoMixSongGet(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if !slices.Contains(uiAutoMixBars, q.Get("bars")) || len(q.Get("net")) > trackGainRawMax || len(q.Get("uri")) > trackGainRawMax || len(q.Get("tid")) > 64 {
@@ -382,6 +393,15 @@ func (s *Server) autoMixSongGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bars, _ := strconv.Atoi(q.Get("bars"))
+	place := -1.0
+	if q.Has("at") {
+		v, err := strconv.ParseFloat(q.Get("at"), 64)
+		if err != nil || !(v >= 0 && v < 1e9) {
+			fail(w, http.StatusBadRequest, errors.New("invalid request"))
+			return
+		}
+		place = v
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 	song, ok := s.autoMixFind(ctx, q)
@@ -389,7 +409,7 @@ func (s *Server) autoMixSongGet(w http.ResponseWriter, r *http.Request) {
 		respond(w, autoMixPlan{})
 		return
 	}
-	respond(w, song.plan(bars))
+	respond(w, song.planFrom(bars, place))
 }
 
 // ---- the way to the hook ----
