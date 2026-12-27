@@ -536,8 +536,8 @@ def tone_of(x, hz):
 
 
 def case_middle():
-    """Key Lock on and the tempo fader in the middle, or a hair beside it. Engine takes the fader's 14 bits two by two: in a range of 8 % they are 0.002 % apart, -0.0005 % in the
-    very middle and +0.0015 % right above it, in a range of 4 % half of that, which Engine's reader does not listen to."""
+    """Key Lock on and the tempo fader in the middle, or a hair beside it. Engine takes the fader's 14 bits two by two: in a range of 8 % they are 0.002 % apart, -0.0005 % at 8191 and
+    8192 and +0.0015 % at 8193 and 8194, in a range of 4 % half of that. Nearer to 0 than 0.001 % is 0 for a deck with Key Lock."""
     seconds, lock = float(os.environ.get("TRACK_SECONDS", "10")), os.environ.get("TRACK_LOCKS", "1") != "0"  # without Key Lock the pitch is the deck's speed
     for song in os.environ.get("TRACK_SONGS", "middle-44100 middle-48000").split():
         load_song(song + ".wav")
