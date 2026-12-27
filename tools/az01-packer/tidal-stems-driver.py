@@ -1006,6 +1006,63 @@ def case_cuesshift():
     print_rows("shifted")
 
 
+def case_cuesfile():
+    """#470 on a 64-bit unit: the bench's stand-in renderer does not start there ("Failed to mount stems processor image"), so a file of Stems
+    is put where Engine would have written it. What is shown is the load of the copy and the hook that fills its row."""
+    set_, uri = prepared_song()
+    if not set_:
+        return
+    first = streamed_row(uri)
+    back_to_list()
+    if not check(tap_action("Plain Track", "Stems"), "cues: Stems is tapped"):
+        return
+    row = until(copy_row, bool, 90, 1)
+    if not check(bool(row), "cues: the copy is imported for its Stems"):
+        return
+    lib = a.root + "/data/AppDataUser/AIR Music Technology/Engine/Engine Library"
+    db = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(lib + "/Database2/m.db"), uri=True, timeout=10)
+    library = db.execute("SELECT lower(uuid) FROM Information").fetchone()[0]
+    db.close()
+    os.makedirs(lib + "/Stems", exist_ok=True)
+    with open("%s/Stems/%d %s.stems" % (lib, row["id"], library), "wb") as f:
+        f.write(os.urandom(4096))
+    time.sleep(10)
+    clear()
+    back_to_list()
+    v = load("Plain Track", lambda v: v["loaded"] and not str(v["uri"]).startswith("streaming:"))
+    time.sleep(8)
+    check(bool(v and v["loaded"] and not str(v["uri"]).startswith("streaming:")), "cues: the file with the Stems is on the deck", v)
+    shot("%s-cues-file" % a.board)
+    first_load_with_all("cues", set_)
+    with open(a.out + "/engine.log", errors="replace") as f:
+        said = [l.strip() for l in f if "stems cues for track" in l]
+    check(any(l.endswith("filled") for l in said), "cues: the hook says it filled the row", said)
+    time.sleep(25)
+    same_work("cues: a while later", set_, first)
+    print_rows("file")
+
+
+def case_cuessame():
+    """#470: what a place on the stream is on the copy. Engine analyses both itself (nothing is prepared, so nothing is carried) and must count
+    the same samples and lay the same grid: TIDAL's smaller size is AAC, whose start the MP4's edit list sets, and the tagged copy keeps it."""
+    name = "Small File Track"
+    v = load(name, lambda v: v["loaded"] and v["song"] == name and str(v["uri"]).startswith("streaming:"))
+    if not check(bool(v and v["loaded"] and v["song"] == name), "cues: %s streams from TIDAL" % name, v):
+        return
+    uri = v["uri"]
+    until(lambda: streamed_row(uri), bool, 45)
+    time.sleep(3)
+    first = streamed_row(uri)
+    back_to_list()
+    rendered(name, stems(name))
+    stemmed_again(name, 8)
+    time.sleep(20)
+    row = copy_row()
+    check(bool(first and row and row["track"] and row["grid"]) and row["track"] == first["track"] and row["grid"]["own"] == first["grid"]["own"],
+          "cues: Engine counts the same samples in the AAC stream and in its copy with Stems, and lays the same grid",
+          [first and [first["track"], first["grid"]["own"]], row and [row["path"], row["track"], row["grid"] and row["grid"]["own"]]])
+
+
 def case_cuesgw():
     """#470: a row of a service behind EngineX's gateway (Deezer's stand-in)."""
     set_, uri = prepared_song("deezer", "Mock Chart", "Charted Track")
@@ -1067,7 +1124,7 @@ def same_work(when, set_, first):
           "%s: the copy's row holds it too, and the grid as the DJ moved it" % when, row and [row["cues"], row["loops"], row["grid"] and row["grid"]["dj"][:2]])
 
 
-CASES = {"cues": case_cues, "cuesshift": case_cuesshift, "cuesoff": case_cuesoff, "cueslist": case_cueslist, "cuesgw": case_cuesgw,
+CASES = {"cues": case_cues, "cuessame": case_cuessame, "cuesfile": case_cuesfile, "cuesshift": case_cuesshift, "cuesoff": case_cuesoff, "cueslist": case_cueslist, "cuesgw": case_cuesgw,
          "cuesold": case_cuesold, "gain": case_gain, "rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted,
          "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins,
          "soak": case_soak}
