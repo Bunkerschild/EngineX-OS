@@ -23,6 +23,7 @@ import argparse
 import glob
 import json
 import os
+import shutil
 import sqlite3
 import struct
 import sys
@@ -838,12 +839,17 @@ def prepare_deck(n=1, hot=PREP_HOT, loops=PREP_LOOPS, cue=PREP_CUE, nudge=5):
 PLAIN_URI = "streaming://TIDAL/Track/77640617"
 
 
-def case_cues():
-    """#470: the streamed song is prepared, gets its Stems, and is loaded from the same playlist again: all of it is there."""
-    v = load("Plain Track", lambda v: v["loaded"] and v["uri"] == PLAIN_URI)
-    if not check(v and v["loaded"] and v["uri"] == PLAIN_URI, "cues: Plain Track streams from TIDAL", v):
-        return
-    until(lambda: [r for r in library_rows() if r["uri"] == PLAIN_URI and r["grid"]], bool, 45)
+def prepared_song(service="tidal", title="Mock Set", name="Plain Track"):
+    """A streamed song on deck 1, analysed, then prepared by the DJ: (what the deck shows, the row's song id), or (None, None)."""
+    if service != "tidal":
+        open_service(service)
+        if not check(open_list(title, name), "cues: %s's list opens" % service):
+            return None, None
+    v = load(name, lambda v: v["loaded"] and v["song"] == name and str(v["uri"]).startswith("streaming:"))
+    if not check(bool(v and v["loaded"] and v["song"] == name and str(v["uri"]).startswith("streaming:")), "cues: %s streams from %s" % (name, service), v):
+        return None, None
+    uri = v["uri"]
+    until(lambda: streamed_row(uri), bool, 45)
     time.sleep(3)
     fresh = on_deck()
     prepare_deck()
@@ -851,23 +857,184 @@ def case_cues():
     set_ = on_deck()
     check([h[:2] for h in set_["hot"]] == [h[:2] for h in PREP_HOT] and len(set_["loops"]) == len(PREP_LOOPS) and set_["cue"] != fresh["cue"],
           "cues: the streamed song is prepared", [fresh, set_])
-    shot("%s-cues-streamed" % a.board)
     print_rows("prepared")
+    return set_, uri
+
+
+def stemmed_again(name, wait=8):
+    v = load(name, lambda v: v["loaded"] and v["stemmed"])
+    time.sleep(wait)
+    check(bool(v and v["loaded"] and v["stemmed"]), "cues: loaded again, the deck has its Stems", v)
+    return v
+
+
+def first_load_with_all(when, set_):
+    got = on_deck()
+    check(got["hot"] == set_["hot"], "%s: the eight hot cues are there, with names and colours" % when, got["hot"])
+    check(got["loops"] == set_["loops"], "%s: the saved loops are there" % when, got["loops"])
+    check(got["cue"] == set_["cue"], "%s: the cue point is where the DJ put it" % when, [got["cue"], set_["cue"]])
+
+
+def turn_off():
+    """Turn Off: Engine writes what it holds and ends; then the rows are read, and it starts again."""
+    try:
+        js("(Planck.quit(QuitReasons.Poweroff, true), 1)")
+    except Exception:
+        pass  # it can end before it answers
+    gone = until(lambda: http("/agent/state")["up"], lambda up: not up, 60, 1)
+    time.sleep(3)
+    check(not gone, "cues: Turn Off ends Engine")
+
+
+def case_cues():
+    """#470: the streamed song is prepared, gets its Stems, and is loaded from the same playlist again: all of it is there, at the first load,
+    after a restart and after Turn Off. What the DJ then changes on the copy stays, also when everything is deleted there."""
+    set_, uri = prepared_song()
+    if not set_:
+        return
+    shot("%s-cues-streamed" % a.board)
     back_to_list()
     rendered("Plain Track", stems("Plain Track"))
     print_rows("after-stems")
-    v = load("Plain Track", lambda v: v["loaded"] and v["stemmed"])
-    time.sleep(6)
-    got = on_deck()
+    stemmed_again("Plain Track", 6)
     shot("%s-cues-stemmed" % a.board)
     print_rows("loaded-again")
-    check(bool(v and v["loaded"] and v["stemmed"]), "cues: loaded again, the deck has its Stems", v)
-    check(got["hot"] == set_["hot"], "cues: the eight hot cues are there, with names and colours", got["hot"])
-    check(got["loops"] == set_["loops"], "cues: the saved loops are there", got["loops"])
-    check(got["cue"] == set_["cue"], "cues: the cue point is where the DJ put it", [got["cue"], set_["cue"]])
+    first_load_with_all("cues", set_)
+    first = streamed_row(uri)
+    # Engine analyses and saves on its own time: the row and the deck again once it has had it.
+    time.sleep(25)
+    same_work("cues: a while later", set_, first)
+    restart_engine()
+    open_service("tidal")
+    if not check(open_list("Mock Set", "Plain Track"), "cues: after a restart of Engine the playlist opens"):
+        return
+    stemmed_again("Plain Track")
+    same_work("cues: after a restart", set_, first)
+    # The DJ changes the copy: it keeps its own from then on, whatever the streamed row holds.
+    put(1, "QuickCue1SetPosition", "value", 55555)
+    time.sleep(3)
+    changed = on_deck()
+    check(changed["hot"][0][1] == 55555, "cues: a hot cue is moved on the copy", changed["hot"][0])
+    back_to_list()
+    stemmed_again("Plain Track")
+    check(on_deck() == changed, "cues: loaded from the streamed row again, the copy keeps what was changed on it", on_deck())
+    for i in range(1, 9):
+        press(1, "DeleteQuickCue%d" % i)
+    for i, *_ in PREP_LOOPS:
+        press(1, "LoopRegionDelete%d" % i)
+    time.sleep(3)
+    emptied = on_deck()
+    check(not emptied["hot"] and not emptied["loops"], "cues: every hot cue and loop is deleted on the copy", emptied)
+    back_to_list()
+    stemmed_again("Plain Track")
+    check(on_deck()["hot"] == [] and on_deck()["loops"] == [], "cues: deleted on the copy, they do not come back", on_deck())
+    turn_off()
+    row = copy_row()
+    check(bool(row and row["cues"] and not row["cues"]["hot"] and not row["loops"] and row["grid"] and row["grid"]["dj"] == first["grid"]["dj"]),
+          "cues: after Turn Off the copy's row is as the DJ left it", row and [row["cues"], row["loops"], row["grid"] and row["grid"]["dj"][:2]])
+    print_rows("turned-off")
+    open(a.out + "/restart", "w").close()
+    until(lambda: http("/agent/state")["up"], bool, 120, 1)
 
 
-CASES = {"cues": case_cues, "gain": case_gain,"rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted, "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins, "soak": case_soak}
+def case_cuesoff():
+    """#470: Turn Off right after the first load with Stems: the row in the library holds everything."""
+    set_, uri = prepared_song()
+    if not set_:
+        return
+    back_to_list()
+    rendered("Plain Track", stems("Plain Track"))
+    stemmed_again("Plain Track")
+    first_load_with_all("cues", set_)
+    first = streamed_row(uri)
+    turn_off()
+    row = copy_row()
+    places = lambda r: ([h[:4] for h in r["cues"]["hot"]], r["cues"]["cue"], [x[:4] for x in r["loops"]], r["grid"]["dj"], r["grid"]["own"])
+    check(bool(row and first and places(row) == places(first)), "cues: after Turn Off the copy's row holds it all, and the grid as the DJ moved it",
+          row and [row["cues"], row["loops"], row["grid"]["dj"][:2]])
+    print_rows("turned-off")
+    open(a.out + "/restart", "w").close()
+    until(lambda: http("/agent/state")["up"], bool, 120, 1)
+
+
+def case_cueslist():
+    """#470: the same, taken from the service's Stems list instead of the playlist."""
+    set_, uri = prepared_song()
+    if not set_:
+        return
+    back_to_list()
+    rendered("Plain Track", stems("Plain Track"))
+    open_service("tidal")
+    if not check(open_list("Stems", "Plain Track"), "cues: TIDAL's Stems list opens"):
+        return
+    stemmed_again("Plain Track")
+    shot("%s-cues-stemslist" % a.board)
+    first_load_with_all("cues, from the Stems list", set_)
+    print_rows("from-stems-list")
+
+
+def case_cuesgw():
+    """#470: a row of a service behind EngineX's gateway (Deezer's stand-in)."""
+    set_, uri = prepared_song("deezer", "Mock Chart", "Charted Track")
+    if not set_:
+        return
+    back_to_list()
+    rendered("Charted Track", stems("Charted Track"))
+    stemmed_again("Charted Track")
+    shot("%s-cues-deezer" % a.board)
+    first_load_with_all("cues, a Deezer row", set_)
+    print_rows("deezer")
+
+
+def case_cuesold():
+    """#470: the Stems were made before this version (TIDAL_REPO=<the older checkout> runs the older one first), then the deck is updated
+    (TIDAL_NEW=<folder with this version's enginex-suite and libengine-ui-hook.so>): the first load brings the DJ's work over."""
+    new = os.environ.get("TIDAL_NEW")
+    if not check(bool(new), "cues: TIDAL_NEW names this version's programs"):
+        return
+    set_, uri = prepared_song()
+    if not set_:
+        return
+    back_to_list()
+    rendered("Plain Track", stems("Plain Track"))
+    stemmed_again("Plain Track")
+    check(on_deck()["hot"] == [], "cues: with the older version the copy has no hot cues", on_deck())
+    time.sleep(20)  # Engine's own analysis of the copy
+    for name in ("enginex-suite", "libengine-ui-hook.so"):
+        os.remove("%s/mnt/ex/%s" % (a.root, name))
+        shutil.copy2("%s/%s" % (new, name), "%s/mnt/ex/%s" % (a.root, name))
+    open(a.out + "/restart-deck", "w").close()
+    until(lambda: os.path.exists(a.out + "/restart-deck") or os.path.exists(a.out + "/restart"), lambda v: not v, 40)
+    time.sleep(6)
+    until(lambda: http("/agent/state")["up"], bool, 120, 1)
+    clear()
+    open_service("tidal")
+    if not check(open_list("Mock Set", "Plain Track"), "cues: after the update the playlist opens"):
+        return
+    stemmed_again("Plain Track")
+    shot("%s-cues-updated" % a.board)
+    first_load_with_all("cues, Stems of before the update", set_)
+    print_rows("updated")
+
+
+def streamed_row(uri=PLAIN_URI):
+    return next((r for r in library_rows() if r["uri"] == uri and r["grid"]), None)
+
+
+def copy_row():
+    return next((r for r in library_rows() if "/Stream/" in str(r["path"])), None)
+
+
+def same_work(when, set_, first):
+    """Deck 1 and the copy's row hold what was prepared: every hot cue and loop, the cue point, and the grid as the DJ moved it."""
+    got, row = on_deck(), copy_row()
+    check(got == set_, "%s: the deck shows all that was prepared" % when, [got, set_])
+    places = lambda r: ([h[:2] for h in r["cues"]["hot"]], r["cues"]["cue"], [x[:3] for x in r["loops"]], r["grid"]["dj"], r["grid"]["own"])
+    check(bool(row and row["cues"] and row["grid"] and first) and places(row) == places(first),
+          "%s: the copy's row holds it too, and the grid as the DJ moved it" % when, row and [row["cues"], row["loops"], row["grid"] and row["grid"]["dj"][:2]])
+
+
+CASES = {"cues": case_cues,"gain": case_gain,"rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted, "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins, "soak": case_soak}
 for name in a.cases:
     if name not in CASES:
         sys.exit("unknown case " + name)
@@ -882,7 +1049,7 @@ try:
     if check(open_list("Mock Set", "Plain Track"), "TIDAL's playlist opens"):
         for r in js("rows()")["rows"]:
             say("INFO", "row", [r["song"], r["artist"], r["length"], r["uri"]])
-        for name in a.cases or [n for n in CASES if n not in ("twins", "soak", "gain", "cues")]:
+        for name in a.cases or [n for n in CASES if n not in ("twins", "soak", "gain") and not n.startswith("cues")]:
             CASES[name]()
     stray = [r for r in asked() if r["auth"] == "other"]
     check(not stray, "every request to TIDAL carried the DJ's own login or none", stray[:3])
