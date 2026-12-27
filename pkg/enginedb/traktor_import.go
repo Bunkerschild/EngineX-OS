@@ -39,6 +39,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Cd1s/EngineX-OS/pkg/offsetengine"
@@ -316,6 +317,57 @@ func TraktorGridImported(root string, trackID int64, beatData []byte) bool {
 	return ok && r.Grid != "" && r.Grid == BeatDataSHA256(beatData)
 }
 
+// folderFilter says whether a track file lies in the chosen folder, as the drive's file system
+// sees it. The row's spelling may differ from the listed one: HFS+ stores an umlaut in two parts
+// and lists it as one, and HFS+, exFAT and FAT take "Music" and "music" for the same folder.
+type folderFilter struct {
+	root, folder string
+	dir          *os.File // held open so that the folder keeps its identity during the import
+	info         os.FileInfo
+	seen         map[string]bool
+}
+
+func newFolderFilter(root, folder string) *folderFilter {
+	f := &folderFilter{root: filepath.Clean(root), seen: map[string]bool{}}
+	if folder == "" {
+		return f
+	}
+	f.folder = filepath.Clean(folder)
+	// O_NONBLOCK: a FIFO of that name must not block.
+	if d, err := os.OpenFile(f.folder, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+		if st, err := d.Stat(); err == nil && st.IsDir() {
+			f.dir, f.info = d, st
+		} else {
+			d.Close()
+		}
+	}
+	return f
+}
+
+func (f *folderFilter) close() {
+	if f.dir != nil {
+		f.dir.Close()
+	}
+}
+
+func (f *folderFilter) has(full string) bool {
+	return f.folder == "" || within(f.folder, full) || f.info != nil && f.under(filepath.Dir(full))
+}
+
+// under reports whether dir, or one above it on this drive, is the chosen folder.
+func (f *folderFilter) under(dir string) bool {
+	if dir == f.root || !within(f.root, dir) {
+		return false
+	}
+	is, ok := f.seen[dir]
+	if !ok {
+		st, err := os.Stat(dir)
+		is = err == nil && os.SameFile(st, f.info) || f.under(filepath.Dir(dir))
+		f.seen[dir] = is
+	}
+	return is
+}
+
 type traktorCandidate struct {
 	id   int64
 	path string
@@ -357,10 +409,8 @@ func ImportTraktor(ctx context.Context, root string, opts TraktorOptions) (Trakt
 	if err != nil {
 		return rep, err
 	}
-	folder := ""
-	if opts.Folder != "" {
-		folder = filepath.Clean(opts.Folder)
-	}
+	folder := newFolderFilter(root, opts.Folder)
+	defer folder.close()
 	rec, err := readImportRecord(root, opts.Source)
 	if err != nil {
 		return rep, err
@@ -387,7 +437,7 @@ func ImportTraktor(ctx context.Context, root string, opts TraktorOptions) (Trakt
 		if !within(root, full) {
 			continue // a row of another drive's file: not this drive's to import
 		}
-		if folder != "" && !within(folder, full) {
+		if !folder.has(full) {
 			continue
 		}
 		rep.Checked++
