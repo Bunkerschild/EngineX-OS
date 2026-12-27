@@ -4,6 +4,8 @@ A streamed song's Stems belong to the copy Engine imported. The held-row screen 
 (stems/streamed), and Delete Stems there asks the usual question for that copy's library row: Engine's own removal, refused while a
 deck holds the song or its copy. These tests run the functions of the UI pack in Node against mocks.
 """
+import json
+import re
 import shutil
 import subprocess
 import unittest
@@ -132,6 +134,89 @@ assert.equal(got[0].trackId, 3);
 for (reply of [[404, 'not found'], [503, '{"trackId":3,"uuid":"u"}'], [200, 'junk'], [200, '{}']]) scStreamedCopy('x', c => got.push(c));
 assert.deepEqual(got.slice(1), [null, null, null, null]);
 """)
+
+
+def swipe(side):
+    """The expressions and the trigger of one side's swipe, as the pack builds them."""
+    edits = bp.edits(False)
+    path = next(p for p in edits if p.endswith("Swipe%sItem.qml" % side))
+    joined = "".join(new for _, new in edits[path])
+    lines = dict(re.findall(r"readonly property (?:bool|string|list<\w+>) (scStem|scStemsRow|scServiceStems|scStemLabel|actionLabels|actionCommitMessages|actionColors): (.*)", joined))
+    start = joined.index("        if (actionIndex < leftActions.length && ")
+    body = joined[start:joined.index("        } else if (scDeck > 0 && ", start)] + "        }\n"
+    return lines, body
+
+
+@unittest.skipUnless(shutil.which("node"), "Node is required")
+class ServiceStemsListSwipeTest(unittest.TestCase):
+    """The swipe in a service's own Stems list: to the right, Delete Stems stands where "Stems" would only queue the song again."""
+
+    HARNESS = r"""
+const {lines, body, left} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+const assert = require('node:assert/strict');
+const Style = {systemBlue01Color: 'blue', systemRed01Color: 'red'};
+const CollectionCategoryOfflineLibrary = 'offline';
+const Planck = {librarianController: {devicesController: {isCurrentDeviceNetworkDrive: false}, collectionController: {getTrackUrisFromUniversalIds: () => ''},
+  stemsQueueManager: {startRenderTracks: () => calls.push('render')}}};
+let calls = [], scStemBusy = false, textCommitValid = '', listPath = '';
+const root = {scUiLoaded: true, scScope: 'deezer', scTidalLoggedIn: false, scT: s => s, scSwipeDeck: () => 0,
+  scInServiceStems: () => /(^|\x01)(Stems|enginex-stems-[^\x01]*)$/.test(listPath),
+  scOfficialUri: id => 'streaming://TIDAL/Track/' + id, scReStreamed: uri => calls.push('delete ' + uri), scReRoute: () => { calls.push('local'); return true; },
+  scStemStream: () => { calls.push('queue'); return true; }, scStemOfficial: () => { calls.push('official'); return true; }, scReNotice: () => {}};
+const scOfficialRow = () => false, scStockStreamRow = () => false, scRowStreamUri = () => '';
+const trackList = {isStemsList: false, currentCollection: 'StreamingPlaylists', currentCollectionCategory: 'Streaming'};
+const scDeck = 0, scLabel = s => s;
+function run(stemmed, path) {
+  calls = []; listPath = path;
+  const row = {index: 0, isStreamingTrack: true, streamingProviderName: '', scStreamStem: stemmed ? '' : undefined, stemState: 0, absolutePath: '',
+    modelData: {trackId: 7, song: 'S', uri: 'streaming://TIDAL/Track/7', stems: 0}};
+  const leftActions = [{display: {label: 'Deck 1', commitMessage: 'Deck 1', color: 'g'}, trigger: () => calls.push('load')}];
+  const scStem = eval(lines.scStem), scStemsRow = eval(lines.scStemsRow);
+  const scServiceStems = lines.scServiceStems ? eval(lines.scServiceStems) : undefined;
+  const scStemLabel = eval(lines.scStemLabel);
+  const labels = eval(lines.actionLabels), messages = eval(lines.actionCommitMessages), colors = eval(lines.actionColors);
+  const actionCommitMessages = messages, actionIndex = labels.length - 1;
+  eval(body);
+  return {labels, colors, calls, message: textCommitValid};
+}
+let r = run(true, 'Collection\x01My Playlists\x01Stems');
+if (left) {
+  assert.deepEqual(r.labels, ['Deck 1', 'Stems']); assert.ok(!r.calls.some(c => c.startsWith('delete')));
+} else {
+  assert.deepEqual(r.labels, ['Deck 1', 'Delete Stems']);
+  assert.deepEqual(r.colors, ['g', 'red']);
+  assert.deepEqual(r.calls, ['delete streaming://TIDAL/Track/7'], 'the question, and nothing is queued or made');
+  assert.equal(r.message, 'Delete Stems');
+  assert.deepEqual(run(true, 'Collection\x01My Playlists\x01enginex-stems-deezer').labels, ['Deck 1', 'Delete Stems']);
+}
+for (const [stemmed, path] of [[false, 'Collection\x01My Playlists\x01Stems'], [true, 'Collection\x01My Playlists\x01Mock Chart'], [true, 'Collection\x01Stems of 2020'], [true, '']]) {
+  r = run(stemmed, path);
+  assert.deepEqual(r.labels, ['Deck 1', 'Stems'], stemmed + ' ' + path);
+  assert.deepEqual(r.colors, ['g', 'blue']);
+  assert.ok(!r.calls.some(c => c.startsWith('delete')), r.calls.join());
+}
+"""
+
+    def test_delete_stems_stands_to_the_right_of_a_stemmed_row_of_that_list_only(self):
+        for side in ("Left", "Right"):
+            with self.subTest(side=side):
+                lines, body = swipe(side)
+                self.assertEqual("scServiceStems" in lines, side == "Right")
+                res = subprocess.run(["node", "-e", self.HARNESS], input=json.dumps({"lines": lines, "body": body, "left": side == "Left"}),
+                                     capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, res.stderr[-3000:])
+
+    def test_the_list_is_known_by_the_playlist_on_the_screen(self):
+        script = ("const assert = require('node:assert/strict');\nlet scStreamingLists = null;\n" + present_functions(["scInServiceStems"]) + r"""
+assert.equal(scInServiceStems(), false);
+for (const [path, want] of [['Collection\x01My Playlists\x01Stems', true], ['Collection\x01Stems', true], ['Collection\x01My Playlists\x01enginex-stems-tidal', true],
+  ['Collection\x01My Playlists\x01Old Stems', false], ['Collection\x01My Playlists\x01Stems\x01More', false], ['Collection\x01My Playlists', false], ['', false]]) {
+  scStreamingLists = {currentListPath: path};
+  assert.equal(scInServiceStems(), want, path);
+}
+""")
+        res = subprocess.run(["node", "-"], input=script, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr[-3000:])
 
 
 class StreamedDeleteStemsPackTest(unittest.TestCase):

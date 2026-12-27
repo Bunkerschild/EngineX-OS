@@ -11804,6 +11804,11 @@ SERVICES_MAIN = """
 		}
 		x.send()
 	}
+	// The list on the screen is a service's own Stems list (the one stems/source puts a song into): the playlist named "Stems".
+	function scInServiceStems() {
+		const lists = scStreamingLists
+		return !!lists && /(^|\x01)(Stems|enginex-stems-[^\x01]*)$/.test(String(lists.currentListPath || ""))
+	}
 	function scReStreamed(uri) {
 		if (scPerfBlocksOptional) { scReNotice(scPausedText(), false); return }
 		root.scStreamedCopy(uri, function(copy) {
@@ -21817,6 +21822,12 @@ def edits(dev: bool):
         scs_label = "Re-analyze" if side == "left" else "Delete Stems"
         scs_color = "Style.systemBlue01Color" if side == "left" else "Style.systemRed01Color"
         scs_render = "true" if side == "left" else "false"
+        # #545: a service's own Stems list is a list of streamed rows. Its stemmed rows get Delete Stems to the right, where the player's own
+        # Stems list has it, in place of the "Stems" that would only queue the song again.
+        scs_service = "" if side == "left" else (
+            '    readonly property bool scServiceStems: !(' + idle + ') && row.isStreamingTrack === true && row.scStreamStem !== undefined'
+            ' && typeof root !== "undefined" && !!root && !!root.scInServiceStems && root.scInServiceStems()\n')
+        scs_is = '(typeof scServiceStems !== "undefined" && scServiceStems)'
         # #224: share the left-action template with Deck 2, including Stems-list exclusion.
         # A row is filled again each time it comes in while the DJ scrolls. Stock's two menus stay as they are then (the same labels), but
         # ours went from "without Stems" to "with Stems" each time, and Engine made every button of both menus anew: five a row, half as
@@ -21902,17 +21913,18 @@ def edits(dev: bool):
              # The Stems list (Engine's own list of tracks that have Stems) has no "Stems" action; its stemmed local rows get one of
              # ours instead: left Analyze Again, right Delete Stems. Both ask first (scReRoute -> scReAsk) and then use Engine's own removal.
              '    readonly property bool scStemsRow: !(' + idle + ') && typeof trackList !== "undefined" && trackList && trackList.isStemsList && !Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive && !!(row.modelData && row.modelData.trackId > 0 && row.modelData.stems === 3) && !row.isStreamingTrack && !row.streamingProviderName && !/^streaming:\\/\\//i.test(String(row.modelData && row.modelData.uri || "")) && leftActions.every(action => !/stem/i.test(String(action.display && action.display.label || "")))\n'
-             '    readonly property string scStemLabel: !(' + idle + ') && !(typeof trackList !== "undefined" && trackList && trackList.isStemsList) && !Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive && !!(row.modelData && row.modelData.trackId > 0 && (row.stemState === 3 || row.modelData.stems === 3)) && !row.isStreamingTrack && !row.streamingProviderName && !/^streaming:\\/\\//i.test(String(row.modelData && row.modelData.uri || "")) ? "Re-analyze" : "Stems"\n'
+             + scs_service +
+             '    readonly property string scStemLabel: ' + scs_is + ' ? "Delete Stems" : !(' + idle + ') && !(typeof trackList !== "undefined" && trackList && trackList.isStemsList) && !Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive && !!(row.modelData && row.modelData.trackId > 0 && (row.stemState === 3 || row.modelData.stems === 3)) && !row.isStreamingTrack && !row.streamingProviderName && !/^streaming:\\/\\//i.test(String(row.modelData && row.modelData.uri || "")) ? "Re-analyze" : "Stems"\n'
              f"    readonly property int scDeck: root.scSwipeDeck({right})\n"
              "    function scLabel(s) { return scDeck > 0 ? String(s).replace(/\\d+/, scDeck) : s }\n"
              f"    readonly property list<string> actionLabels: {idle} ? {a}.map(action => action.display.label) : {a}.map(action => /^stems?$/i.test(String(action.display && action.display.label || \"\")) ? root.scT(scStemLabel) : scLabel(action.display.label)).concat(scStem ? [root.scT(scStemLabel)] : []).concat(scStemsRow ? [root.scT(\"{scs_label}\")] : [])\n"),
             (f"    readonly property list<string> actionCommitMessages: {a}.map(action => action.display.commitMessage)\n",
              f"    readonly property list<string> actionCommitMessages: {idle} ? {a}.map(action => action.display.commitMessage) : {a}.map(action => /^stems?$/i.test(String(action.display && action.display.label || \"\")) ? root.scT(scStemBusy ? \"Please wait...\" : scStemLabel) : scLabel(action.display.commitMessage)).concat(scStem ? [root.scT(scStemBusy ? \"Please wait...\" : scStemLabel)] : []).concat(scStemsRow ? [root.scT(\"{scs_label}\")] : [])\n"),
             (f"    readonly property list<color> actionColors: {a}.map(action => action.display.color)\n",
-             f"    readonly property list<color> actionColors: {idle} ? {a}.map(action => action.display.color) : {a}.map(action => action.display.color).concat(scStem ? [Style.systemBlue01Color] : []).concat(scStemsRow ? [{scs_color}] : [])\n"),
+             f"    readonly property list<color> actionColors: {idle} ? {a}.map(action => action.display.color) : {a}.map(action => action.display.color).concat(scStem ? [{scs_is} ? Style.systemRed01Color : Style.systemBlue01Color] : []).concat(scStemsRow ? [{scs_color}] : [])\n"),
             (f"        {a}[actionIndex].trigger(row.index)\n",
              # #451: stock's own Stems action for a stock streaming row (scStockStreamRow); stock's swipedLeft/Right still follows.
-             "        if (actionIndex < leftActions.length && /stem/i.test(String(leftActions[actionIndex].display && leftActions[actionIndex].display.label || \"\")) && scStockStreamRow()) leftActions[actionIndex].trigger(row.index)\n"
+             f"        if (actionIndex < leftActions.length && !{scs_is} && /stem/i.test(String(leftActions[actionIndex].display && leftActions[actionIndex].display.label || \"\")) && scStockStreamRow()) leftActions[actionIndex].trigger(row.index)\n"
              "        else if (actionIndex >= leftActions.length || /stem/i.test(String(leftActions[actionIndex].display && leftActions[actionIndex].display.label || \"\"))) {\n"
              "            // streamed rows go through the gateway; local USB/SD tracks are rendered by Engine itself (also via the stock Stem entry)\n"
              "            scStemBusy = false\n"
@@ -21921,9 +21933,12 @@ def edits(dev: bool):
              # question or render start below runs for it.
              "            const scStemsAction = scStemsRow && actionIndex >= leftActions.length\n"
              f"            if (scStemsAction && root.scReRoute) root.scReRoute(row, false, {scs_render})\n"
-             "            const scOfficial = !scStemsAction && typeof scOfficialRow === \"function\" && scOfficialRow()\n"
+             # #545: a service's Stems list: the same question as on the held song's screen.
+             f"            const scServiceDelete = {scs_is}\n"
+             "            if (scServiceDelete) root.scReStreamed(root.scOfficialUri(row.modelData.trackId))\n"
+             "            const scOfficial = !scStemsAction && !scServiceDelete && typeof scOfficialRow === \"function\" && scOfficialRow()\n"
              # #592: a row of the Folder view is no library's row (root.scStemFile).
-             "            const scStemmed = scStemsAction ? true : scOfficial ? root.scStemOfficial(scRowStreamUri(), row.modelData.song, row.modelData.artist, row.modelData.length) : !row.isStreamingTrack && !row.streamingProviderName && !/^streaming:/i.test(String(row.modelData.uri || \"\")) && typeof trackList !== \"undefined\" && root.scFileList && root.scFileList(trackList) && root.scStemFile(row.absolutePath) || root.scStemStream(row.modelData.trackId)\n"
+             "            const scStemmed = scStemsAction || scServiceDelete ? true : scOfficial ? root.scStemOfficial(scRowStreamUri(), row.modelData.song, row.modelData.artist, row.modelData.length) : !row.isStreamingTrack && !row.streamingProviderName && !/^streaming:/i.test(String(row.modelData.uri || \"\")) && typeof trackList !== \"undefined\" && root.scFileList && root.scFileList(trackList) && root.scStemFile(row.absolutePath) || root.scStemStream(row.modelData.trackId)\n"
              "            if (scOfficial && !scStemmed) root.scReNotice(root.scT(\"Download failed\"), false)\n"
              "            const scReAsked = !scStemmed && !!root.scReRoute && !!root.scReRoute(row, false)\n"
              "            scStemBusy = scStemmed === \"busy\"\n"
