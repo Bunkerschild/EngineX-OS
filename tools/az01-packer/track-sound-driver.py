@@ -799,7 +799,8 @@ def scan_long(pct, minutes):
     ppm, off = on_a_line(times, SCAN_BEAT / speed)
     late, blocks = blocks_late(begin)
     return {"way": "clean", "tempo": pct, "long": round(done / RATE), "cents": round(float(1200 * np.log2(hz / 1000)), 5), "wander": round(float(np.abs(beside).max()), 2), "ticks": ticks,
-            "clicks": len(times), "missed": missed, "ppm": round(float(ppm), 2), "off": round(float(np.abs(off).max()), 2), "late": late, "blocks": blocks}
+            "clicks": len(times), "missed": missed, "ppm": round(float(ppm), 2), "off": round(float(np.abs(off).max()), 2),
+            "off_at": round(times[int(np.abs(off).argmax())] - times[0], 1), "beyond4": int((np.abs(off) > 4).sum()), "late": late, "blocks": blocks}
 
 
 def scan_note(row):
