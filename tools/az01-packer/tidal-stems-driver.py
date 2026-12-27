@@ -925,7 +925,8 @@ def held_button(name, where):
 
 
 def case_deletelists():
-    """#545: the button in the other lists a streamed song stands in: a search and the Prepare list, and a delete from there."""
+    """#545: the button in the other lists a streamed song stands in: a search and the Prepare list, and a delete from there. History is
+    not here: the sandbox records no session."""
     open_service("tidal")
     if not check(open_list("Mock Set", "Plain Track"), "lists: TIDAL's playlist opens"):
         return
@@ -936,31 +937,13 @@ def case_deletelists():
     time.sleep(2)
     js("(Planck.getProperty('/Client/Librarian/Collections').translator.string = CollectionNameStreamingSearch, 1)")
     time.sleep(2)
-    # The deck's on-screen keyboard ends in the controller's search.
-    how = js("(() => { try { Planck.librarianController.currentCollectionController.search('Plain'); return 'asked' } catch (e) { return String(e) } })()")
+    # Typed into the search field, as the on-screen keyboard does: setting the property alone searches nothing.
+    how = js("(() => { const f = find(o => 'placeholderText' in o && 'text' in o && shown(o))[0]; if (!f) return 'no field'; f.forceActiveFocus(); f.text = 'Track'; return 'typed' })()")
     if until(lambda: js("!!row('Plain Track')"), bool, 20):
         check(until(lambda: marked("Plain Track"), bool, 30), "lists: a search result of it has the icon")
         held_button("Plain Track", "search result")
     else:
         say("INFO", "lists: no search results in this run", [how, js("rows()")["collection"]])
-    # History, where the deck played it: the list of this session, under whatever name Engine gives it.
-    open_service("tidal")
-    load("Plain Track", lambda v: v["loaded"] and v["song"] == "Plain Track")
-    back_to_list()
-    another_song_on_the_deck("tidal", "Mock Set", "Plain Track")
-    js("(Planck.getProperty('/Client/Librarian/Collections').translator.string = CollectionNameHistory, 1)")
-    time.sleep(2)
-    if not until(lambda: js("!!row('Plain Track')"), bool, 6):
-        say("INFO", "lists: History shows no rows before a session is picked", on_screen()[:20])
-        for label in [t for t in on_screen() if "History" in t or "20" in t][:4]:
-            tap(label, 3)
-            if until(lambda: js("!!row('Plain Track')"), bool, 5):
-                break
-    if js("!!row('Plain Track')"):
-        check(until(lambda: marked("Plain Track"), bool, 30), "lists: History's row of it has the icon", js("rows()"))
-        held_button("Plain Track", "History list")
-    else:
-        say("INFO", "lists: History could not be opened in this run", js("rows()")["collection"])
     open_service("tidal")
     js("(Planck.getProperty('/Client/Librarian/Collections').translator.string = CollectionNamePreparelist, 1)")
     if not check(until(lambda: js("!!row('Plain Track')"), bool, 20), "lists: the Prepare list has it", js("rows()")):
