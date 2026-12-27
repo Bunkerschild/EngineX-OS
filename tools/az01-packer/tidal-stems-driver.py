@@ -942,6 +942,24 @@ def case_deletelists():
     else:
         say("INFO", "lists: no search results in this run", js("rows()")["collection"])
     js("(Planck.getProperty('/Client/Librarian/Search').translator.string = '', 1)")
+    # History, where the deck played it: the list of this session, under whatever name Engine gives it.
+    open_service("tidal")
+    load("Plain Track", lambda v: v["loaded"] and v["song"] == "Plain Track")
+    back_to_list()
+    another_song_on_the_deck("tidal", "Mock Set", "Plain Track")
+    js("(Planck.getProperty('/Client/Librarian/Collections').translator.string = CollectionNameHistory, 1)")
+    time.sleep(2)
+    if not until(lambda: js("!!row('Plain Track')"), bool, 6):
+        say("INFO", "lists: History shows no rows before a session is picked", on_screen()[:20])
+        for label in [t for t in on_screen() if "History" in t or "20" in t][:4]:
+            tap(label, 3)
+            if until(lambda: js("!!row('Plain Track')"), bool, 5):
+                break
+    if js("!!row('Plain Track')"):
+        check(until(lambda: marked("Plain Track"), bool, 30), "lists: History's row of it has the icon", js("rows()"))
+        held_button("Plain Track", "History list")
+    else:
+        say("INFO", "lists: History could not be opened in this run", js("rows()")["collection"])
     open_service("tidal")
     js("(Planck.getProperty('/Client/Librarian/Collections').translator.string = CollectionNamePreparelist, 1)")
     if not check(until(lambda: js("!!row('Plain Track')"), bool, 20), "lists: the Prepare list has it", js("rows()")):
