@@ -3,6 +3,7 @@ package webui
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -134,5 +135,81 @@ func TestStemsOfADownloadKeptOnACardAreSeen(t *testing.T) {
 	// A file that is in no library counts as done, as on the unit.
 	if got := s.stemsPendingAt(ctx, []string{one, two, three}); got[one] || !got[two] || got[three] {
 		t.Fatalf("pending: %v, want the second only", got)
+	}
+}
+
+// Discussion 554: the song on a deck. Engine names it by the unit, the drive and the path below it; a real unit writes the socket behind the drive's name.
+func TestStemsTrackIDOfTheSongOnADeck(t *testing.T) {
+	data, media := t.TempDir(), t.TempDir()
+	shadowDataRoot = data
+	defer func() { shadowDataRoot = "/data" }()
+	const own, other = "4f0f6d3e-1111-4a4a-8b8b-000000000001", "4f0f6d3e-2222-4a4a-8b8b-000000000002"
+	const card, unit = "c7ed0ecb-1412-4b5a-b106-7b4214ea4b0c", "0d5b9a3c-6a51-4f2e-9e0f-5a7f1e5b2c11"
+	library := func(lib, uuid string, id int, file, stored string) {
+		t.Helper()
+		for _, dir := range []string{filepath.Join(lib, "Database2"), filepath.Join(lib, "Stems"), filepath.Dir(file)} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(file, []byte("song"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", filepath.Join(lib, "Database2/m.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for _, q := range []string{
+			`CREATE TABLE Information (uuid TEXT)`,
+			`INSERT INTO Information VALUES ('` + uuid + `')`,
+			`CREATE TABLE Track (id INTEGER PRIMARY KEY, path TEXT, filename TEXT, originTrackId INTEGER, originDatabaseUuid TEXT)`,
+		} {
+			if _, err := db.Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := db.Exec(`INSERT INTO Track VALUES (?, ?, ?, NULL, NULL)`, id, stored, filepath.Base(file)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(lib, "Stems", fmt.Sprintf("%d %s.stems", id, uuid)), []byte("stems"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	library(filepath.Join(media, "KDATA/Engine Library"), card, 8, filepath.Join(media, "KDATA/Contents/A/one 100% Ü.mp3"), "../Contents/A/one 100% Ü.mp3")
+	library(filepath.Join(data, "AppDataUser/AIR Music Technology/Engine/Engine Library"), unit, 21,
+		filepath.Join(data, "enginex/Stream/Stems/k/Artist - Song.flac"), "../../../../enginex/Stream/Stems/k/Artist - Song.flac")
+	srv := httptest.NewServer(New(Config{UIDir: t.TempDir(), StateDir: t.TempDir(), MediaRoot: media, LinkUUID: own}, nil))
+	defer srv.Close()
+	ask := func(net string, status int) (got stemsLibraryRow) {
+		t.Helper()
+		var into any = &got
+		if status != 200 {
+			into = nil
+		}
+		tidalGet(t, srv.URL, "/v1/enginex/stems/track-id?net="+url.QueryEscape(net), status, into)
+		got.Full = false // the free space of the host that runs the test
+		return got
+	}
+	want := stemsLibraryRow{TrackID: 8, UUID: card, Stems: true, Drive: true}
+	for _, volume := range []string{"KDATA", "KDATA (USB 2)", "KDATA (SD)"} {
+		if got := ask("net://"+own+"/"+volume+"/Contents/A/one 100% Ü.mp3", 200); got != want {
+			t.Errorf("%s: %+v, want %+v", volume, got, want)
+		}
+	}
+	// The copy that EngineX keeps of a streamed song lies on the unit.
+	if got, want := ask("net://"+own+"/(Unknown)/enginex/Stream/Stems/k/Artist - Song.flac", 200), (stemsLibraryRow{TrackID: 21, UUID: unit, Stems: true}); got != want {
+		t.Errorf("a song of the unit's own library: %+v, want %+v", got, want)
+	}
+	// Two players with a copy of the same stick: what made the other one's Stems is not known here.
+	ask("net://"+other+"/KDATA (USB 2)/Contents/A/one 100% Ü.mp3", 404)
+	ask("net://"+own+"/KDATA (USB 2)/Contents/A/two.mp3", 404)
+	ask("net://"+own+"/KDATA/../../etc/passwd", 404)
+	ask("streaming://TIDAL/Track/5", 404)
+	// Two drives with that file, and none with the name: nobody can say which one the deck has.
+	library(filepath.Join(media, "OTHER/Engine Library"), "11111111-1412-4b5a-b106-7b4214ea4b0c", 3, filepath.Join(media, "OTHER/Contents/A/one 100% Ü.mp3"), "../Contents/A/one 100% Ü.mp3")
+	ask("net://"+own+"/0c5a (USB 1)/Contents/A/one 100% Ü.mp3", 404)
+	if got := ask("net://"+own+"/KDATA/Contents/A/one 100% Ü.mp3", 200); got != want {
+		t.Errorf("the drive that has the name: %+v, want %+v", got, want)
 	}
 }

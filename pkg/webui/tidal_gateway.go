@@ -4010,8 +4010,15 @@ func (g *tidalGateway) stemsSource(w http.ResponseWriter, r *http.Request) {
 // see the internal m.db, and a row of the Folder view is a row of Engine's temporary list, which is no library (#592).
 // Read-only (#49); trackId 0 = not imported yet. With it: the library's uuid (the UI finds Engine's id of the row by it),
 // whether the row has its Stems already, and why none can be written (the library's file system is read-only or full).
+// The song on a deck is asked for with net=, the only name Engine gives a file there; 404 when that is no file of this unit.
 func (g *tidalGateway) stemsTrackID(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
+	if net := r.URL.Query().Get("net"); p == "" && net != "" {
+		if p = g.s.deckSongFile(net); p == "" {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	if !filepath.IsAbs(p) || filepath.Base(p) == string(filepath.Separator) {
 		fail(w, 400, errors.New("path required"))
 		return
