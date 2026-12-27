@@ -284,7 +284,7 @@ static void block(void) {
         if (mi_engine.ms > clock_ms) mi_engine.ms = clock_ms; /* the clock of this test */
     }
 }
-static void run(int ms) { for (int i = 0; i < ms * FS / 1000 / N + 1; i++) block(); }
+static void run(int ms) { for (long long i = 0; i < (long long)ms * FS / 1000 / N + 1; i++) block(); } /* a minute and more */
 static void look(void) { memset(&out, 0, sizeof out); }
 
 static void engine_sets_up(void) { /* as mixerModeDelayedSetup does */
