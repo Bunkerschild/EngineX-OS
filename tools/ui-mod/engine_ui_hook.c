@@ -8085,16 +8085,18 @@ static void ls_here(struct ls_hook_deck *d, int64_t place) {
 }
 
 // #578: the last thing that is done to a deck's sound here, behind its Stems and their echo.
-static void auto_mix_piece(const void *sas, float *const *channels, uint32_t num_channels, uint32_t frames) {
+// start: the first frame of the piece, as Engine numbers them; its own start of the song is taken off, so the EQ knows the place in the song.
+static void auto_mix_piece(const void *sas, float *const *channels, uint32_t num_channels, uint32_t frames, int64_t start) {
     if (!channels || !__atomic_load_n(&am_ready, __ATOMIC_ACQUIRE)) return;
     for (unsigned i = 0; i < LS_INDEX_DECKS && i < SC_AM_DECKS; i++)
         if (__atomic_load_n(&ls_hook_decks[i].sas, __ATOMIC_ACQUIRE) == sas) {
-            sc_am_planar(&am_decks[i], channels, num_channels, frames);
+            const int64_t first = *(const int64_t *)((const char *)sas + build->ls_sas_start_sample_off);
+            sc_am_planar_at(&am_decks[i], channels, num_channels, frames, (double)(int64_t)((uint64_t)start - (uint64_t)first));
             return;
         }
 }
-static void auto_mix_one(unsigned deck, float *out, uint32_t channels) { // the same without Key Lock: one output frame
-    if (deck < SC_AM_DECKS && __atomic_load_n(&am_ready, __ATOMIC_ACQUIRE)) sc_am_frame(&am_decks[deck], out, channels);
+static void auto_mix_one(unsigned deck, float *out, uint32_t channels, double at) { // the same without Key Lock: one output frame
+    if (deck < SC_AM_DECKS && __atomic_load_n(&am_ready, __ATOMIC_ACQUIRE)) sc_am_frame_at(&am_decks[deck], out, channels, at);
 }
 
 static int ls_read_sound(void *self, float *const *channels, uint32_t num_channels,
@@ -8162,7 +8164,7 @@ static int ls_read_sound(void *self, float *const *channels, uint32_t num_channe
 }
 static int hook_ls_stem_read(void *self, float *const *channels, uint32_t num_channels, int64_t start_sample, uint32_t num_frames) {
     int ret = ls_read_sound(self, channels, num_channels, start_sample, num_frames);
-    if (ret) auto_mix_piece(self, channels, num_channels, num_frames);
+    if (ret) auto_mix_piece(self, channels, num_channels, num_frames, start_sample);
     return ret;
 }
 
@@ -8339,7 +8341,7 @@ static uint32_t hook_ls_single(double at, void *self, uint32_t channels, float *
     sfx_one(self, slot, at, out);
 #endif
     if (slot) ls_release(&ls_hook_decks[i]);
-    auto_mix_one(i, out, channels);
+    if (__atomic_load_n(&am_ready, __ATOMIC_ACQUIRE)) auto_mix_one(i, out, channels, at - (double)*(const int64_t *)((const char *)self + build->ls_sas_start_sample_off));
     return ret;
 }
 
@@ -8736,7 +8738,7 @@ static int hook_sfx_read(void *self, float *const *channels, uint32_t num_channe
         sfx_tape(d, &src, d->start, frames);
         if (stems && ret && num_channels >= 2 && channels && channels[0] && channels[1]) sfx_run(d, self, mixing, d->tape.total - frames, channels[0], channels[1], frames);
     }
-    if (ret) auto_mix_piece(self, channels, num_channels, frames);
+    if (ret) auto_mix_piece(self, channels, num_channels, frames, start);
     return ret;
 }
 

@@ -66,9 +66,7 @@ const touches = {
   "volume of the old deck": u => u.touchMixer(1, "Volume/Level", 0.2),
   "volume of the new deck": u => u.touchMixer(2, "Volume/Level", 0.9),
   "EQ": u => u.touchMixer(2, "Equalizer/EqLow", 0.1),
-  "filter": u => u.touchMixer(1, "SweepFx/Value", 0.7),
   "EQ of a unit whose knobs are the channel strip's": u => u.touchMixer(1, "ChannelStrip/Level2", 0.1),
-  "crossfader": u => u.touchMixer(0, "x", 0.1),
   "jog wheel": u => { u.deck[2].touch = true },
   "pitch fader": u => { u.deck[1].hand = 0.62 },
   "Key Lock": u => { u.deck[2].key = true },
@@ -113,6 +111,56 @@ for (const d of [1, 2]) {
   u.deck[2].song = song(77, 100, 90000); u.run(300)
   assert.equal(u.root.scAm.phase, "wait"); assert.equal(u.deck[1].gain, 1)
 }
+""")
+
+    def test_sweep_fx_and_the_crossfader_do_not_end_it(self):
+        # #578: they are played over a mix. The knobs of every channel, the effect a button chooses or lights, and the crossfader.
+        self.sim(self.LIST + """
+const played = {
+  "Sweep FX knob of the old deck": u => u.touchMixer(1, "SweepFx/Value", 0.9),
+  "Sweep FX knob of the new deck": u => u.touchMixer(2, "SweepFx/Value", 0.1),
+  "Sweep FX knobs of the others": u => { u.touchMixer(3, "SweepFx/Value", 0.9); u.touchMixer(4, "SweepFx/Value", 0.1) },
+  "Sweep FX buttons": u => { for (let d = 1; d <= 4; d++) { u.mixer[d + "SweepFx/Type"] = 2; u.mixer[d + "SweepFx/Enabled"] = true } },
+  "crossfader": u => u.touchMixer(0, "x", 0.2),
+  "crossfader over to the new song": u => { u.mixer["2Crossfader/SendRight"] = true; u.mixer["1Crossfader/SendLeft"] = true; u.touchMixer(0, "x", 0.98) },
+}
+for (const name in played) for (const phase of ["ready", "armed", "mix"]) {
+  const what = name + ", " + phase, u = make({list}); u.begin(1, 0)
+  u.until(s => s.root.scAm.phase === phase); if (phase === "mix") u.run(2000)
+  played[name](u)
+  if (phase === "mix") { u.run(1500); assert.equal(u.root.scAm.phase, "mix", what + ": " + u.root.scAm.why); assert.ok(u.deck[1].gain < 1 && u.deck[2].gain < 1, what + ": it goes on fading") }
+  u.until(s => s.starts.length === 1); u.until(s => s.root.scAm.phase === "wait"); u.run(200)
+  assert.equal(u.root.scAm.why, "", what); assert.deepEqual(u.starts[0].slice(1), [2, 2, "mix"], what); assert.deepEqual(u.said("stop"), ["stop 1"], what)
+  assert.equal(u.deck[2].gain, 1, what)
+}
+// Before it: a hand on them does not hold a deck off as a touched one, so the next song comes at once
+for (const name in played) {
+  const u = make({decks: 2, list}); u.begin(1, 0); u.run(1000); u.until(s => (s.deck[1].pos > 80000 - 400 - 8000 - 40000 - 3000)); played[name](u)
+  u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 2, "mix"], name + " before it")
+}
+""")
+
+    def test_a_crossfader_that_is_over_on_the_other_side_is_said_and_waited_for(self):
+        # #578: it is never moved by us and it ends nothing. Where the next song cannot be heard because of it, one line says so.
+        self.sim(self.LIST + """
+const shut = u => { u.mixer["2Crossfader/SendRight"] = true; u.touchMixer(0, "x", 0.02) }, open = u => u.touchMixer(0, "x", 0.5)
+// moved there with the song loaded already, and back in time: the mix, on the beat
+let u = make({decks: 2, list}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "ready"); shut(u)
+u.until(s => s.root.scAmWhyShown); assert.equal(u.root.scAmWhy, "Auto Mix: move the crossfader toward Deck 2"); assert.equal(u.root.scAm.phase, "ready", "it waits")
+u.run(1500); assert.equal(u.deck[2].plays, false); assert.ok(u.deck[2].song, "the song stays"); open(u)
+u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 2, "mix"])
+// moved back only when its place is past: a shorter, plain one, as long as there is time for it (8 bars here)
+u = make({decks: 2, list}); u.root.scAutoMixBars = 8; u.begin(1, 0); u.until(s => s.root.scAm.phase === "ready"); const from = u.root.scAm.plan.fromMs; shut(u); u.until(s => s.deck[1].pos > from + 1500); open(u)
+u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 2, "mix"]); assert.equal(u.root.scAm.inTime, false)
+// never: the song is taken off again, and Continue plays it on the deck that could be heard
+u = make({decks: 2, list}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "ready"); shut(u)
+u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [1, 2, "continue"]); assert.equal(mixes(u), 0); assert.ok(!(u.longestQuiet > 1500), "quiet for " + u.longestQuiet)
+// in the middle of the mix: it goes on. A cut and back says nothing, staying there says one line
+u = make({decks: 2, list}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "mix"); u.run(1000)
+shut(u); u.run(600); open(u); u.run(600); assert.equal(u.root.scAmWhyShown, false, "a cut is no reason for a line")
+shut(u); u.run(2600); assert.equal(u.root.scAmWhyShown, true); assert.equal(u.root.scAm.phase, "mix")
+open(u); u.run(300); assert.equal(u.root.scAmWhyShown, false)
+u.until(s => s.root.scAm.phase === "wait"); assert.equal(u.root.scAm.why, ""); assert.deepEqual(u.said("stop"), ["stop 1"])
 """)
 
     def test_a_deck_comes_back_when_the_service_was_away_at_that_moment(self):
@@ -443,6 +491,28 @@ late.until(s => s.starts.length === 2)
 assert.deepEqual(late.starts.map(s => [s[2], s[3]]), [[3, "continue"], [2, "mix"]])
 """)
 
+    def test_eq_style_sends_where_the_basses_change_hands(self):
+        # #578: in each song the frame on the bar line in the middle of the transition, or so many beats later as the new song is without bass.
+        self.sim("""
+const places = (opts, more) => { const u = make(opts); u.root.scAutoMixStyle = "eq"; if (more) more(u); u.begin(1, 0)
+  u.until(s => s.fades.some(f => f[2] === "in")); const out = u.fades.find(f => f[2] === "out"), into = u.fades.find(f => f[2] === "in"); return [out[7], into[7], out, into] }
+const next = bassLate => song(2, 124, 75000, {bassLate}), at = ms => Math.round(ms * 44100 / 1000)
+// 4 bars at 120 BPM in the old song: they end on the bar line at 78200, the middle is 4 s before; 4 s after the first beat in the new one, at 124
+let [out, into] = places({list: [song(1, 120, 80000), next(0), song(3, 118, 90000)]})
+assert.deepEqual(out, [at(74200), 44100]); assert.deepEqual(into, [at(200 + 8 * 60000 / 124), 44100])
+;[out, into] = places({list: [song(1, 120, 80000), next(4), song(3, 118, 90000)]}) // no bass in the bar after the middle: one bar later, each in its own tempo
+assert.deepEqual(out, [at(74200 + 4 * 500), 44100]); assert.deepEqual(into, [at(200 + 12 * 60000 / 124), 44100])
+// the length is changed when the next song was asked for already: both places still follow the song that goes, on one bar line
+{ const u = make({list: [song(1, 120, 80000), next(0), song(3, 118, 90000)]}); u.root.scAutoMixStyle = "eq"; u.begin(1, 0)
+  u.until(s => s.root.scAm.phase === "ready" && s.root.scAm.next); u.root.scAutoMixBars = 8; u.until(s => s.fades.some(f => f[2] === "in"))
+  assert.deepEqual([u.fades.find(f => f[2] === "out")[7], u.fades.find(f => f[2] === "in")[7]], [[at(74200), 44100], [at(200 + 8 * 60000 / 124), 44100]]) }
+// Fade, a song that cannot be in time, in time off: no places, the plain fade
+for (const [opts, more] of [[{}, u => { u.root.scAutoMixStyle = "fade" }], [{wild: true}], [{range: 1}], [{}, u => { u.root.scAutoMixSync = false }]]) {
+  const u = make({range: opts.range || 8, list: [song(1, 120, 80000), song(2, 124, 75000, {wild: opts.wild}), song(3, 118, 90000)]}); u.root.scAutoMixStyle = "eq"; if (more) more(u); u.begin(1, 0)
+  u.until(s => s.fades.some(f => f[2] === "in")); assert.deepEqual(u.fades.filter(f => f[2] === "in" || f[2] === "out").map(f => f[7]), [[], []])
+}
+""")
+
     def test_wild_grid_and_a_tempo_out_of_reach_are_plain_fades(self):
         self.sim("""
 for (const [b, sync, why] of [[song(2, 124, 75000, {wild: true}), true, "new-grid"], [song(2, 150, 75000), true, "range"], [song(2, 124, 75000), false, "off"], [song(2, 124, 75000, {unknown: true}), true, "new-unknown"]]) {
@@ -517,7 +587,7 @@ const s = u.speeds; assert.ok(s.length > 300)
 for (let i = 1; i < s.length; i++) assert.ok(Math.abs(s[i][2] - s[i - 1][2]) * 16 < 0.05, "a step of " + Math.abs(s[i][2] - s[i - 1][2]) * 16 + " %")
 assert.ok(s[s.length - 1][0] - s[0][0] > 31000 && s[s.length - 1][0] - s[0][0] < 33000, "16 bars at 120")
 // a hand on the pitch fader takes the tempo
-for (const bars of [4, 8, 16]) for (const own of [126, 113]) { // the DJ's choice, for two songs that are far apart: so many bars of the song that is heard
+for (const bars of [2, 4, 8, 16]) for (const own of [126, 113]) { // the DJ's choice, for two songs that are far apart: so many bars of the song that is heard
   const y = make({list: [song(1, 120, 80000), song(2, own, 200000), song(3, 118, 90000)]}); y.root.scAutoMixReturnBars = bars; y.begin(1, 0)
   y.until(x => x.root.scAm.glide && x.root.scAm.glide.from >= 0); y.speeds = []
   const at = y.starts[0][1]; let beats = 0, was = y.now, tempo = y.bpm(at)
@@ -530,6 +600,54 @@ assert.equal(v.deck[e].speed, 0.7); assert.equal(v.root.scAm.glide, null)
 // not wanted: the tempo of the transition stays
 const w = make({list}); w.root.scAutoMixReturn = false; w.begin(1, 0); w.until(x => x.starts.length === 1); w.run(40000)
 assert.ok(Math.abs(w.bpm(w.starts[0][1]) - 120) < 0.01)
+""")
+
+    def test_a_way_back_that_does_not_end_leaves_no_tempo_behind(self):
+        # #578, since r8: a deck that was emptied, or got another song, on the way back kept the in-between tempo, and the next song loaded by hand played
+        # that far off (84.9 for 90 BPM in the real Engine, `back` after `tempo`).
+        self.sim("""
+const list = [song(1, 120, 80000), song(2, 126, 200000), song(3, 118, 90000)], other = song(77, 100, 300000)
+const midway = (more) => { const u = make({decks: 2, list, others: [other]}); if (more) more(u); u.begin(1, 0)
+  u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(5000); const d = u.starts[0][1], D = u.deck[d]; return [u, d, D, D.speed] }
+const after = (u, what) => { what(); u.run(600) }
+let [u, d, D, at] = midway(); assert.ok(Math.abs(at - 0.5) > 0.02, "on its way: " + at)
+after(u, () => { D.song = null }); assert.equal(D.speed, 0.5, "emptied while it played")
+;[u, d, D, at] = midway(); after(u, () => { D.plays = false }); assert.equal(D.speed, at, "paused: the song is there, nothing moves")
+after(u, () => { D.song = null }); assert.equal(D.speed, 0.5, "stopped, then emptied")
+;[u, d, D, at] = midway(); after(u, () => { D.plays = false }); after(u, () => { D.song = other; D.pos = 0 }); assert.equal(D.speed, 0.5, "another song")
+after(u, () => { D.plays = true }); assert.equal(u.bpm(d), 100, "at its own tempo")
+// the deck had a pitch of its own before the transition: that one is there again
+;[u, d, D, at] = midway(x => { x.deck[2].speed = x.deck[2].hand = 0.5625 }); after(u, () => { D.plays = false }); after(u, () => { D.song = null })
+assert.equal(D.speed, 0.5625)
+// the DJ's hand meanwhile: the pitch fader, or the tempo itself. Theirs stays
+for (const [what, hand] of [["the fader", D => { D.hand = 0.62 }], ["the fader, taking effect", D => { D.hand = D.speed = 0.7 }], ["the tempo", D => { D.speed = 0.31 }]]) {
+  ;[u, d, D, at] = midway(); after(u, () => { D.plays = false }); hand(D); u.run(300); const theirs = D.speed; after(u, () => { D.song = null })
+  assert.equal(D.speed, theirs, what)
+}
+// SYNC that the DJ lights on the way has the tempo from then on
+;[u, d, D, at] = midway(); Object.assign(u.deck[3 - d], {song: list[2], plays: true, master: true}); D.sync = "BeatOrBarSync"; D.master = false; u.run(600); const held = D.speed
+assert.equal(u.root.scAm.glide, null); after(u, () => { D.song = null }); assert.equal(D.speed, held, "a follower of SYNC")
+// a song that plays there at once, as Continue does it: no jump, the way goes on to where the tempo stood
+;[u, d, D, at] = midway(); u.speeds = []; D.song = other; D.pos = 0; u.run(600); assert.ok(u.speeds.length && Math.abs(u.speeds[0][2] - at) < 0.002, "no jump: " + u.speeds[0] + " from " + at)
+u.until(s => !s.root.scAm.glide); assert.equal(D.speed, 0.5)
+for (let i = 1; i < u.speeds.length; i++) assert.ok(Math.abs(u.speeds[i][2] - u.speeds[i - 1][2]) * 16 < 0.1, "a step of " + Math.abs(u.speeds[i][2] - u.speeds[i - 1][2]) * 16 + " %")
+// a way back that has ended leaves nothing in mind, and a deck under a control record is left alone
+;[u, d, D, at] = midway(); u.until(s => !s.root.scAm.glide); assert.deepEqual(Object.keys(u.root.scAm.ways), [])
+;[u, d, D, at] = midway(); after(u, () => { D.plays = false }); u.root.scDvsOn = [false, d === 1, d === 2, false, false]; const n = u.speeds.length; after(u, () => { D.song = null }); assert.equal(u.speeds.length, n)
+""")
+
+    def test_back_to_own_bpm_on_auto_takes_as_long_as_it_is_far(self):
+        # #578: 4 bars for each BPM of difference, never fewer than 8 and never more than 64.
+        self.sim("""
+for (const [own, range, bars] of [[120.5, 8, 8], [122, 8, 8], [123, 8, 12], [126, 8, 24], [113, 8, 28], [150, 50, 64], [97, 50, 64]]) {
+  const u = make({range, list: [song(1, 120, 200000), song(2, own, 400000), song(3, 118, 90000)]}); u.root.scAutoMixReturnBars = u.root.scAmBackBars("auto"); u.begin(1, 0)
+  u.until(x => x.root.scAm.glide && x.root.scAm.glide.from >= 0); const at = u.starts[0][1]; let beats = 0, was = u.now, tempo = u.bpm(at)
+  assert.ok(Math.abs(tempo - 120) < 0.01, own + " comes in at 120, not " + tempo)
+  u.until(x => { beats += (x.now - was) * (tempo + x.bpm(at)) / 2 / 60000; was = x.now; tempo = x.bpm(at); return !x.root.scAm.glide })
+  assert.ok(Math.abs(beats / 4 - bars) < bars * 0.01 + 0.06, own + ": " + bars + " bars were " + beats / 4); assert.equal(u.deck[at].speed, 0.5)
+}
+const r = make({list: []}).root
+assert.deepEqual(["auto", "2", 4, "8", "16", "3", "", undefined, "Auto", 0].map(v => r.scAmBackBars(v)), [0, 2, 4, 8, 16, 16, 16, 16, 16, 16])
 """)
 
     def test_a_sync_the_dj_has_lit_stays_lit_and_the_tempo_goes_back_all_the_same(self):
@@ -682,11 +800,11 @@ root.scAmKeepSpeed = 2; scRestoreBpmOnUnsync = false; scUnsyncRestoreBpm(2); ass
         for name in ("EngineX_Continue", "EngineX_AutoMixHint"):
             self.assertEqual(page.count('"%s"' % name), 1)
         for text, shown in (("Auto Mix in Time", "root.scContinueMode === 2"), ("Auto Mix Length", "root.scContinueMode === 2"),
-                            ("Back to Own BPM", "root.scContinueMode === 2 && root.scAutoMixSync")):
+                            ("Auto Mix Style", "root.scContinueMode === 2 && root.scAutoMixSync"), ("Back to Own BPM", "root.scContinueMode === 2 && root.scAutoMixSync")):
             row = page[page.index('text: "%s"' % text):]
             self.assertEqual(re.search(r"visible: (.*)", row).group(1), shown, text)
         words = {ln.split("\t")[0]: ln.rstrip("\n").split("\t") for ln in (HERE.parent / "ui-mod/i18n.tsv").read_text(encoding="utf-8").splitlines()}
-        for text in ["Continue", "Auto Mix", "Off", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "Auto Mix in Time", "Auto Mix Length", "Back to Own BPM"] + \
+        for text in ["Continue", "Auto Mix", "Off", "Auto", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "Auto Mix in Time", "Auto Mix Length", "Auto Mix Style", "Fade", "EQ", "Back to Own BPM"] + \
                 re.findall(r'"((?:Automix DJ|The next song)[^"]+)"', page):
             self.assertEqual(len([w for w in words.get(text, []) if w]), 4, text)
 

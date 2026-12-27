@@ -1,5 +1,5 @@
 	// Auto Mix (#578): a second choice beside the official Continue, off by default. With Continue alone the next song of the list starts on the same
-	// deck when the last one has ended. With Auto Mix it comes in on a free deck while the last one ends, over 2, 4 or 8 bars, in time with it or not.
+	// deck when the last one has ended. With Auto Mix it comes in on a free deck while the last one ends, over 2, 4, 8 or 16 bars, in time with it or not.
 	//
 	// Continue stays switched on under it and is the safety net: as long as no transition runs, the unit does what it does without us, and whatever is
 	// missing (no free deck, no next song, a stream that does not come, a hook that does not answer) ends there.
@@ -9,16 +9,22 @@
 	// The hook fades by its own clock (auto_mix.h), before Key Lock and before the mixer: no fader, EQ or filter is moved here.
 	//
 	// The DJ always wins. Whatever they touch on one of the two decks or their channels ends the automatic at once: both decks come back to their full
-	// level within a moment, and nothing is stopped.
+	// level within a moment, and nothing is stopped. Two things are for playing over a mix and do not end it: the Sweep FX (their buttons and every knob)
+	// and the crossfader. Auto Mix never moves the crossfader; where the next song cannot be heard because of it, it says so and goes on from there.
 	//
 	// Where to mix, the glide back to the song's own tempo and the watch on the controls are ideas of Automix DJ by Loris Linic (GPL-3.0-or-later), the
 	// Mod for the PRIME GO. While that Mod is on, this stays off.
 	property bool scAutoMix: false
 	property bool scAutoMixKnown: false // stream-sync has said it once since the start
 	property bool scAutoMixSync: true
+	property string scAutoMixStyle: "fade" // or "eq": on the beat the hook mixes by shelves, the basses changing hands in the middle (auto_mix_eq.h)
 	property int scAutoMixBars: 4
 	property bool scAutoMixReturn: true
-	property int scAutoMixReturnBars: 16
+	property int scAutoMixReturnBars: 16 // 0: Auto
+	// The choice as it is written (settings.conf, the status): "auto", 2, 4, 8 or 16 bars; anything else is 16.
+	function scAmBackBars(v) { return String(v) === "auto" ? 0 : [2, 4, 8, 16].indexOf(Number(v)) >= 0 ? Number(v) : 16 }
+	// How long the way back is for a song that plays at bpm and is own by itself. Auto: 4 bars for each BPM between them, never less than 8 nor more than 64.
+	function scAmBackOver(bpm, own) { return scAutoMixReturnBars || Math.max(8, Math.min(64, 4 * Math.abs(bpm - own))) }
 	property bool scAutoMixMod: false // the Mod is on (stream-sync)
 	readonly property bool scAutoMixOn: scAutoMix && !scAutoMixMod && !!scAmContinue && scAmContinue.state && !scOff("stems") // the gain sits in the Stems reader
 	readonly property var scAmContinue: { const p = Planck.getProperty("/Client/Preferences/Profile/Application/AutoPlay"); return p ? p.translator : null }
@@ -114,13 +120,13 @@
 
 	function scAmFresh() {
 		return {phase: "wait", out: 0, into: 0, song: "", plan: null, asked: false, next: null, inTime: false, unfit: "", looks: 0, at: 0, before: "", glide: null,
-			hands: {}, last: {}, coming: null, ours: {}, played: {}, heard: {}, guard: {}, why: "", row: -1, rowAt: 0}
+			hands: {}, last: {}, coming: null, ours: {}, played: {}, heard: {}, guard: {}, ways: {}, why: "", row: -1, rowAt: 0}
 	}
 	function scAmSwitched() {
 		if (scAutoMixOn) return
 		if (scAm.phase === "mix" || scAm.phase === "close") scAmLetGo("off")
 		else if (scAm.phase !== "wait") scAmLeave("off") // Continue goes on from here
-		scAm.glide = null
+		scAm.glide = null; scAm.ways = {}
 		scAmQuick = Object.keys(scAmOwed).length > 0
 	}
 	function scAmProp(d, name) { return root.scTr("/Engine/Deck" + d + "/" + name) || scShadowEmptyObject }
@@ -147,7 +153,7 @@
 	// What only a hand moves on a deck and its channel. Numbers count from three hundredths of their way on: a fader that rests is not quite still.
 	readonly property var scAmHandNames: ["ExternalScratchWheelTouch", "Track/KeyLock", "Track/SlipMode", "Track/LoopEnableState", "SpeedRange", "Track/NudgeForward", "Track/NudgeBackward",
 		"Stems/VocalState", "Stems/BassState", "Stems/DrumsState", "Stems/MelodyState"]
-	readonly property var scAmChannelNames: ["Volume/Level", "Trim/Knob", "Equalizer/EqLow", "Equalizer/EqMid", "Equalizer/EqHigh", "SweepFx/Value",
+	readonly property var scAmChannelNames: ["Volume/Level", "Trim/Knob", "Equalizer/EqLow", "Equalizer/EqMid", "Equalizer/EqHigh",
 		"ChannelStrip/Level0", "ChannelStrip/Level1", "ChannelStrip/Level2"] // the last three: the EQ knobs of a unit whose EQ can stand on the Stems
 	function scAmHand(d) {
 		const v = []
@@ -159,8 +165,6 @@
 		v.push(speed && speed.softValue !== undefined ? speed.softValue : 0) // the fader itself, not the speed that SYNC gives
 		if (!scIsPlayerBoard) {
 			for (const name of scAmChannelNames) { const t = root.scTr("/Engine/Mixer/Channel" + d + "/" + name); v.push(t && typeof t.value === "number" ? t.value : 0) }
-			const x = root.scTr("/Engine/Mixer/CrossfaderPosition")
-			v.push(x && typeof x.value === "number" ? x.value : 0)
 		}
 		return v
 	}
@@ -261,7 +265,7 @@
 	function scAmPitchBack(d) {
 		const s = root.scTr("/Engine/Deck" + d + "/Speed"), mine = scAmPitch[d]
 		if (s && mine && Math.abs(s.value - mine.now) < 0.0005) s.value = mine.was
-		delete scAmPitch[d]
+		delete scAmPitch[d]; delete scAm.ways[d]
 	}
 	function scAmSyncBack() {
 		if (scAmSyncWas < 0) return
@@ -331,6 +335,7 @@
 		const looks = [null, null, null, null, null]
 		for (let d = 1; d <= 4; d++) if (scAmUsable(d) || d === scAm.out || d === scAm.into) looks[d] = scAmLook(d)
 		scAmKeepBook(looks, now)
+		scAmWaysLeft(looks, now)
 		if (scAm.glide) scAmGlide(looks, now)
 		if (scAm.phase === "wait") scAmWait(looks, now)
 		else {
@@ -467,7 +472,13 @@
 		if (left === null) { scAmLeave("too late"); return }
 		scAm.soon = left < scAmArmMs + 1000
 		if (left > scAmArmMs) return
-		if (!scAmOpen(scAm.into)) { scAmWhyTell(scAmWhyClosed(scAm.into), scAm.into); scAmLeave("the channel is shut"); return }
+		if (!scAmOpen(scAm.into)) {
+			const kind = scAmWhyClosed(scAm.into)
+			scAmWhyTell(kind, scAm.into)
+			// A crossfader is not fought: the song stays where it is, and the mix goes on when the crossfader has been moved over, or ends with the time.
+			if (kind !== "crossfader") scAmLeave("the channel is shut")
+			return
+		}
 		scAm.unfit = scAmUnfit(a, b); scAm.inTime = !scAm.unfit
 		scAm.phase = "armed"; scAm.looks = 0; scAm.taken = false; scAm.set = false; scAm.at = now; scAm.unsync = false
 		scAmFade("d" + scAm.into + "=silent:1:15000", ok => { root.scAm.taken = ok; if (!ok) root.scAmLeave("the hook does not answer") })
@@ -527,14 +538,26 @@
 		// The new song is silent when it starts and SYNC puts it on the beat of the old one, so a look that comes some hundredths late is not heard.
 		const ms = Math.round(Math.max(scAmShortestMs / 2, (scAm.plan.toMs - a.pos) / a.rate))
 		if (scAm.inTime && b.sync !== "BeatOrBarSync") { scAm.inTime = false; scAm.unfit = "not-taken"; scAmSyncBack() }
-		scAm.phase = "mix"; scAm.at = now; scAm.ms = ms; scAm.taken = false
+		scAm.phase = "mix"; scAm.at = now; scAm.ms = ms; scAm.taken = false; scAm.shutAt = 0
 		scAm.hands[1] = scAmHand(scAm.out); scAm.hands[2] = scAmHand(scAm.into)
 		scAm.last = {a: {at: now, pos: a.pos, odd: 0}, b: {at: now, pos: b.pos, odd: 0}, plays: false, syncA: a.sync, syncB: b.sync}
 		scAm.looks = 0
 		const beats = scAm.inTime ? Math.round((a.pos - scAm.plan.fromMs) * a.own / 60000) : 0 // the screen stood still: it comes in so many beats later
 		if (beats > 0) scAmSeek(scAm.into, scAm.next.inMs + beats * 60000 / b.own, b.len)
 		scAmPlay(scAm.into, true)
-		scAmFade("d" + scAm.out + "=out:" + ms + ":8000&d" + scAm.into + "=in:" + ms + (scAm.inTime ? "" : "&apart=1&why=" + scAm.unfit) + "&bpm=" + a.bpm.toFixed(1) + ":" + b.own.toFixed(1), ok => { root.scAm.taken = ok; if (!ok) root.scAmLetGo("the hook does not answer") })
+		const eq = scAmEqPlaces()
+		scAmFade("d" + scAm.out + "=out:" + ms + ":8000" + eq[0] + "&d" + scAm.into + "=in:" + ms + (eq[1] ? ":0" + eq[1] : "") + (scAm.inTime ? "" : "&apart=1&why=" + scAm.unfit) + "&bpm=" + a.bpm.toFixed(1) + ":" + b.own.toFixed(1), ok => { root.scAm.taken = ok; if (!ok) root.scAmLetGo("the hook does not answer") })
+	}
+	// Auto Mix Style "EQ", for two songs on the same beat only: where in each song the basses change hands, as the frame of that song and its frames a
+	// second (:frame:rate). On the bar line in the middle, or so many beats later as the new song is without bass. Else nothing: the plain fade.
+	function scAmEqPlaces() {
+		const p = scAm.plan, n = scAm.next, none = ["", ""]
+		if (scAutoMixStyle !== "eq" || !scAm.inTime || !n || !(p.midMs > 0) || !(p.beatMs > 0) || !(n.inBeatMs > 0)) return none
+		// Both are counted from the plan of the song that goes: the other one may have been asked for when the length was another.
+		const mid = Math.round((p.midMs - p.fromMs) / p.beatMs), late = Math.min(n.bassLate || 0, mid / 2)
+		const at = (d, ms) => { const hz = scAmProp(d, "Track/SampleRate").value; return hz > 0 ? ":" + Math.round(ms * hz / 1000) + ":" + Math.round(hz) : "" }
+		const places = [at(scAm.out, p.midMs + late * p.beatMs), at(scAm.into, n.inMs + (mid + late) * n.inBeatMs)]
+		return places[0] && places[1] ? places : none
 	}
 	// The song is somewhere else than it would have played on to. A screen that stood still for a moment sees an old place once, and the right one with the
 	// next look; what a hand has moved stays moved.
@@ -556,6 +579,10 @@
 		if (!w.plays || gone < 700 || scAm.looks <= 10) { w.b.pos = b.pos; w.b.at = now } // SYNC puts it on the beat when it starts
 		else if (scAmJumped(w.b, b, now)) return scAmLetGo("a jump on the new deck")
 		w.plays = b.plays
+		// The DJ plays with the crossfader and it goes on. Where the new song has been out of hearing for a while, one line says so.
+		if (scAmWhyClosed(scAm.into) !== "crossfader") scAm.shutAt = 0
+		else if (!scAm.shutAt) scAm.shutAt = now
+		else if (now - scAm.shutAt > 2000) scAmWhyTell("crossfader", scAm.into)
 		if (gone < scAm.ms + 40 && a.pos < scAm.plan.toMs + 60) return
 		scAm.phase = "close"; scAm.at = now
 		scAm.heard[scAm.out].ownUntil = now + 2000 // our own stop, and its pitch put back, are no hand: the deck is free for the next song at once
@@ -574,7 +601,33 @@
 		if (scAmPitch[d] && speed) scAmPitch[d].now = speed.value
 		if (scAm.unsync) { scAmKeepSpeed = d; scAm.unsync = false; scPress("/Engine/Deck" + d + "/UnSync") }
 		scAmOver("")
-		if (inTime && scAutoMixReturn) scAm.glide = {deck: d, song: b.song, at: now + 1000, ms: scAutoMixReturnBars * 4 * 60000 / Math.max(60, (b.bpm + (b.own || b.bpm)) / 2), from: -1, wrote: -1} // the tempo moves evenly: its middle counts the bars
+		if (inTime && scAutoMixReturn && speed) {
+			scAm.glide = scAmWayBack(d, b, now + 1000, 0.5)
+			scAm.ways[d] = {song: b.song, to: scAmPitch[d] ? scAmPitch[d].was : 0.5, now: speed.value, hand: speed.softValue}
+		}
+	}
+	// The way of a deck's tempo from where it is to `to`, over the chosen bars of the song there. It moves evenly: its middle counts the bars.
+	function scAmWayBack(d, b, at, to) {
+		const own = b.own || b.bpm
+		return {deck: d, song: b.song, to: to, at: at, ms: scAmBackOver(b.bpm, own) * 4 * 60000 / Math.max(60, (b.bpm + own) / 2), from: -1, wrote: -1}
+	}
+	// A way back that has not come to its end is kept in mind for its deck, also after a pause or a transition that was taken over: {song: whose it is,
+	// to: where the deck's tempo stood before the transition, now: what we have left there, hand: where the pitch fader stood}. When that song is gone or
+	// another one is there, the tempo goes to where it stood, or the next song would come in as far off as the way back was from its end.
+	function scAmWaysLeft(looks, now) {
+		for (const d in scAm.ways) {
+			const w = scAm.ways[d], b = looks[d], speed = root.scTr("/Engine/Deck" + d + "/Speed")
+			if (b && (b.loading || b.song === w.song)) continue
+			delete scAm.ways[d]
+			// Not ours to set: a copy, a record or a player on Line by now; or a hand has been on the tempo since our last step.
+			if (!b || !speed || scDvsOn[d] || Math.abs(speed.value - w.now) > 0.002 || Math.abs(speed.softValue - w.hand) > 0.03 && speed.softValue !== speed.value) continue
+			delete scAmPitch[d]
+			if (!b.plays) speed.value = w.to
+			else { // the next song has started already, as Continue does it: no jump, the way goes on
+				scAm.glide = scAmWayBack(Number(d), b, now, w.to)
+				scAm.ways[d] = {song: b.song, to: w.to, now: speed.value, hand: speed.softValue}
+			}
+		}
 	}
 	function scAmLetGo(why) {
 		scAmFull([scAm.out, scAm.into])
@@ -585,21 +638,24 @@
 		scAm.glide = null; scAm.unsync = false
 		scAmOver(why)
 	}
-	// Back to the song's own tempo over 4, 8 or 16 bars, in steps nobody hears. Ends where a hand takes the tempo.
+	// Back to the song's own tempo over 2 to 64 bars, in steps nobody hears. Ends where a hand takes the tempo.
 	function scAmGlide(looks, now) {
 		const g = scAm.glide, b = looks[g.deck], speed = root.scTr("/Engine/Deck" + g.deck + "/Speed")
-		if (!b || !speed || b.song !== g.song || !b.plays) { scAm.glide = null; return }
+		if (!b || !speed || b.song !== g.song || !b.plays) { scAm.glide = null; return } // scAm.ways keeps it in mind
 		if (now < g.at) return
 		// SYNC that the DJ has lit stays lit (#590). The deck that leads has a tempo of its own all the same, and who follows it comes along.
 		const bound = b.sync !== "Off" && !scAmProp(g.deck, "DeckIsMaster").state
+		const w = scAm.ways[g.deck]
 		if (g.from < 0) {
-			if (bound) { if (now - g.at > 3000) scAm.glide = null; return }
+			if (bound) { if (now - g.at > 3000) { scAm.glide = null; delete scAm.ways[g.deck] } return } // SYNC has the tempo: it is the DJ's
 			g.from = g.wrote = speed.value; g.hand = speed.softValue; g.at = now
+			if (w) { w.now = g.wrote; w.hand = g.hand }
 			return
 		}
-		if (bound || Math.abs(speed.value - g.wrote) > 0.002 || Math.abs(speed.softValue - g.hand) > 0.03 && speed.softValue !== speed.value) { scAm.glide = null; return }
+		if (bound || Math.abs(speed.value - g.wrote) > 0.002 || Math.abs(speed.softValue - g.hand) > 0.03 && speed.softValue !== speed.value) { scAm.glide = null; delete scAm.ways[g.deck]; return }
 		const k = Math.min(1, (now - g.at) / g.ms)
-		g.wrote = speed.value = k >= 1 ? 0.5 : g.from + (0.5 - g.from) * k
+		g.wrote = speed.value = k >= 1 ? g.to : g.from + (g.to - g.from) * k
 		if (scAmPitch[g.deck]) scAmPitch[g.deck].now = g.wrote
-		if (k >= 1) scAm.glide = null
+		if (w) w.now = g.wrote
+		if (k >= 1) { scAm.glide = null; delete scAm.ways[g.deck] }
 	}

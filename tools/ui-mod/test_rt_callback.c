@@ -520,9 +520,11 @@ static struct sc_am_feed rt_am_feed;
 static void rt_live_deck(int frames) {
     static unsigned blocks;
     static double at;
-    if (blocks % 40 == 0) /* #578: Auto Mix fades every deck in and out all the time */
-        for (unsigned d = 0; d < SC_AM_DECKS; d++)
+    if (blocks % 40 == 0) /* #578: Auto Mix fades every deck in and out all the time, every other time by its EQ */
+        for (unsigned d = 0; d < SC_AM_DECKS; d++) {
             rt_am_feed.want[d] = (struct sc_am_want){.seq = 2, .serial = blocks / 40 + 1, .kind = 1 + (blocks / 40 + d) % 3, .ms = 150, .keep_ms = 60, .apart = d % 2, .posted_ns = UINT64_MAX};
+            rt_am_feed.eq[d] = (struct sc_am_eq_want){.serial = blocks / 40 + 1, .rate = (blocks / 40) & 1 ? 44100 : 0, .swap = (uint32_t)at + 4000};
+        }
     if (blocks++ & 1 || frames == MAX_FRAMES) {
 #if defined(__aarch64__)
         assert(hook_ls_stem_read(ls_rt_sas, pair, 2u, 0, (uint32_t)frames) == 1);
