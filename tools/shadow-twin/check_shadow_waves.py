@@ -165,6 +165,13 @@ def shot(side: str, out: Path) -> None:
         time.sleep(0.05)
 
 
+def lane_drawn(side: str, out: Path, n: int) -> bool:
+    """A waveform is on the lane: something in the middle of most of its columns (beat lines and a line of text are not that)."""
+    out.unlink(missing_ok=True)
+    shot(side, out)
+    return out.is_file() and float((np.asarray(Image.open(out).crop(lane_box(n)))[36:60].max(axis=(0, 2)) > 60).mean()) > 0.4
+
+
 def lane_difference(label: str, keep: Path, n: int = 1) -> float:
     """How far the two screens' lanes of Deck 1 are apart, mean of 255 (check_shadow_cover.py: an empty lane beside a drawn one has 20 to 50)."""
     x, y = (np.asarray(Image.open(keep / f"{label}-{s}.png").crop(lane_box(n))).astype(int) for s in "AB")
@@ -229,7 +236,8 @@ def b_drew(log: Path, seen: int) -> tuple[str, int]:
 
 def rows_case(names: list[str], args, keep: Path) -> list[str]:
     """names: form[:ext[:seconds]]. A song of each on the source unit, whose row loses its peaks as the form says ("kept": not at all;
-    "stick": from a rekordbox stick), then loaded there once more, as after a restart, with the other unit showing it."""
+    "stick": from a rekordbox stick; "nodetail": from a stick without the detail waveform, so that the source calculates with the row's
+    guessed peaks), then loaded there once more, as after a restart, with the other unit showing it."""
     src, dst, n = ("B", "A", 2) if args.reverse else ("A", "B", 1)
     folder = twin.WORK / src / "data/music"
     folder.mkdir(parents=True, exist_ok=True)
@@ -237,8 +245,8 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
     for name in names:
         form, ext, secs = (name.split(":") + ["", ""])[:3]
         songs[name] = (form, ext or "wav", int(secs or args.seconds))
-    stick = [name for name, (form, _, _) in songs.items() if form == "stick"]
-    files = {name: make_pop(f"{form}{i}", folder, secs, ext) for i, (name, (form, ext, secs)) in enumerate(songs.items()) if form != "stick"}
+    stick = [name for name, (form, _, _) in songs.items() if form in ("stick", "nodetail")]
+    files = {name: make_pop(f"{form}{i}", folder, secs, ext) for i, (name, (form, ext, secs)) in enumerate(songs.items()) if name not in stick}
     stop(dst)  # it never sees the songs while their rows are as the source's first load made them
     for f in files.values():
         load_file(f, src, n)
@@ -261,7 +269,8 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
         # Our import guesses Engine's band peaks from these maxima. With these the guess is as far off as on the song of the report:
         # calculated with it, the bass comes out at about 0.55 of rekordbox's picture, the mids 1.8 and the highs 3 times as tall.
         rb_stick.PWV7_SCALE = (138, 32, 18)
-        plug_specs([rb_stick.Spec("rows-stick", "mp3", ROW_SONG[3], float(songs[stick[0]][2]), ROW_SONG[4] * 1000, title="rows-stick")])
+        anlz = ("DAT",) if songs[stick[0]][0] == "nodetail" else ("DAT", "EXT", "2EX")
+        plug_specs([rb_stick.Spec("rows-stick", "mp3", ROW_SONG[3], float(songs[stick[0]][2]), ROW_SONG[4] * 1000, title="rows-stick", anlz=anlz)])
         files[stick[0]], asks[stick[0]] = "rows-stick.mp3", lambda: load_row("rows-stick")
         stop("A")
     for side in "AB":
@@ -292,10 +301,15 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
             asks[name]()
             # the receiver's copy has the song's name, not the file's
             new = lambda side: [x for x in waves(side) if x["n"] not in seen[side] and (side == dst or x["name"].lower().endswith(f.lower()))]
-            wait(lambda: (d := deck(src, n)) and d["file"].endswith(f) and d["loaded"], 60, f"{label}: {src} has it")
-            time.sleep(1.2)  # the source is still calculating: what the other unit's lane shows meanwhile
-            if not new(dst):
-                shot(dst, keep / f"{i}-{dst}-waiting.png")
+            first = None
+            if args.first:  # when the other unit's lane first shows a waveform, whoever drew it
+                wait(lambda: lane_drawn(dst, keep / f"{i}-{dst}-first.png", n), 90, f"{label}: anything on {dst}'s lane")
+                first = int(time.time() * 1000) - wall
+            else:
+                wait(lambda: (d := deck(src, n)) and d["file"].endswith(f) and d["loaded"], 60, f"{label}: {src} has it")
+                time.sleep(1.2)  # the source is still calculating: what the other unit's lane shows meanwhile
+                if not new(dst):
+                    shot(dst, keep / f"{i}-{dst}-waiting.png")
             wait(lambda: new(src), 120, f"{label}: {src}'s waveform")
             t_a = time.monotonic() - t0
             wait(lambda: (d := deck(dst, n)) and d["ready"] and d["loaded"] and d["an"] and not d["loading"] and d["bpm"] and d, 120, f"{label}: {dst} shows it")
@@ -311,9 +325,10 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
             who, lines = b_drew(twin.WORK / dst / "logs/engine.log", lines)
             print(json.dumps({"load": label, "from": src, "A_s": round(t_a, 1), "B_s": round(t_b, 1), "A's job ms": a["ended"] - a["began"],
                               "after the load, ms: A's picture": a["ended"] - wall, "B's job begins": b["began"] - wall, "B's picture": b["ended"] - wall,
-                              "B drew": who, "A knew the peaks": a["known"], "A's peaks": a["peaks"], "B knew": b["known"], "B's peaks": b["peaks"],
+                              "B's lane first drawn": first, "B drew": who, "A knew the peaks": a["known"], "A's peaks": a["peaks"], "B knew": b["known"], "B's peaks": b["peaks"],
                               "row afterwards": stick_row(f) if name in stick else peaks_of(row_of(src, f)[1]), **r}), flush=True)
-            if r["differ"] or r["lanes apart"] > 8:
+            mixed = "," in args.style  # two styles have other blocks: then the band peaks each drew with are what has to agree
+            if (max(abs(x - y) for x, y in zip(a["peaks"], b["peaks"])) > 0.002) if mixed else (r["differ"] or r["lanes apart"] > 8):
                 bad.append(f"{label}: {r['differ']} blocks differ, the lanes {r['lanes apart']} of 255 apart, B's heights beside A's {r.get('B/A low mid high')}")
         except AssertionError as e:
             bad.append(str(e))
@@ -498,6 +513,7 @@ def main() -> int:
     ap.add_argument("--old-tree", default="", help="that release's tree with its hook built (with the recorder)")
     ap.add_argument("--old-suite", default="", help="that release's enginex-suite")
     ap.add_argument("--slow-both", action="store_true", help="--rows: the receiving unit's own calculation takes a unit's time too")
+    ap.add_argument("--first", action="store_true", help="--rows: also measure when the receiving unit's lane first shows a waveform")
     ap.add_argument("--seconds", type=int, default=240, help="--rows: how long the songs are")
     ap.add_argument("--slow", type=int, default=125, help="--rows: milliseconds A's Engine takes for 1,000 blocks of its waveform")
     ap.add_argument("--style", default="", help="Waveform Style of both units (bands, rgb or Engine's index), or A's and B's as 0,1")
