@@ -331,6 +331,10 @@ func TestStemsCarryOverAnAnalysedCopy(t *testing.T) {
 	if string(row.overview) != "its own" {
 		t.Fatalf("overview %q: the copy's analysis was replaced", row.overview)
 	}
+	var on int
+	if err := d.own.QueryRow("SELECT activeOnLoadLoops FROM PerformanceData WHERE trackId=1").Scan(&on); err != nil || on != 2 {
+		t.Fatalf("loops on at a load: %d %v, want the streamed row's 2", on, err)
+	}
 }
 
 func TestStemsCarryLeavesACopyWithCuesOfItsOwn(t *testing.T) {

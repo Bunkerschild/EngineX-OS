@@ -584,8 +584,8 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 			return "", "", err
 		}
 		set := []string{"quickCues=" + sqlBlob(blob)}
-		if loopBlob != nil {
-			set = append(set, "loops="+sqlBlob(loopBlob))
+		if loopBlob != nil { // and which of them are on at a load
+			set = append(set, "loops="+sqlBlob(loopBlob), "activeOnLoadLoops="+sqlNumber(source.activeLoops))
 		}
 		regrid := false
 		if theirs, err := decodeBeatData(c.beat); err == nil && grid.corrected() && !theirs.corrected() {
