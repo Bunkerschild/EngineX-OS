@@ -26501,7 +26501,7 @@ def edits(dev: bool):
         if (!(collectionModel.data(index, role.IsStreamingTrack) || collectionModel.data(index, role.ProviderName))) return ""
         const track = collectionModel.data(index, role.TrackId)
         const uri = track > 0 ? root.scOfficialUri(track) : ""
-        return /^streaming:\/\/(?!dropbox\/|eaas\/)/i.test(uri) ? uri : ""
+        return /^streaming:\\/\\/(?!dropbox\\/|eaas\\/)/i.test(uri) ? uri : ""
     }
 
     function scStemsStreamAsk() {
