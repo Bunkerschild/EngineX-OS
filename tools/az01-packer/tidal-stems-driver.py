@@ -846,6 +846,38 @@ def delete_on_screen(service, list_title, name, other):
     stemmed_after_load(name, 0, name)
     back_to_list()
     another_song_on_the_deck(service, list_title, name)
+    stems_list_swipe(service, list_title, name, other)
+
+
+def stems_list_swipe(service, list_title, name, other):
+    """The service's own Stems list: Delete Stems stands to the right of a stemmed row, and does what the held screen's button does."""
+    open_service(service)
+    if not check(open_list("Stems", name), "delete: %s's own Stems list opens" % service):
+        return
+    check(until(lambda: marked(name), bool, 60), "delete: %s: its row there has the icon" % name)
+    path = js("root.scStreamingLists ? String(root.scStreamingLists.currentListPath).split('\\u0001') : null")
+    files, lists = stems_files(), stems_lists()
+    labels = swipe(name, 96)
+    shot("%s-swipe-%s" % (a.board, service))
+    if not check(bool(labels) and labels[-1] == "Delete Stems" and "Stems" not in labels, "delete: %s: swiped right, the row offers Delete Stems" % name, [labels, path]):
+        js("close(%s)" % quote(name))
+        return
+    js("tap(find(o => o.text === 'Delete Stems' && 'font' in o && shown(o), row(%s))[0])" % quote(name))
+    check(said("Delete the Stems of this track?"), "delete: %s: the swipe asks first" % name, on_screen()[-6:])
+    check(answer("Delete Stems"), "delete: %s: and the answer is yes" % name)
+    gone = until(stems_files, lambda f: len(f) == len(files) - 1, 40)
+    now = until(stems_lists, lambda v: not any(t == name for _, t in v), 30)
+    check(len(gone) == len(files) - 1 and not any(t == name for _, t in now), "delete: %s: the swipe's delete removes the Stems and the list's entry" % name,
+          [files, gone, lists, now])
+    clear()
+    # The playlist the song stands in offers no such thing on a swipe.
+    open_list(list_title, name)
+    labels = swipe(name, 96)
+    check("Delete Stems" not in labels, "delete: %s: in a playlist the swipe is as before" % name, labels)
+    js("close(%s)" % quote(name))
+    another_song_on_the_deck(service, list_title, name)
+    rendered(name + " (made once more)", stems(name))
+    check(until(lambda: marked(name), bool, 60), "delete: %s: made once more, the icon is back" % name)
 
 
 def console(path, body=None):
