@@ -94,8 +94,9 @@ def pop(rate: int, bpm: float, first: float, seconds: int, seed: int) -> np.ndar
     return np.clip(0.30 * bass + 0.07 * voice + 0.75 * snare + 0.45 * hats, -0.98, 0.98).astype("<f4")
 
 
-def make_pop(name: str, folder: Path, seconds: int) -> str:
-    ext, args, rate, bpm, first = ROW_SONG
+def make_pop(name: str, folder: Path, seconds: int, kind: str = "wav") -> str:
+    _, _, rate, bpm, first = ROW_SONG
+    ext, args = rb_stick.CODECS[kind]
     f = folder / f"rows-{name}.{ext}"
     pcm = pop(rate, bpm, first, seconds, len(name))
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(rate), "-ac", "1", "-i", "-", "-ac", "2", *args, "-metadata", f"title=Pop {name}", str(f)],
@@ -142,6 +143,15 @@ def strip_peaks(side: str, file: str, form: str) -> None:
         db.execute("UPDATE PerformanceData SET trackData = ? WHERE trackId = ?", (blob, tid))
 
 
+def unload(side: str, n: int) -> None:
+    ev(side, f"root.rtTr('/Engine/Deck{n}/Unload').state=true; root.rtTr('/Engine/Deck{n}/Track/Unload').state=true; 'out'")
+
+
+def lane_box(n: int) -> tuple[int, int, int, int]:
+    """The lane of deck n (1 or 2) of the four."""
+    return (40, 492 + 98 * (n - 1), 1268, 588 + 98 * (n - 1))
+
+
 def shot(side: str, out: Path) -> None:
     """The lane of Deck 1 as the screen has it."""
     f = twin.WORK / side / "tmp/rows.png"
@@ -155,16 +165,17 @@ def shot(side: str, out: Path) -> None:
         time.sleep(0.05)
 
 
-def lane_difference(label: str, keep: Path) -> float:
+def lane_difference(label: str, keep: Path, n: int = 1) -> float:
     """How far the two screens' lanes of Deck 1 are apart, mean of 255 (check_shadow_cover.py: an empty lane beside a drawn one has 20 to 50)."""
-    x, y = (np.asarray(Image.open(keep / f"{label}-{s}.png").crop((40, 492, 1268, 588))).astype(int) for s in "AB")
+    x, y = (np.asarray(Image.open(keep / f"{label}-{s}.png").crop(lane_box(n))).astype(int) for s in "AB")
     return round(float(np.abs(x - y).mean()), 2)
 
 
-def both_lanes(label: str, keep: Path) -> None:
+def both_lanes(label: str, keep: Path, n: int = 1) -> None:
     for s in "AB":
         shot(s, keep / f"{label}-{s}.png")
-    lanes = [Image.open(keep / f"{label}-{s}.png").crop((0, 440, 1280, 640)) for s in "AB" if (keep / f"{label}-{s}.png").is_file()]
+    top = lane_box(n)[1] - 52
+    lanes = [Image.open(keep / f"{label}-{s}.png").crop((0, top, 1280, top + 200)) for s in "AB" if (keep / f"{label}-{s}.png").is_file()]
     if len(lanes) == 2:
         both = Image.new("RGB", (1280, 404), (255, 255, 255))
         for i, im in enumerate(lanes):
@@ -184,91 +195,132 @@ def compare(a: dict, b: dict) -> dict:
 
 
 def set_style(style: str) -> None:
-    for side in "AB":
-        ev(side, f"root.rtTr('/Client/Preferences/Profile/Application/WaveformStyle').index={int(style == 'rgb')}; 'style'")
+    """One Waveform Style for both units, or "A,B": each its index in Engine's list."""
+    each = style.split(",") * 2
+    for side, one_style in zip("AB", each[:2] if "," in style else [each[0]] * 2):
+        index = {"bands": 0, "rgb": 1}.get(one_style, one_style)
+        ev(side, f"root.rtTr('/Client/Preferences/Profile/Application/WaveformStyle').index={int(index)}; 'style'")
 
 
-def rows_case(names: list[str], seconds: int, slow: int, style: str, keep: Path) -> list[str]:
-    folder = twin.WORK / "A/data/music"
-    stick = "stick" in names
-    names = [n for n in names if n != "stick"]
-    files = {n: make_pop(n, folder, seconds) for n in names}
-    stop("B")  # B never sees the songs while their rows have peaks
-    for n, f in files.items():
-        load_file(f)
-        wait(lambda: (d := deck("A")) and d["file"].endswith(f) and d["loaded"] and d["an"] and not d["loading"] and d["bpm"], 180, f"{f}: A analysed")
+def start_side(side: str, args, extra: str) -> None:
+    """The unit's Engine and service: this tree's, or for a side of --old those of an earlier release."""
+    if side not in args.old:
+        clo.start_side_custom(side, twin.REPO, extra_args=extra)
+        return
+    suite, kept = twin.WORK / "bin/enginex-suite", twin.WORK / "bin/enginex-suite.new"
+    shutil.copy2(suite, kept)
+    try:
+        shutil.copy2(args.old_suite, suite)
+        clo.start_side_custom(side, Path(args.old_tree), extra_args=extra)
+    finally:
+        os.replace(kept, suite)
+
+
+def b_drew(log: Path, seen: int) -> tuple[str, int]:
+    """Whose picture the receiving Engine's job drew, from the hook's lines after the first `seen`."""
+    lines = [x for x in log.read_text(errors="replace").splitlines() if "waveform of a shadow copy" in x]
+    if len(lines) <= seen:
+        return "no line", len(lines)
+    last = lines[-1]
+    if ": 0 of " in last:
+        return "its own calculation", len(lines)
+    return ("the source's blocks" if "the source's waveform" in last else "rekordbox's"), len(lines)
+
+
+def rows_case(names: list[str], args, keep: Path) -> list[str]:
+    """names: form[:ext[:seconds]]. A song of each on the source unit, whose row loses its peaks as the form says ("kept": not at all;
+    "stick": from a rekordbox stick), then loaded there once more, as after a restart, with the other unit showing it."""
+    src, dst, n = ("B", "A", 2) if args.reverse else ("A", "B", 1)
+    folder = twin.WORK / src / "data/music"
+    folder.mkdir(parents=True, exist_ok=True)
+    songs = {}
+    for name in names:
+        form, ext, secs = (name.split(":") + ["", ""])[:3]
+        songs[name] = (form, ext or "wav", int(secs or args.seconds))
+    stick = [name for name, (form, _, _) in songs.items() if form == "stick"]
+    files = {name: make_pop(f"{form}{i}", folder, secs, ext) for i, (name, (form, ext, secs)) in enumerate(songs.items()) if form != "stick"}
+    stop(dst)  # it never sees the songs while their rows are as the source's first load made them
+    for f in files.values():
+        load_file(f, src, n)
+        wait(lambda: (d := deck(src, n)) and d["file"].endswith(f) and d["loaded"] and d["an"] and not d["loading"] and d["bpm"], 240, f"{f}: analysed on {src}")
         time.sleep(2)
-        ev("A", "root.rtTr('/Engine/Deck1/Unload').state=true; root.rtTr('/Engine/Deck1/Track/Unload').state=true; 'out'")
+        unload(src, n)
         time.sleep(1.5)
     time.sleep(2)
-    stop("A")
-    for n, f in files.items():
-        print(json.dumps({"row": n, "before": peaks_of(row_of("A", f)[1])}), flush=True)
-        strip_peaks("A", f, n)
-    (twin.WORK / "A/tmp/wave-slow").write_text(f"{slow}\n")
-    asks = {n: (lambda f=f: load_file(f)) for n, f in files.items()}
+    stop(src)
+    for name, f in files.items():
+        form = songs[name][0]
+        print(json.dumps({"row": name, "before": peaks_of(row_of(src, f)[1])}), flush=True)
+        if form != "kept":
+            strip_peaks(src, f, form)
+    for side in "AB":  # a unit's time for the job: the source's, and with --slow-both the receiver's own calculation
+        (twin.WORK / side / "tmp/wave-slow").write_text(f"{args.slow if side == src or args.slow_both else 0}\n")
+    asks = {name: (lambda f=f: load_file(f, src, n)) for name, f in files.items()}
     if stick:
         rb_stick.synth = lambda secs, bpm, first_ms, seed=1: pop(rb_stick.RATE, bpm, first_ms / 1000, int(secs), seed)
         # Our import guesses Engine's band peaks from these maxima. With these the guess is as far off as on the song of the report:
         # calculated with it, the bass comes out at about 0.55 of rekordbox's picture, the mids 1.8 and the highs 3 times as tall.
         rb_stick.PWV7_SCALE = (138, 32, 18)
-        plug_specs([rb_stick.Spec("rows-stick", "mp3", ROW_SONG[3], float(seconds), ROW_SONG[4] * 1000, title="rows-stick")])
-        files["stick"], asks["stick"] = "rows-stick.mp3", lambda: load_row("rows-stick")
+        plug_specs([rb_stick.Spec("rows-stick", "mp3", ROW_SONG[3], float(songs[stick[0]][2]), ROW_SONG[4] * 1000, title="rows-stick")])
+        files[stick[0]], asks[stick[0]] = "rows-stick.mp3", lambda: load_row("rows-stick")
         stop("A")
-    for s in "AB":
-        shutil.rmtree(twin.WORK / s / "tmp/waves", ignore_errors=True)
+    for side in "AB":
+        shutil.rmtree(twin.WORK / side / "tmp/waves", ignore_errors=True)
         # as after the units were switched off: what the source's Engine drew a moment ago is gone, a real first load has nothing there
-        for f in (twin.WORK / s / "run/enginex/waves").glob("*.wave"):
+        for f in (twin.WORK / side / "run/enginex/waves").glob("*.wave"):
             f.unlink()
-        clo.start_side_custom(s, twin.REPO, extra_args=f"-extraDriveDir=/media/{VOLUME}" if stick and s == "A" else "")
-    for s in "AB":
-        clo.wait_ui_pack_ready(s)
+        start_side(side, args, f"-extraDriveDir=/media/{VOLUME}" if stick and side == "A" else "")
+    for side in "AB":
+        clo.wait_ui_pack_ready(side)
     if stick:
         # On real units a drive's name on the network ends in its socket ("NAME (USB 2)") and releases up to 5.4.0.5-r10 answer every question
         # for a file by that name with 404: rekordbox's waveform does not come over Engine Link. The twin's names have no socket: A refuses.
         subprocess.run(["ip", "netns", "exec", twin.SIDE_CFG["A"]["netns"], "iptables", "-I", "INPUT", "-p", "tcp", "-m", "string",
                         "--string", "peer/rekordbox", "--algo", "bm", "-j", "REJECT", "--reject-with", "tcp-reset"], check=True)
-    if style:  # Engine keeps a setting over a Turn Off only, not over being stopped here
-        set_style(style)
+    if args.style:  # Engine keeps a setting over a Turn Off only, not over being stopped here
+        set_style(args.style)
     time.sleep(3)
     bad: list[str] = []
-    seen = {s: {x["n"] for x in waves(s)} for s in "AB"}
-    for n, f in files.items():
-        label = f"row {n}"
+    seen = {side: {x["n"] for x in waves(side)} for side in "AB"}
+    lines = 0
+    for i, (name, f) in enumerate(files.items()):
+        label = f"row {name}"
         try:
-            for s in "AB":
-                ev(s, "if (PlanckGUI.views.sourceScreenView.visible) PlanckGUI.views.sourceScreenView.close(); 'shut'")
-            t0 = time.monotonic()
-            asks[n]()
-            # B's copy has the song's name, not the file's
-            new = lambda s: [x for x in waves(s) if x["n"] not in seen[s] and (s == "B" or x["name"].lower().endswith(f.lower()))]
-            wait(lambda: (d := deck("A")) and d["file"].endswith(f) and d["loaded"], 60, f"{label}: A has it")
-            time.sleep(1.2)  # A is still calculating: what B's lane shows meanwhile
-            if not new("B"):
-                shot("B", keep / f"{n}-B-waiting.png")
-            wait(lambda: new("A"), 90, f"{label}: A's waveform")
+            for side in "AB":
+                ev(side, "if (PlanckGUI.views.sourceScreenView.visible) PlanckGUI.views.sourceScreenView.close(); 'shut'")
+            t0, wall = time.monotonic(), int(time.time() * 1000)
+            asks[name]()
+            # the receiver's copy has the song's name, not the file's
+            new = lambda side: [x for x in waves(side) if x["n"] not in seen[side] and (side == dst or x["name"].lower().endswith(f.lower()))]
+            wait(lambda: (d := deck(src, n)) and d["file"].endswith(f) and d["loaded"], 60, f"{label}: {src} has it")
+            time.sleep(1.2)  # the source is still calculating: what the other unit's lane shows meanwhile
+            if not new(dst):
+                shot(dst, keep / f"{i}-{dst}-waiting.png")
+            wait(lambda: new(src), 120, f"{label}: {src}'s waveform")
             t_a = time.monotonic() - t0
-            wait(lambda: (d := deck("B")) and d["ready"] and d["loaded"] and d["an"] and not d["loading"] and d["bpm"] and d, 90, f"{label}: B shows it")
-            wait(lambda: new("B"), 90, f"{label}: B's waveform")
+            wait(lambda: (d := deck(dst, n)) and d["ready"] and d["loaded"] and d["an"] and not d["loading"] and d["bpm"] and d, 120, f"{label}: {dst} shows it")
+            wait(lambda: new(dst), 120, f"{label}: {dst}'s waveform")
             t_b = time.monotonic() - t0
             time.sleep(1.5)
-            ev("A", "root.rtTr('/Engine/Deck1/Track/SetSongPosition').value=0.37; 'sought'")
+            ev(src, f"root.rtTr('/Engine/Deck{n}/Track/SetSongPosition').value=0.37; 'sought'")
             time.sleep(2.5)
-            both_lanes(n, keep)
-            a, b = new("A")[-1], new("B")[-1]
+            both_lanes(str(i), keep, n)
+            a, b = new(src)[-1], new(dst)[-1]
             r = compare(a, b)
-            r["lanes apart"] = lane_difference(n, keep)
-            print(json.dumps({"load": label, "A_s": round(t_a, 1), "B_s": round(t_b, 1), "A's job ms": a["ended"] - a["began"],
-                              "B's job after A's ms": b["began"] - a["ended"], "A knew the peaks": a["known"], "A's peaks": a["peaks"],
-                              "B knew": b["known"], "B's peaks": b["peaks"], "row afterwards": stick_row(f) if n == "stick" else peaks_of(row_of("A", f)[1]), **r}), flush=True)
+            r["lanes apart"] = lane_difference(str(i), keep, n)
+            who, lines = b_drew(twin.WORK / dst / "logs/engine.log", lines)
+            print(json.dumps({"load": label, "from": src, "A_s": round(t_a, 1), "B_s": round(t_b, 1), "A's job ms": a["ended"] - a["began"],
+                              "after the load, ms: A's picture": a["ended"] - wall, "B's job begins": b["began"] - wall, "B's picture": b["ended"] - wall,
+                              "B drew": who, "A knew the peaks": a["known"], "A's peaks": a["peaks"], "B knew": b["known"], "B's peaks": b["peaks"],
+                              "row afterwards": stick_row(f) if name in stick else peaks_of(row_of(src, f)[1]), **r}), flush=True)
             if r["differ"] or r["lanes apart"] > 8:
                 bad.append(f"{label}: {r['differ']} blocks differ, the lanes {r['lanes apart']} of 255 apart, B's heights beside A's {r.get('B/A low mid high')}")
         except AssertionError as e:
             bad.append(str(e))
             print("FAIL", e, flush=True)
-        for s in "AB":
-            seen[s].update(x["n"] for x in waves(s))
-        ev("A", "root.rtTr('/Engine/Deck1/Unload').state=true; root.rtTr('/Engine/Deck1/Track/Unload').state=true; 'out'")
+        for side in "AB":
+            seen[side].update(x["n"] for x in waves(side))
+        unload(src, n)
         time.sleep(3)
     return bad
 
@@ -302,8 +354,8 @@ return {file:g('/Track/FileName').string||'',loading:!!g('/Track/SongLoading').s
 wf:PlanckGUI.waveformPositionItem?PlanckGUI.waveformPositionItem(1).currentPosition:null,bpm:g('/OriginalBPM').unnormalized||0,pos:g('/Track/TrackPosition').unnormalized,beat:g('/BeatNumber').unnormalized,sr:g('/Track/SampleRate').value||0,ready:!!at.ready}})())"""
 
 
-def deck(side: str) -> dict:
-    return twin.evj(side, DECK, timeout=40)
+def deck(side: str, n: int = 1) -> dict:
+    return twin.evj(side, DECK.replace("Deck1", f"Deck{n}").replace("[1]", f"[{n}]").replace("Item(1)", f"Item({n})"), timeout=40)
 
 
 def wait(fn, seconds: float, what: str):
@@ -359,8 +411,8 @@ def ev(side: str, js: str) -> None:
     twin.ev(side, js, timeout=40)
 
 
-def load_file(name: str) -> None:
-    ev("A", f"root.rtTr('/Engine/Deck1/Play').state=false; root.rtTr('/Client/Librarian/AddToDatabaseAndLoadToDeck1').url='file:///data/music/{name}'; 'asked'")
+def load_file(name: str, side: str = "A", n: int = 1) -> None:
+    ev(side, f"root.rtTr('/Engine/Deck{n}/Play').state=false; root.rtTr('/Client/Librarian/AddToDatabaseAndLoadToDeck{n}').url='file:///data/music/{name}'; 'asked'")
 
 
 def load_row(title: str) -> None:
@@ -440,13 +492,20 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", default="", help="comma list of songs")
     ap.add_argument("--stick", action="store_true", help="the rekordbox stick's songs in place of A's own files")
-    ap.add_argument("--rows", action="store_true", help="songs whose row in A's library has no waveform peaks")
+    ap.add_argument("--rows", action="store_true", help="songs whose row in the source's library has no waveform peaks (--only form[:ext[:seconds]])")
+    ap.add_argument("--reverse", action="store_true", help="--rows: the right unit plays (deck 2), the left one shows it")
+    ap.add_argument("--old", default="", help="--rows: A, B or AB run an earlier release's hook and service")
+    ap.add_argument("--old-tree", default="", help="that release's tree with its hook built (with the recorder)")
+    ap.add_argument("--old-suite", default="", help="that release's enginex-suite")
+    ap.add_argument("--slow-both", action="store_true", help="--rows: the receiving unit's own calculation takes a unit's time too")
     ap.add_argument("--seconds", type=int, default=240, help="--rows: how long the songs are")
     ap.add_argument("--slow", type=int, default=125, help="--rows: milliseconds A's Engine takes for 1,000 blocks of its waveform")
-    ap.add_argument("--style", choices=("bands", "rgb"), default="", help="--rows: both units' Waveform Style")
+    ap.add_argument("--style", default="", help="Waveform Style of both units (bands, rgb or Engine's index), or A's and B's as 0,1")
     ap.add_argument("--keep", action="store_true", help="leave both units running")
     a = ap.parse_args()
-    names = [s for s in (ROWS if a.rows else STICK if a.stick else SONGS) if not a.only or s in a.only.split(",")]
+    names = [s for s in (STICK if a.stick else SONGS) if not a.only or s in a.only.split(",")]
+    if a.rows:
+        names = a.only.split(",") if a.only else list(ROWS)
     for s in "AB":
         shutil.rmtree(twin.WORK / s / "tmp/waves", ignore_errors=True)  # an earlier run's: the hook counts from 0 again
     twin.cmd_up(argparse.Namespace(ref=None, fetch=False, local=True, mode="engine", delay_ms=2.0, jitter_ms=1.1, build_hook=False, minimal=False, prebuilt=True))
@@ -457,10 +516,10 @@ def main() -> int:
         if a.style and not a.rows:
             set_style(a.style)
         if a.rows:
-            keep = twin.WORK / "out" / f"rows-{a.style or 'bands'}-{a.seconds}"
+            keep = twin.WORK / "out" / f"rows-{a.style or 'bands'}-{a.seconds}{'-reverse' if a.reverse else ''}{'-old' + a.old if a.old else ''}"
             shutil.rmtree(keep, ignore_errors=True)
             keep.mkdir(parents=True)
-            bad = rows_case(names, a.seconds, a.slow, a.style, keep)
+            bad = rows_case(names, a, keep)
             for side in "AB":
                 shutil.copy(twin.WORK / side / "logs/engine.log", keep / f"engine-{side}.log")
                 for line in (keep / f"engine-{side}.log").read_text(errors="replace").splitlines():
