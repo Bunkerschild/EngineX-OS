@@ -11938,6 +11938,7 @@ SERVICES_MAIN = """
 		scReStaleUid = (scReOpenAt[uid] && now - scReOpenAt[uid] < 60000) ? uid : ""
 		scReOpenAt[uid] = now
 		scReTimeout.restart()
+		scReResumeJobs()
 		try {
 			root.scStemQueue.removeStemsFromDrive(uid)
 		} catch (e) {
@@ -11949,6 +11950,43 @@ SERVICES_MAIN = """
 			else if (render === false) scReNotice("Deleting the Stems did not finish. Check the track in the Stems list.")
 			else scReNotice("Analyze again did not finish. If the track shows no Stems, tap Stems to analyze it.")
 		}
+	}
+	// #593: what Engine is doing with its jobs, in its own job words and in numbers only, never a song or a path. A "Remove Stems"
+	// counted in jobs= and not in running= was taken and not run.
+	function scReJobState() {
+		// Engine's job names are fixed phrases that start with one of these words; anything else is "other".
+		const known = /^(Adding|Analyzing|Checking|Cleaning|Clearing|Creating|Deleting|Downloading|Exporting|Fetching|Importing|Loading|Migrating|Moving|Preparing|Reading|Remove|Removing|Render|Reordering|Saving|Searching|Updating)( [A-Za-z -]{1,40})?$/
+		const list = function(path) {
+			const p = Planck.getProperty(path)
+			const ids = p && p.translator ? p.translator.entries : null
+			if (!ids || !(ids.length >= 0)) return "?"
+			const n = {}
+			for (let i = 0; i < ids.length && i < 200; ++i) {
+				const q = Planck.getProperty("/Jobs/" + String(ids[i]) + "/Name")
+				let word = q && q.translator ? String(q.translator.string) : ""
+				if (!known.test(word)) word = "other"
+				n[word] = (n[word] || 0) + 1
+			}
+			const words = Object.keys(n).sort(function(a, b) { return (b === "Remove Stems") - (a === "Remove Stems") || n[b] - n[a] })
+			return ids.length + (words.length ? "(" + words.slice(0, 3).map(function(w) { return n[w] > 1 ? w + " x" + n[w] : w }).join(", ") + ")" : "")
+		}
+		try {
+			return "suspended=" + Planck.librarianController.jobController.suspended + " running=" + list("/Jobs/RunningJobs") + " jobs=" + list("/Jobs/AllJobs")
+		} catch (e) {
+			return ""
+		}
+	}
+	// #593: while Engine's job controller is suspended a removal is taken and never run: the job waits, nothing is logged, and the
+	// request ends unanswered. Engine suspends it to cancel all jobs for a Turn Off and takes that back with suspended = false. It is
+	// taken back here the same way, unless Engine is quitting.
+	function scReResumeJobs() {
+		try {
+			const jobs = Planck.librarianController.jobController
+			if (jobs.suspended !== true || root.isQuitting) return
+			const was = scReJobState()
+			jobs.suspended = false
+			console.warn("EngineX stems jobs were suspended, resumed: " + was)
+		} catch (e) {}
 	}
 	// When Engine answers with a list, only the exact universal id counts.
 	function scReRemoved(ids) {
@@ -12265,7 +12303,7 @@ SERVICES_MAIN = """
 			end(false)
 		}
 	}
-	function scMgrReport(reqId, status, reason) {
+	function scMgrReport(reqId, status, reason, detail) {
 		if (!reqId || typeof XMLHttpRequest !== "function") return
 		if (String(reqId).indexOf("player-") === 0) {
 			if (status === "done") {
@@ -12281,7 +12319,7 @@ SERVICES_MAIN = """
 			const x = new XMLHttpRequest()
 			x.open("POST", "http://127.0.0.1:8080/v1/enginex/stems/requests/result")
 			x.setRequestHeader("Content-Type", "application/json")
-			x.send(JSON.stringify({id: reqId, status: status, reason: reason}))
+			x.send(JSON.stringify(detail ? {id: reqId, status: status, reason: reason, detail: detail} : {id: reqId, status: status, reason: reason}))
 		} catch (e) {}
 	}
 	function scMgrPoll() {
@@ -12462,9 +12500,12 @@ SERVICES_MAIN = """
 			if (!root.scReFlow) return
 			const f = root.scReFlow
 			root.scReFlow = null
+			const jobs = scReJobState()
 			console.warn("EngineX stems remove request=" + (f.reqId || "-") + " removed=no reason=" + (f.why || "no_answer") + " at=" + (f.at || "-") + " engine_asked=" + (f.warned ? "yes" : "no"))
-			if (f.reqId && f.why) root.scMgrReport(f.reqId, "failed", f.why)
-			else if (f.reqId) root.scMgrReport(f.reqId, "failed", "no_answer")
+			// A line of its own: Engine's log breaks a long one, and the second half would not say "EngineX stems".
+			if (jobs) console.warn("EngineX stems engine: " + jobs)
+			if (f.reqId && f.why) root.scMgrReport(f.reqId, "failed", f.why, jobs)
+			else if (f.reqId) root.scMgrReport(f.reqId, "failed", "no_answer", jobs)
 			else if (f.render === false) root.scReNotice("Deleting the Stems did not finish. Check the track in the Stems list.")
 			else root.scReNotice("Analyze again did not finish. If the track shows no Stems, tap Stems to analyze it.")
 		}
