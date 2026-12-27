@@ -153,14 +153,16 @@ func SeratoMP3(frames []ID3Frame, audioFrames, delay int) []byte {
 // SeratoSample is a tag as the issue describes a track: hot cues on pads A, C and H (one at 0, one
 // named in three scripts, one without a name), two saved loops, one of them locked.
 func SeratoSample() ([]SeratoCue, []SeratoLoop) {
-	return []SeratoCue{
-			{Slot: 0, MS: 0, RGB: 0xcc0000, Name: "Intro Ü"},
-			{Slot: 2, MS: 30732, RGB: 0xcccc00, Name: "Drop 中文 🎧"},
-			{Slot: 7, MS: 230436, RGB: 0x0000cc},
-		}, []SeratoLoop{
-			{Slot: 0, Start: 64000, End: 72000, RGB: 0x27aae1, Name: "Break"},
-			{Slot: 3, Start: 128000, End: 135680, RGB: 0x27aae1, Locked: true},
-		}
+	cues := []SeratoCue{
+		{Slot: 0, MS: 0, RGB: 0xcc0000, Name: "Intro Ü"},
+		{Slot: 2, MS: 30732, RGB: 0xcccc00, Name: "Drop 中文 🎧"},
+		{Slot: 7, MS: 230436, RGB: 0x0000cc},
+	}
+	loops := []SeratoLoop{
+		{Slot: 0, Start: 64000, End: 72000, RGB: 0x27aae1, Name: "Break"},
+		{Slot: 3, Start: 128000, End: 135680, RGB: 0x27aae1, Locked: true},
+	}
+	return cues, loops
 }
 
 // SeratoSampleMP3 carries SeratoSample in both tags, as Serato does.

@@ -149,6 +149,8 @@ func Find(r io.ReaderAt, size int64) (Tags, error) {
 		})
 		switch {
 		case errors.Is(err, id3tag.ErrNoTag):
+		case err != nil && (t.Markers2 != nil || t.Markers != nil) && n > 0:
+			// Serato's frames were read from an earlier tag: what stands behind it does not undo them.
 		case errors.Is(err, id3tag.ErrTooLarge):
 			return Tags{}, ErrTooLarge
 		case errors.Is(err, id3tag.ErrMalformed):

@@ -405,3 +405,22 @@ func TestSeratoStreamedQueuesThenApplies(t *testing.T) {
 		t.Fatalf("after apply: %+v", again)
 	}
 }
+
+// A loop that begins in the start of the file that Engine trims (here 51 ms) keeps its length, within
+// a millisecond of the song's start; one that begins behind it is where Serato has it.
+func TestSeratoLoopAtTheStartKeepsItsLength(t *testing.T) {
+	loops := []tf.SeratoLoop{{Slot: 0, Start: 0, End: 4000, RGB: 0x27aae1}, {Slot: 1, Start: 51, End: 2051, RGB: 0x27aae1}, {Slot: 2, Start: 52, End: 1052, RGB: 0x27aae1}}
+	f := newSeratoFixture(t, tf.SeratoMP3(tf.SeratoFrames(tf.SeratoMarkers2(tf.SeratoEntries(nil, loops)...), nil), 40, 576), true)
+	f.serato(t, TraktorOptions{})
+	_, blob, _, _, _ := f.row()
+	got := shownLoops(t, blob)
+	for i, ms := range []float64{4000, 2000, 1000} {
+		l := got[i]
+		if l == nil || l.Start < 0 || l.Start > 44.1 || math.Abs(l.End-l.Start-ms*44.1) > 1e-6 {
+			t.Errorf("loop %d: %+v", i+1, l)
+		}
+	}
+	if got[2] != nil && !approx(got[2].Start, seratoSamples(52)) {
+		t.Errorf("a loop behind the trimmed start moved: %+v", got[2])
+	}
+}

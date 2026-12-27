@@ -9,6 +9,7 @@ package enginedb
 //
 //   - Hot cues 1 to 8 are pads A to H with Serato's names and colours; a free number stays free.
 //   - Saved loops are Engine's saved loops of the same number, never pads.
+//   - A cue in the trimmed start of the file goes to the song's start; a loop there keeps its length.
 //   - Serato stores no main cue, and its beat grid and key are not read.
 //   - Positions are moved by pkg/offsetengine's Serato timeline; a kind of MP3 it has no rule for is
 //     left out rather than placed by guess.
@@ -68,12 +69,20 @@ func parseSeratoJob(f io.ReaderAt, size int64, name string, c traktorCandidate, 
 	// number n goes into saved loop n, so the loops are encoded on their own and only their blob is
 	// kept, and the pads never become loops.
 	var pads, loops rekordbox.Analysis
+	// lead is the first millisecond of Serato's that the song has in Engine.
+	lead := uint32((uint64(j.delta)*1000 + uint64(j.rate) - 1) / uint64(j.rate))
 	for i := range serato.Slots {
 		if q := plan.Cues[i]; q != nil {
 			pads.Cues = append(pads.Cues, rekordbox.Cue{HotCue: uint32(i + 1), TimeMS: q.StartMS, Name: q.Name, Color: seratoColor(q.Color)})
 		}
 		if l := plan.Loops[i]; l != nil {
-			loops.Cues = append(loops.Cues, rekordbox.Cue{HotCue: uint32(i + 1), TimeMS: l.StartMS, EndMS: l.EndMS, Loop: true, Name: l.Name, Color: seratoColor(l.Color)})
+			// A loop that begins in front of the song as Engine has it keeps its length: cut at the
+			// start it would be shorter than its beats and drift with every turn.
+			start, end := l.StartMS, l.EndMS
+			if start < lead {
+				start, end = lead, lead+(end-start)
+			}
+			loops.Cues = append(loops.Cues, rekordbox.Cue{HotCue: uint32(i + 1), TimeMS: start, EndMS: end, Loop: true, Name: l.Name, Color: seratoColor(l.Color)})
 		}
 	}
 	// The sample count only bounds a loop end that falls inside the start that Engine trims.

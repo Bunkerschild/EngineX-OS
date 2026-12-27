@@ -283,7 +283,13 @@ func TestTagShapes(t *testing.T) {
 		wide = append(wide, tf.ID3Frame{ID: "GEOB", Content: append(append(w, 0, 0), f.Content[j+1:]...)})
 	}
 
+	// A broken second tag behind Serato's own does not take its cues away.
+	onlyNew := append(tf.ID3Tag(4, tf.SeratoFrames(m2, nil)...), "ID3\x04\x00\x00\x7f\x7f\x7f\x7f junk"...)
+	// Both tags read: nothing behind them is looked at.
+	broken := append(tf.ID3Tag(4, frames...), "ID3\x04\x00\x00\x7f\x7f\x7f\x7f junk"...)
+
 	for name, mp3 := range map[string][]byte{
+		"a broken tag behind": broken, "a broken tag behind the new tag alone": onlyNew,
 		"ID3v2.3": v23, "v2.3 unsynchronised": append(whole, audio...), "v2.4 unsynchronised frames": append(v24, audio...),
 		"extended header": append(extended, audio...), "two tags": append(stacked, audio...), "with Traktor data": both,
 		"UTF-16 descriptions": append(tf.ID3Tag(3, wide...), audio...),
@@ -383,7 +389,7 @@ func TestCarriesInOtherContainers(t *testing.T) {
 		}
 		b := append(chunk("SSND", make([]byte, 33)), 0)
 		b = append(b, chunk(id, tag)...)
-		return append(append([]byte(magic+"\x00\x00\x00\x00WAVE")), b...)
+		return append([]byte(magic+"\x00\x00\x00\x00WAVE"), b...)
 	}
 	for name, c := range map[string]struct {
 		ext  string
