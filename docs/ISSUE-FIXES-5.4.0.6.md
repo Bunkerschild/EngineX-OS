@@ -79,6 +79,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#578: the song that is ready on a free deck is the next one, from where the DJ left it** | `tools/ui-mod/auto_mix.qml` (`scAmTheirs`, `scAmPrepared`), `pkg/webui/auto_mix.go` (`planFrom`) | 1443 | 7233ba045 | maintainer's decision 2026-12-27 |
 | **#578: Auto Mix Style `EQ Light`** | `tools/ui-mod/auto_mix_eq.h` (`sc_am_bass_of`), `tools/ui-mod/auto_mix.h`, `pkg/webui/auto_mix.go` | 1444 | ea9335b4a | maintainer's decision 2026-12-27 |
 | **#590, #578: Auto Mix Range** | `tools/ui-mod/auto_mix.qml` (`scAmWiden`, `scAmRangesBack`), `pkg/webui/auto_mix.go`, `tools/ui-mod/build_packs.py` | 1445 | bbd9a54d4 | maintainer's decision 2026-12-27 |
+| **#545: Delete Stems for streamed songs, on the held song and in a service's `Stems` list** | `pkg/webui/stems_streamed.go`, `stems_manager.go` (`stemsDeckResult`), `tools/ui-mod/build_packs.py` (Track Info, swipe, `scReStreamed`) | 1446 | 92126f6c8..35098cb77 | wish of an SC LIVE 4 owner (discussion 554) and the maintainer's order of 2026-12-27 |
 
 ## 1b. Deferred to the next update
 
