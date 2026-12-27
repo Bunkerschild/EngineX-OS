@@ -1230,12 +1230,25 @@
         { k: "shots", items: [
           { name: "30-profile-library-analysis-engine.png", cap: L("配置 → 曲库：选择 Engine 或 BeatGridX", "設定檔 → 曲庫：選擇 Engine 或 BeatGridX", "Profile → Library: choose Engine or BeatGridX") },
           { name: "36-webui-analyze-library.png", cap: L("网页控制台：按文件夹或歌单批量分析", "網頁主控台：依資料夾或歌單批次分析", "Web Console: batch-analyze folders or playlists") },
-          { name: "45-webui-serato-import.png", cap: L("网页控制台：导入 Serato 写在 MP3 里的 Hot Cue 和 Loop", "網頁主控台：匯入 Serato 寫在 MP3 裡的 Hot Cue 和 Loop", "Web Console: hot cues and loops that Serato wrote into MP3s") },
         ] },
         { k: "p", x: L(
           "用 BeatGridX 第一次载入曲目时，总览波形会边分析边显示，BPM 在算出之前显示“计算中”。",
           "用 BeatGridX 第一次載入曲目時，總覽波形會邊分析邊顯示，BPM 在算出之前顯示「計算中」。",
           "When BeatGridX analyses a track at its first load, the overview waveform fills in as it goes, and the BPM reads “Calculating” until it is known."
+        ) },
+        { k: "h", id: "import", x: L("从 Traktor 与 Serato 导入 Cue", "從 Traktor 與 Serato 匯入 Cue", "Cues from Traktor and Serato") },
+        { k: "p", x: L(
+          "Traktor 与 Serato 会把 Hot Cue 和 Loop 写进 MP3 文件。在网页控制台打开 **曲库 → 从 MP3 文件导入 Traktor 或 Serato Cue**，选择软件，打开允许导入的开关，选好磁盘，先点 `预览` 查看结果，再点 `导入`。已有的打击垫和 Loop 会保留，音乐文件只会被读取，不会被修改。",
+          "Traktor 與 Serato 會把 Hot Cue 和 Loop 寫進 MP3 檔案。在網頁主控台開啟 **曲庫 → 從 MP3 檔案匯入 Traktor 或 Serato Cue**，選擇軟體，打開允許匯入的開關，選好磁碟，先點 `預覽` 查看結果，再點 `匯入`。已有的打擊墊和 Loop 會保留，音樂檔案只會被讀取，不會被修改。",
+          "Traktor and Serato write hot cues and loops into your MP3 files. In the Web Console open **Library → Import Traktor or Serato cues from MP3 files**, choose the program, switch the import on, pick the drive, look at the result with `Preview` first and then tap `Import`. Pads and loops you already have are kept, and the music files are only read, never changed."
+        ) },
+        { k: "shots", items: [
+          { name: "45-webui-serato-import.png", cap: L("网页控制台：导入 Serato 写在 MP3 里的 Hot Cue 和 Loop", "網頁主控台：匯入 Serato 寫在 MP3 裡的 Hot Cue 和 Loop", "Web Console: hot cues and loops that Serato wrote into MP3s") },
+        ] },
+        { k: "p", x: L(
+          "**Traktor**：Hot Cue、Loop、节拍网格与调性。**Serato**：Hot Cue（含名称和颜色）与已存 Loop，支持 44.1 和 48 kHz 的 MP3；Serato 的网格和调性不会导入。读不出的歌曲会连同原因列出来。如果磁盘正在使用，修改会先排队，弹出并重新插入磁盘后写入。",
+          "**Traktor**：Hot Cue、Loop、節拍格線與調性。**Serato**：Hot Cue（含名稱和顏色）與已存 Loop，支援 44.1 和 48 kHz 的 MP3；Serato 的格線和調性不會匯入。讀不出的歌曲會連同原因列出來。如果磁碟正在使用，修改會先排隊，退出並重新插入磁碟後寫入。",
+          "**Traktor**: hot cues, loops, beat grid and key. **Serato**: hot cues with their names and colours, and saved loops, from MP3s of 44.1 and 48 kHz; Serato's beat grid and key are not taken over. Songs that can't be read are listed with the reason. While the drive is in use the changes wait: eject it and plug it in again, and they are written."
         ) },
       ],
     },
