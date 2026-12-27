@@ -12534,6 +12534,19 @@ SERVICES_MAIN = """
 		const model = parts.length > 1 ? parts.slice(1).join(":").replace(/^htdemucs_/i, "").slice(0, 10) : ""
 		return scT(name) + (model ? " " + model : "")
 	}
+	// The tag of row tid of the library uuid, as scStemSrcTag finds it for a row of a list; "" while it is not known.
+	function scStemSrcOf(uuid, tid) {
+		const lib = scStemSrcVer > 0 && uuid ? scStemSrc[String(uuid).toLowerCase()] : null
+		return lib ? String(lib[String(tid)] || "") : ""
+	}
+	// Discussion 554: the same in the window of one song, where there is room to say how good the Stems are. Engine DJ Desktop's are named there, too:
+	// who opens it wants to know. A model of its own keeps the short name.
+	function scStemSrcWords(tag) {
+		const words = {htdemucs: "HTDemucs, standard quality", "htdemucs:htdemucs_ft": "HTDemucs, high quality", hpss: "Deck, basic quality (HPSS)",
+			engine: "Official (Engine)", stock: "Deck", desktop: "Engine DJ Desktop"}
+		const key = String(tag || "").toLowerCase()
+		return Object.prototype.hasOwnProperty.call(words, key) ? scT(words[key]) : scStemSrcName(tag)
+	}
 	// Engine asks before it removes a Stems file: confirmed only for the removal this flow itself started, once.
 	function scReWarning() {
 		const f = scReFlow
@@ -26580,6 +26593,24 @@ def edits(dev: bool):
         function onDataChanged() { trackInfo.scStemsTrack = trackInfo.scStemsTrackAt(trackInfo.currentModelIndex) }
     }
     property string scStemsStream: ""
+    // Discussion 554: what made the shown song's Stems and in which quality, whichever way the screen was opened: from a list, or with a tap on the title
+    // of a deck. "" while the song has no Stems or nobody can tell. It is the knowledge behind the label in the lists (root.scStemSrc); the switch Show
+    // Stems Source hides that label, not this line.
+    // scStemsFile is the question for a song that the screen knows only by its file: the one on a deck, a row of the Folder view. scStemsHeld is the
+    // answer: the library row with the Stems. scStemsCopy is the same for a streamed song (scStemsStreamAsk).
+    property var scStemsCopy: null
+    property var scStemsHeld: null
+    readonly property string scStemsFile: visible ? scStemsFileAt(currentModelIndex) : ""
+    onScStemsFileChanged: { scStemsHeld = null; scStemsFileAsk() }
+    readonly property string scStemsMade: {
+        const again = [scStemsTrack, scStemsStream, scStemsCopy, scStemsHeld, root.scStemSrcVer, root.scStemSrc, root.scStemMade] // read again with each of them
+        return visible ? root.scStemSrcWords(scStemsTagAt(currentModelIndex)) : ""
+    }
+    Timer {
+        id: scStemsFileSoon
+        interval: 2000
+        onTriggered: trackInfo.scStemsFileAsk()
+    }
     Connections {
         target: trackInfo
         function onCurrentModelIndexChanged() { trackInfo.scStemsStream = ""; scStemsStreamSoon.start() }
@@ -26597,6 +26628,7 @@ def edits(dev: bool):
         ignoreUnknownSignals: true
         function onScStreamedDeletedChanged() { trackInfo.scStemsStream = ""; scStemsStreamSoon.start() }
         function onScStreamStemsChanged() { scStemsStreamSoon.start() } // Stems made while the screen is open
+        function onScStemSrcVerChanged() { trackInfo.scStemsFileAsk() }
     }
     Timer {
         id: scStemsStreamSoon
@@ -26618,8 +26650,49 @@ def edits(dev: bool):
         const uri = visible ? scStemsStreamAt(currentModelIndex) : ""
         if (!uri) { scStemsStream = ""; return }
         root.scStreamedCopy(uri, function(copy) {
-            if (trackInfo.visible && trackInfo.scStemsStreamAt(trackInfo.currentModelIndex) === uri) trackInfo.scStemsStream = copy ? uri : ""
+            if (!trackInfo.visible || trackInfo.scStemsStreamAt(trackInfo.currentModelIndex) !== uri) return
+            trackInfo.scStemsCopy = copy
+            trackInfo.scStemsStream = copy ? uri : ""
         })
+    }
+
+    function scStemsFileAt(index) {
+        if (showTrackInfoFromDeck) {
+            const net = scTranslatorString(scDeckTrackNetworkPath)
+            return net.indexOf("net://") === 0 ? "net=" + encodeURIComponent(net) : ""
+        }
+        if (!showTrackInfoFromList || !collectionModel || !index || !currentCollectionController.isCurrentCollectionFileSystem) return ""
+        const file = String(collectionModel.data(index, AbstractCollectionModel.AbsolutePath) || "")
+        return file.indexOf("/") === 0 ? "path=" + encodeURIComponent(file) : ""
+    }
+
+    function scStemsFileAsk() {
+        const file = scStemsFile
+        scStemsFileSoon.stop()
+        if (!file) return
+        const x = new XMLHttpRequest()
+        x.open("GET", "http://127.0.0.1:8080/v1/enginex/stems/track-id?" + file)
+        x.onreadystatechange = function() {
+            if (x.readyState !== 4 || trackInfo.scStemsFile !== file) return
+            if (x.status >= 500) { scStemsFileSoon.restart(); return } // Engine holds its library: what is known stays
+            let r = null
+            try { r = x.status === 200 ? JSON.parse(x.responseText) : null } catch (e) {}
+            trackInfo.scStemsHeld = r && r.stems && r.trackId > 0 && r.uuid ? {uuid: r.uuid, trackId: r.trackId} : null
+        }
+        x.send()
+    }
+
+    function scStemsTagAt(index) {
+        if (scStemsFile !== "") return scStemsHeld ? root.scStemSrcOf(scStemsHeld.uuid, scStemsHeld.trackId) : ""
+        if (scStemsTrack !== null) return root.scStemSrcTag(scStemsTrack)
+        if (scStemsStream !== "") return scStemsCopy ? root.scStemSrcOf(scStemsCopy.uuid, scStemsCopy.trackId) : ""
+        // Stems that a computer has made since the drive came in: the row itself knows nothing of them yet (#548).
+        if (!root.scStemMade || !showTrackInfoFromList || showTrackInfoFromDeck || !collectionModel || !index) return ""
+        if (Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive) return ""
+        const role = AbstractCollectionModel
+        if (collectionModel.data(index, role.IsStreamingTrack) || collectionModel.data(index, role.ProviderName)) return ""
+        const track = collectionModel.data(index, role.TrackId)
+        return track > 0 && root.scStemByComputer(track) ? root.scStemSrcTag(track) : ""
     }
 
     function scStemsTrackAt(index) {
@@ -27008,7 +27081,7 @@ def edits(dev: bool):
                                     readonly property bool cueExists: !!(trackInfo.scHotCueExists && trackInfo.scHotCueExists[index])
                                     readonly property string cueLabel: String((trackInfo.scHotCueNames && trackInfo.scHotCueNames[index]) || "")
                                     width: Math.floor((parent.width - parent.columnSpacing * (parent.columns - 1)) / parent.columns)
-                                    height: trackInfo.isPortrait ? 64 : 46
+                                    height: trackInfo.isPortrait ? 64 : 62 // its two lines need 57
                                     radius: 4
                                     color: Style.surface02Color
                                     border.width: 1
@@ -27046,6 +27119,40 @@ def edits(dev: bool):
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Discussion 554: over the rating and Delete Stems, where every screen has a whole line to spare, also under the hot cues of a deck.
+                    Row {
+                        objectName: "TrackInfo_StemsMade"
+                        visible: trackInfo.scStemsMade !== ""
+                        anchors {
+                            left: parent.left
+                            right: parent.right
+                            bottom: parent.bottom
+                            leftMargin: 16
+                            rightMargin: 16
+                        }
+                        spacing: 12
+
+                        Text {
+                            id: scStemsMadeLabel
+                            anchors.baseline: scStemsMadeText.baseline
+                            width: Math.max(implicitWidth, 64) // the text stands under those of Album, Genre and Source
+                            text: root.scT("Stems")
+                            font: Style.fontH4
+                            color: Style.icon01Color
+                        }
+
+                        Text {
+                            id: scStemsMadeText
+                            objectName: "TrackInfo_StemsMadeText"
+                            width: parent.width - scStemsMadeLabel.width - parent.spacing
+                            text: trackInfo.scStemsMade
+                            textFormat: Text.PlainText
+                            font: Style.fontH0
+                            color: Style.icon02Color
+                            elide: Text.ElideRight
                         }
                     }
                 }
