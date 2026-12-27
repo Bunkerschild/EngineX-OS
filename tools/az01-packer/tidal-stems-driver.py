@@ -26,6 +26,7 @@ import os
 import shutil
 import sqlite3
 import struct
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -973,6 +974,36 @@ def case_cueslist():
     print_rows("from-stems-list")
 
 
+def case_cuesshift():
+    """#470: the file the Stems are made of starts 1105 samples later in the song than what Engine streams (another encoder's lead-in, a cut):
+    every cue, loop and grid marker of the copy stands exactly that much earlier."""
+    set_, uri = prepared_song()
+    if not set_:
+        return
+    cut, shifted = 1105, a.out + "/shifted.flac"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", a.out + "/../plain.flac", "-af", "atrim=start_sample=%d,asetpts=PTS-STARTPTS" % cut,
+                    "-c:a", "flac", shifted], check=True)
+    back_to_list()
+    http("/agent/media?file=" + urllib.parse.quote(shifted))
+    rendered("Plain Track", stems("Plain Track"))
+    http("/agent/media?file=")
+    stemmed_again("Plain Track")
+    first = streamed_row(uri)
+    got = on_deck()
+    moved = {"hot": [[i, p - cut, n, c] for i, p, n, c in set_["hot"]], "loops": [[i, x - cut, y - cut, n, c] for i, x, y, n, c in set_["loops"]],
+             "cue": set_["cue"] - cut}
+    near = lambda x, y: len(x) == len(y) and all(u[0] == v[0] and u[-2:] == v[-2:] and all(abs(p - q) < 0.01 for p, q in zip(u[1:-2], v[1:-2])) for u, v in zip(x, y))
+    check(near(got["hot"], moved["hot"]) if got["hot"] else False, "cues, a shifted copy: the hot cues stand %d samples earlier, on the same sound" % cut, got["hot"])
+    check(near(got["loops"], moved["loops"]) if got["loops"] else False, "cues, a shifted copy: so do the saved loops", got["loops"])
+    check(abs(got["cue"] - moved["cue"]) < 0.01, "cues, a shifted copy: and the cue point", [got["cue"], moved["cue"]])
+    row = copy_row()
+    want = [[p - cut, b, n] for p, b, n in first["grid"]["dj"]]
+    check(bool(row and row["grid"]) and len(row["grid"]["dj"]) == len(want) and all(abs(x[0] - y[0]) < 0.01 and x[1:] == y[1:] for x, y in zip(row["grid"]["dj"], want)),
+          "cues, a shifted copy: and the DJ's grid", [row and row["grid"]["dj"], want])
+    say("INFO", "cues, a shifted copy: the lengths", [first["track"], row and row["track"]])
+    print_rows("shifted")
+
+
 def case_cuesgw():
     """#470: a row of a service behind EngineX's gateway (Deezer's stand-in)."""
     set_, uri = prepared_song("deezer", "Mock Chart", "Charted Track")
@@ -1034,7 +1065,10 @@ def same_work(when, set_, first):
           "%s: the copy's row holds it too, and the grid as the DJ moved it" % when, row and [row["cues"], row["loops"], row["grid"] and row["grid"]["dj"][:2]])
 
 
-CASES = {"cues": case_cues,"gain": case_gain,"rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted, "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins, "soak": case_soak}
+CASES = {"cues": case_cues, "cuesshift": case_cuesshift, "cuesoff": case_cuesoff, "cueslist": case_cueslist, "cuesgw": case_cuesgw,
+         "cuesold": case_cuesold, "gain": case_gain, "rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted,
+         "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins,
+         "soak": case_soak}
 for name in a.cases:
     if name not in CASES:
         sys.exit("unknown case " + name)
