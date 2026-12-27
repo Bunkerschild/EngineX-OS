@@ -8,6 +8,7 @@
 # Output per board in <work-dir>/<board>/: results.txt (PASS / FAIL / INFO lines), shots/*.png, engine.log, stream-sync.log, tidal.log.
 # The work directory keeps the unpacked rootfs images, the programs and the pack, so a second run starts at once; delete it when done.
 #   TIDAL_CASES='rows plain encrypted small marks loads elsewhere player'   cases to run (default: all, see tidal-stems-driver.py)
+#                         'delete' (Delete Stems of streamed songs, #545) runs only when it is named
 #                         'twins' runs only when it is named: it plugs in a second drive, CARD. So does 'soak': TIDAL_LOADS streamed
 #                         loads in a row, measured by ui-soak-trace.c, which TIDAL_TRACE=1 puts in (<board>/soak.tsv and qt.tsv)
 #                         'gain' too: Track Gain on Load of a streamed track, with TIDAL_SETTINGS='track_gain=-3'
