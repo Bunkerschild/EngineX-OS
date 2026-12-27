@@ -21,6 +21,11 @@ Cases (AM_CASES, default "list"):
   fresh   a song that has never been played: it is analysed while it plays, and still goes out with its sound and its bars
   mod     the Mod Automix DJ is on (JP11, installed by SFX_BEFORE, with auto_mix=1 in SFX_SETTINGS): ours keeps out of the way, and the Mod mixes
   night   AM_NIGHT songs (default 60) with Engine's memory before and after
+  eq      Auto Mix Style EQ, Key Lock off and on (AM_KEYLOCK='0 1'), AM_BARS bars (8): two songs whose bass, mids and highs are tones of their own, so
+          each part of each song is read beat by beat out of the sum of the outputs; the beat on which the basses change hands, the first kick of the
+          new song, the level; one picture for each run (<board>/eq-*.png)
+  eqstems the same style from a track with its Stems, its bass Stem out, into another song
+AM_STYLE=eq runs any other case with that style.
 Every song has its own mark on each beat (two kinds in turn), so both are found in the sum of the outputs."""
 import os
 import sqlite3
@@ -39,6 +44,7 @@ DECKS = (1, 2, 3, 4) if FOUR else (1, 2)
 # Tempo and length of the songs, in the order of the list: it stands by tempo, and Engine counts 174 as 87. From 124 to 135 no pitch fader reaches: a plain fade.
 SONGS = [(174, 72), (90, 74), (96, 70), (101, 68), (108, 64), (116, 60), (120, 62), (124, 70), (135, 66), (140, 65)]
 SLOWLY = os.environ.get("AM_SLOWLY") == "1"  # every song from its beginning to its end
+TONES = ((95.0, 700.0, 6000.0), (65.0, 1100.0, 8000.0))  # case eq: bass, mids and highs of the song that goes and of the one that comes
 TAIL = 3.0  # seconds of silence at the end of a file: the transition has to end with the sound, not with the file
 STICK = a.root + "/media/STICK"
 
@@ -70,6 +76,29 @@ def song(path, n, bpm, seconds):
     with wave.open(path, "wb") as w:
         w.setnchannels(2), w.setsampwidth(2), w.setframerate(sr)
         w.writeframes(np.repeat((x / np.abs(x).max() * 23000).astype("<i2"), 2).tobytes())
+    return first, first + beats * beat
+
+
+def tone_song(path, which, bpm, seconds):
+    """For the case eq: a kick and a mark on each beat, and three tones of the song's own that sound all the way through."""
+    sr = 44100
+    x, beat = np.zeros(int(seconds * sr)), 60.0 / bpm
+    t = np.arange(int(0.18 * sr)) / sr
+    kick = np.sin(2 * np.pi * (50 * t + 60 / 28 * (1 - np.exp(-28 * t)))) * np.exp(-24 * t)
+    first = 0.25
+    beats = int((seconds - TAIL - first) / beat / 4) * 4
+    m = mark(which, sr)
+    for k in range(beats):
+        i = int(round((first + k * beat) * sr))
+        x[i:i + len(kick)] += (0.45 if k % 4 == 0 else 0.36) * kick
+        x[i:i + len(m)] += 0.12 * m
+    a0, a1 = int(first * sr), int((first + beats * beat) * sr)
+    u = np.arange(a1 - a0) / sr
+    for hz, level in zip(TONES[which], (0.16, 0.08, 0.05)):
+        x[a0:a1] += level * np.sin(2 * np.pi * hz * u)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2), w.setsampwidth(2), w.setframerate(sr)
+        w.writeframes(np.repeat((x * 28000).astype("<i2"), 2).tobytes())
     return first, first + beats * beat
 
 
@@ -310,6 +339,267 @@ def hurry(v, state, most=14.0):
 
 
 # --------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+def tone_at(x, sr, hz):
+    """The strongest tone within 4 % of hz in this piece (the tempo moves a song's tones with it)."""
+    w = np.hanning(len(x))
+    t = np.arange(len(x)) / sr
+    return max(2 * abs(np.sum(x * w * np.exp(-2j * np.pi * f * t))) / w.sum() for f in np.linspace(hz * 0.96, hz * 1.04, 33))
+
+
+def six_tones(x, sr, at, model=False):
+    """The two songs' six tones in this piece by least squares: they are known to the hertz, so a piece of 30 ms is enough. Their amplitudes, or with
+    model=True the fitted waves themselves, one column a tone, as functions of the frame."""
+    hzs = TONES[0] + TONES[1]
+
+    def basis(i, n):
+        u = (i + np.arange(n)) / sr
+        return np.column_stack([f(2 * np.pi * hz * u) for hz in hzs for f in (np.sin, np.cos)])
+    c = np.linalg.lstsq(basis(at, len(x)), x, rcond=None)[0]
+    if model:
+        return lambda i, n: (basis(i, n) * c).reshape(n, 6, 2).sum(axis=2)
+    return np.hypot(c[0::2], c[1::2])
+
+
+def swap_off(x, sr, at, before, after):
+    """How far from the frame `at` the basses changed hands, in ms: pieces of 30 ms that end at it or before (no kick, no mark in them) against the
+    same pieces of a model in which the change (the two gates of auto_mix_eq.h, 20 ms long) ends so much later or earlier. before, after: frames
+    of a quiet stretch with the old bass alone and with the new one alone."""
+    n = int(0.03 * sr)
+    old, new = six_tones(x[before:before + n * 4], sr, before, True), six_tones(x[after:after + n * 4], sr, after, True)
+    ends = [at - int(k * 0.002 * sr) for k in range(0, 26)]
+    heard_ = np.array([six_tones(x[e - n:e], sr, e - n)[[0, 3]] for e in ends])
+    mids = [1, 2, 4, 5]
+
+    def gate(t, coming):  # t: seconds after the end of the crossing
+        w = np.clip(t / 0.02 + 1 if coming else -t / 0.02, 0, 1)
+        return (w * (2 - w)) ** 4
+    best = None
+    for tau in np.arange(-0.04, 0.0401, 0.001):
+        model_ = []
+        for e in ends:
+            i = e - n
+            t = (i + np.arange(n) - at) / sr - tau
+            a_, b_ = old(i, n), new(i, n)
+            y = a_[:, 0] * gate(t, False) + b_[:, 3] * gate(t, True) + a_[:, mids[:2]].sum(axis=1) + b_[:, mids[2:]].sum(axis=1)
+            model_.append(six_tones(y, sr, i)[[0, 3]])
+        err = float(((np.array(model_) - heard_) ** 2).sum())
+        if best is None or err < best[0]:
+            best = (err, 1000 * tau, float(np.sqrt(err / heard_.size) / max(heard_.max(), 1e-9)))
+    return best[1], best[2]
+
+
+def marks_phase(x, sr, beat, kinds):
+    """Where the beats stand in this recording: the offset in frames of the marks of both songs, found over all of them together."""
+    e = echo(x, sr, kinds[0]) + echo(x, sr, kinds[1])
+    size = int(beat * sr)
+    n = len(e) // size - 1
+    fold = sum(np.minimum(e[int(k * beat * sr):][:size] / np.median(e), 200) for k in range(n))
+    return int(np.argmax(fold))
+
+
+def low_passed(x, sr, hz=150):
+    f = np.fft.rfft(x)
+    f[int(hz * len(x) / sr):] = 0
+    return np.fft.irfft(f, len(x))
+
+
+def picture(path, rows, start, end, swap, title):
+    """rows: per beat (bass, mids, highs of the song that goes, then of the one that comes), dB against the song alone."""
+    from PIL import Image, ImageDraw
+    w, h, left = 1000, 190, 60
+    img = Image.new("RGB", (w + left + 20, 3 * h + 60), "white")
+    d = ImageDraw.Draw(img)
+    d.text((left, 8), title + "    red: the song that goes, blue: the song that comes; grey lines: start and end of the transition, black: the swap beat", fill="black")
+    step = w / max(1, len(rows) - 1)
+    for part, name in enumerate(("bass", "mids", "highs")):
+        top = 30 + part * (h + 10)
+        d.rectangle([left, top, left + w, top + h], outline="black")
+        d.text((8, top + h // 2), name, fill="black")
+        for db_ in (0, -6, -20, -40):
+            y = top + 8 + (-db_) * (h - 16) / 40
+            d.line([left, y, left + w, y], fill=(225, 225, 225))
+            d.text((left - 28, y - 6), "%d" % db_, fill="gray")
+        for k, colour in ((start, "gray"), (end, "gray"), (swap, "black")):
+            d.line([left + k * step, top, left + k * step, top + h], fill=colour)
+        for song_, colour in ((0, (200, 30, 30)), (1, (30, 60, 200))):
+            pts = [(left + k * step, top + 8 + min(40, max(-3, -r[song_ * 3 + part])) * (h - 16) / 40) for k, r in enumerate(rows)]
+            d.line(pts, fill=colour, width=2)
+    img.save(path)
+
+
+def eq_songs():
+    """Two songs of the case eq on the drive, analysed; their names begin with zz so that the built-in test tracks stand before them."""
+    out = []
+    for which in (0, 1):
+        name = "zz-eq-%d.wav" % (which + 1)
+        tone_song(STICK + "/music/" + name, which, 120, 64)
+        out.append(name)
+    for name in out:
+        js("importTrack(%s)" % json.dumps("/media/STICK/music/" + name))
+    time.sleep(2)
+    for k, name in enumerate(out):  # analysed by loading each once, each on a deck of its own
+        d = DECKS[k]
+        js("(load(%s,%d), 1)" % (json.dumps("/media/STICK/music/" + name), d))
+        v = until(lambda: js("[!!tr('/Engine/Deck%d/Track/SongAnalyzed').state, tr('/Engine/Deck%d/OriginalBPM').unnormalized || 0]" % (d, d)),
+                  lambda v: v[0] and abs(v[1] - 120) < 0.2, 40, 0.5)
+        check(v[0] and abs(v[1] - 120) < 0.2, "%s is analysed" % name, v)
+    time.sleep(2)
+    browse()
+    have = [os.path.basename(p_) for p_ in list_rows()]
+    say("INFO", "the list", have)
+    quiet_decks()
+    return out
+
+
+def read_eq(w, v_first, v_last, what, keylock, bars):
+    """The transition in the recording, part by part and beat by beat."""
+    sr = RATE
+    beat = 60.0 / 120
+    lead, tail = 8, 10  # beats before and behind it
+    begin_, end_ = v_first["frames"], v_last["frames"]
+    a0 = begin_ - int(lead * beat * sr)
+    mono, x = heard(a0, end_ - a0 + int(tail * beat * sr))
+    phase = marks_phase(mono, sr, beat, (0, 1))
+    onsets = [phase + int(k * beat * sr) for k in range(int((len(mono) - phase) / (beat * sr)))]
+    n = len(onsets) - 1
+    raw = []
+    for k in range(n):
+        piece = mono[onsets[k] + int(0.24 * sr):onsets[k] + int(0.48 * sr)]
+        raw.append([tone_at(piece, sr, hz) for hz in TONES[0] + TONES[1]])
+    raw = np.array(raw) + 1e-9
+    # the beat on which the fade began: the first one that begins with the transition
+    s = int(round((begin_ - a0 - phase) / (beat * sr)))
+    e = int(round((end_ - a0 - phase) / (beat * sr)))
+    alone = np.r_[np.median(raw[1:max(2, s - 1), :3], axis=0), np.median(raw[min(n - 3, e + 2):, 3:], axis=0)]
+    rows = 20 * np.log10(raw / alone)
+    mid = s + bars * 2
+    title = "%s Auto Mix Style EQ, %d bars, Key Lock %s, %s" % (a.board, bars, "on" if keylock else "off", what)
+    picture("%s/eq-%s-kl%d.png" % (a.out, what.split()[0], keylock), rows.tolist(), s, e, mid, title)
+    np.savez_compressed("%s/eq-%s-kl%d.npz" % (a.out, what.split()[0], keylock), mono=mono.astype("f4"), sr=sr, rows=rows, start=s, end=e, mid=mid, onsets=onsets)
+    say("INFO", title + ": dB of bass/mids/highs of the song that goes | that comes, by bar from the start",
+        "; ".join("bar %d: %s | %s" % (b, "/".join("%.0f" % max(-60, q) for q in rows[s + 4 * b:s + 4 * b + 4, :3].mean(axis=0)),
+                                       "/".join("%.0f" % max(-60, q) for q in rows[s + 4 * b:s + 4 * b + 4, 3:].mean(axis=0))) for b in range(-1, bars + 1)))
+    A, B = rows[:, :3], rows[:, 3:]
+    check((A[1:s - 1] > -1.5).all() and (B[1:s - 1] < -40).all() and (B[e + 2:n] > -1.5).all() and (A[e + 2:n] < -40).all(), "%s: before it the old song alone, after it the new one" % title)
+    first_high = next((k for k in range(s, n) if B[k, 2] > -12), 999)
+    first_mid = next((k for k in range(s, n) if B[k, 1] > -12), 999)
+    check(first_high < first_mid, "%s: the highs of the new song come in before its mids" % title, "beats %d and %d of the transition" % (first_high - s, first_mid - s))
+    swap = next((k for k in range(s, n) if B[k, 0] > -3), 999)
+    check(swap == mid, "%s: its bass is there from the bar line in the middle" % title, "beat %d, the middle is %d" % (swap - s, mid - s))
+    check((A[mid:n, 0] < -24).all() and (B[1:mid - 1, 0] < -24).all(), "%s: the old bass is out from there, the new one out until there" % title,
+          [round(float(A[mid:n, 0].max()), 1), round(float(B[1:mid - 1, 0].max()), 1)])
+    check(not ((A[:, 0] > -6) & (B[:, 0] > -6)).any(), "%s: the two basses are never both above half" % title)
+    check((np.maximum(A[1:n, 0], B[1:n, 0]) > -1.5).all(), "%s: never a beat without a bass" % title, round(float(np.maximum(A[1:n, 0], B[1:n, 0]).min()), 1))
+    gone = next((k for k in range(mid, n) if A[k, 1] < -20), 999)
+    check(gone > mid and next((k for k in range(mid, n) if A[k, 2] < -20), 999) >= gone, "%s: the old mids and highs go out after the swap, the highs last" % title)
+    # When the basses cross, against the mark of that bar line.
+    at = onsets[mid]
+    off, misfit = swap_off(mono, sr, at, onsets[mid - 2] + int(0.3 * sr), onsets[mid + 2] + int(0.3 * sr))
+    say("INFO", "%s: the basses change hands" % title, "%+.0f ms from the mark of the bar line (misfit %.1f %%)" % (off, 100 * misfit))
+    check(abs(off) <= 10, "%s: on the bar line" % title, "%+.0f ms" % off)
+    # the first kick of the new song, below 150 Hz, against its kicks when it plays alone (first beat of a bar, too)
+    lp = low_passed(mono, sr)
+    kick = lambda k: float(np.abs(lp[onsets[k]:onsets[k] + int(0.09 * sr)]).max())
+    later = [kick(k) for k in range(mid, n - 1, 4) if k > e + 1]
+    d_kick = 20 * np.log10(kick(mid) / np.median(later)) if later else 99
+    check(abs(d_kick) < 1.0, "%s: the first kick of the new song there is whole" % title, "%+.2f dB beside its kicks alone" % d_kick)
+    low, high = levels(mono, sr, beat, (begin_ - a0) / sr, (end_ - a0) / sr)
+    top = float(np.abs(x[:, :4] if PLAYER else x[:, :2]).max())
+    check(low > -1.6 and high < 1.6 and top < 0.999, "%s: no hole, no bump, nothing cut off" % title, "%.2f to %+.2f dB, loudest sample %.3f" % (low, high, top))
+
+
+def run_eq(what, first, keylock, bars):
+    """One transition from `first` with the style EQ; returns the looks at its beginning and end."""
+    quiet_decks()
+    console()
+    for d in DECKS:
+        tr("/Engine/Deck%d/Track/KeyLock" % d, keylock)
+    w = Watch()
+    w.start()
+    begin(first, 1)
+    for d in DECKS:
+        tr("/Engine/Deck%d/Track/KeyLock" % d, keylock)
+    time.sleep(2)
+    v = w.wait(lambda v: v["plan"] and v["decks"][0]["plays"], 20)
+    if v:
+        tr("/Engine/Deck1/Track/SetSongPosition", max(0.0, (v["plan"]["fromMs"] / 1000 - 14) / v["decks"][0]["len"]), "value")
+    v = w.wait(lambda v: v["phase"] == "mix", 60)
+    one = v
+    end = w.wait(lambda q: q["phase"] in ("close", "wait") and one and q["now"] > one["now"] + 1000, bars * 2 + 30) if v else None
+    time.sleep(7)
+    w.stop = True
+    last = [q for q in w.looks if q["phase"] == "mix"]
+    say("INFO", "%s, Key Lock %d: the transition" % (what, keylock), one and ["in time", one["inTime"], "Key Lock", [bool(tr("/Engine/Deck%d/Track/KeyLock" % d)) for d in (1, 2)], "why", one["why"]])
+    if not check(v and end and one["inTime"] and last, "%s, Key Lock %d: a transition on the beat runs" % (what, keylock), (w.last() or {}).get("why")):
+        return None
+    ms = one["plan"]["toMs"] - one["plan"]["fromMs"]
+    return one, dict(one, frames=one["frames"] + int(ms / 1000 * RATE)), w
+
+
+def case_eq(names, ends):
+    check(mode(2), "Auto Mix is chosen")
+    bars = int(os.environ.get("AM_BARS", "8"))
+    for q in ("autoMixSync=1", "autoMixStyle=eq", "autoMixBars=%d" % bars, "autoMixReturn=0"):
+        ui(q)
+    two = eq_songs()
+    for keylock in [int(k) for k in os.environ.get("AM_KEYLOCK", "0 1").split()]:
+        r = run_eq("tones", two[0], bool(keylock), bars)
+        if r:
+            read_eq(r[2], r[0], r[1], "tones", keylock, bars)
+    quiet_decks()
+
+
+def case_eqstems(names, ends):
+    """A track with its Stems, the bass Stem out, goes; a song comes in. What the hook gets and what comes out."""
+    check(mode(0), "Auto Mix off while the Stems are made")
+    if not stemmed_deck():
+        return
+    built_in = str(tr("/Engine/Deck1/Track/FileName", field="string"))
+    quiet_decks()
+    two = eq_songs()
+    check(mode(2), "Auto Mix is chosen")
+    for q in ("autoMixSync=1", "autoMixStyle=eq", "autoMixBars=4", "autoMixReturn=0"):
+        ui(q)
+    quiet_decks()
+    console()
+    w = Watch()
+    w.start()
+    begin(built_in, 1)
+    browse()
+    row_to(two[0])  # NextTrack takes the song the browser stands on
+    js("(tr('/GUI/ShowBrowseView').state = false, 1)")
+    v = until(lambda: js("deck(1)"), lambda v: v["loaded"], 10, 0.3)
+    say("INFO", "goes", [built_in, v.get("stemmed"), v.get("bpm")])
+    time.sleep(2)
+    pads_mode("STEMS")  # the bass out as a DJ does it: the third pad of the Stems pad mode
+    press(3)
+    heard_ = until(lambda: js("parts()"), lambda v: v == [True, True, False, True], 8, 0.3)
+    check(heard_ == [True, True, False, True], "the bass Stem is out on the deck that plays", heard_)
+    v = w.wait(lambda v: v["plan"] and v["decks"][0]["plays"], 20)
+    if v:
+        tr("/Engine/Deck1/Track/SetSongPosition", max(0.0, (v["plan"]["fromMs"] / 1000 - 8) / v["decks"][0]["len"]), "value")
+    one = w.wait(lambda v: v["phase"] == "mix", 60)
+    time.sleep(14)
+    w.stop = True
+    if check(one and one["inTime"], "from a track with its Stems, one part out: a transition on the beat", (w.last() or {}).get("why")):
+        sr = RATE
+        ms = one["plan"]["toMs"] - one["plan"]["fromMs"]
+        a0 = one["frames"] - 4 * sr
+        mono, x = heard(a0, int(ms / 1000 * sr) + 9 * sr)
+        span = (4.0, 4.0 + ms / 1000)
+        level_ = lambda t, hz: round(20 * np.log10(tone_at(mono[int(t * sr):int((t + 0.4) * sr)], sr, hz) + 1e-9))
+        times = (1.0, 2.5, span[0] + 1.0)  # before the transition and at its start: the new song's bass (95 Hz) is not there yet
+        say("INFO", "the built-in track's bass (100 Hz, out), melody (523 Hz) and voice (1400 Hz) before and at the start", [[level_(t, hz) for hz in (100.0, 523.0, 1400.0)] for t in times])
+        check(all(level_(t, 100.0) < level_(t, 523.0) - 20 for t in times), "the part that is out stays out, before the transition and in it", [level_(t, 100.0) for t in times])
+        mid = span[0] + ms / 2000
+        say("INFO", "the new song's bass (95 Hz) and mids (700 Hz) in the last bar before the middle, after it, and at the end",
+            [[level_(t, hz) for hz in (95.0, 700.0)] for t in (mid - 1.0, mid + 0.6, span[1] + 1.0)])
+        check(level_(mid - 1.0, 95.0) < level_(span[1] + 1.0, 95.0) - 24 and abs(level_(mid + 0.6, 95.0) - level_(span[1] + 1.0, 95.0)) <= 2, "the new song's bass comes in the middle, whole")
+        check(float(np.abs(x[:, :4] if PLAYER else x[:, :2]).max()) < 0.999, "nothing cut off")
+        np.savez_compressed("%s/eqstems.npz" % a.out, mono=mono.astype("f4"), sr=sr, span=span)
+    quiet_decks()
 
 
 def case_watch(names, ends):
@@ -717,6 +1007,9 @@ def case_touch(names, ends):
             continue
         time.sleep(4)
         v = w.last()
+        if not check(v["phase"] == "mix", "%s: it still runs before the touch" % what, "" if v["phase"] == "mix" else
+                     [(round((q["now"] - v["now"]) / 1000, 1), q["phase"], q["why"], [(d["song"][3:8], d["plays"], round(d["pos"], 2), d["sync"]) for d in q["decks"][:2]]) for q in w.looks[-70::4]]):
+            continue
         f0 = frames()
         js("(function(){%s;return 1})()" % (code % {"out": v["out"], "into": v["into"], "other": names[8]}))
         t0 = time.time()
@@ -1035,7 +1328,8 @@ def shut_center():
 
 
 def case_rows(names, ends):
-    texts = ("Auto Mix in Time", "Auto Mix Length", "Back to Own BPM")
+    texts = ("Auto Mix in Time", "Auto Mix Length", "Auto Mix Style", "Back to Own BPM")
+    ui("autoMixStyle=eq&autoMixBars=16&autoMixReturn=1&autoMixReturnBars=auto")  # the new choices, and the longest words of them
     mode(0)
     for lang in ("en", "zh-Hans", "zh-Hant", "es"):
         ui("lang=" + lang)
@@ -1057,7 +1351,9 @@ def case_rows(names, ends):
         if check(playback_page(), "%s: Profile, Playback has the rows" % lang):
             words = js("[%s].map(t=>root.scT(t))" % ",".join(map(json.dumps, texts)))
             have = js("[%s].map(t=>find(o=>o.text===t&&'font' in o&&shown(o)).length)" % ",".join(map(json.dumps, words)))
-            check(have == [1, 1, 1], "%s: the three settings under it" % lang, list(zip(words, have)))
+            check(have == [1, 1, 1, 1], "%s: the four settings under it" % lang, list(zip(words, have)))
+            cut = js("[%s].map(t=>{const l=find(o=>o.text===t&&'font' in o&&shown(o))[0],r=l&&l.parent.parent;return r?find(o=>typeof o.text==='string'&&o.text!==''&&'font' in o&&shown(o),r).map(o=>[o.text,Math.round(o.paintedWidth||0),Math.round(o.width),!!o.truncated]):[]})" % ",".join(map(json.dumps, words)))
+            check(cut and all(not c[3] and c[1] <= c[2] + 1 for r_ in cut for c in r_), "%s: every word of those rows fits" % lang, cut)
             js("shot('rows-%s')" % lang)
             time.sleep(1.5)
             row = js("(function(){const r=%s[0];return find(o=>typeof o.text==='string'&&o.text!==''&&'font' in o&&shown(o),r).map(o=>{const b=box(o);return [o.text,b.x,b.w,Math.round(o.paintedWidth||0)]})})()" % ROW)
@@ -1065,9 +1361,10 @@ def case_rows(names, ends):
             mode(1)
             time.sleep(1)
             have = js("[%s].map(t=>find(o=>o.text===t&&'font' in o&&shown(o)).length)" % ",".join(map(json.dumps, words)))
-            check(have == [0, 0, 0], "%s: with Continue alone they are gone" % lang, have)
+            check(have == [0, 0, 0, 0], "%s: with Continue alone they are gone" % lang, have)
         shut_center()
     ui("lang=en")
+    ui("autoMixStyle=fade&autoMixBars=4&autoMixReturnBars=16")
     mode(0)
     ui("autoMix=1")  # as the Web Console sends it, with Continue off on the unit: Auto Mix stands on it
     v = until(lambda: js("[root.scContinueMode, root.scAmContinue.state]"), lambda v: v == [2, True], 10)
@@ -1188,7 +1485,9 @@ RATE = min((44100, 48000), key=lambda r: abs(r - (frames() - n0) / (time.time() 
 if a.board in ("JP24", "RMZ2"):
     RATE = 44100  # the 64-bit Engine calculates at this rate, whatever the sandbox's sound card clock (48000 there) makes of it
 say("INFO", "the output runs at", RATE)
-names_, ends_ = prepare(int(os.environ.get("AM_SONGS", str(len(SONGS)))))
+names_, ends_ = prepare(int(os.environ.get("AM_SONGS", str(len(SONGS))))) if set(CASES) - {"eq", "eqstems", "rows"} else ([], {})
+if os.environ.get("AM_STYLE"):
+    ui("autoMixStyle=%s" % os.environ["AM_STYLE"])
 for c_ in CASES:
     try:
         globals()["case_" + c_](names_, ends_)

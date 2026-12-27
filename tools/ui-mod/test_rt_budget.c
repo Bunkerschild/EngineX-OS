@@ -238,6 +238,43 @@ static unsigned mic_fx_blocks(void)
     return missed;
 }
 
+/* #578, Auto Mix Style "EQ" on all four decks at once, three shelf steps for every two channels: two decks read in pieces and two frame by frame.
+ * A thirty-second of a block of 225 frames at 96 kHz is all it may take here (measured: a fiftieth on 32 bits). The slowest unit needs about four
+ * times as long, and reads its decks at 44.1 kHz; a transition has two of them on their way, not four. */
+static unsigned auto_mix_eq_blocks(uint32_t channels, const char *name, unsigned share)
+{
+    static struct sc_am_deck decks[SC_AM_DECKS];
+    static struct sc_am_feed feed;
+    static float more[SC_AM_CHANNELS][225];
+    enum { FRAMES = 225 };
+    const uint64_t budget = (uint64_t)FRAMES * 1000000000u / 96000u / share;
+    uint64_t least = UINT64_MAX, now = 1000000000u;
+    for (unsigned pass = 0; pass < 64u; ++pass) {
+        for (unsigned d = 0; d < SC_AM_DECKS; ++d) {
+            feed.want[d] = (struct sc_am_want){.seq = 2, .serial = pass + 1, .kind = SC_AM_IN + d % 2, .ms = 700, .keep_ms = 500, .posted_ns = now};
+            feed.eq[d] = (struct sc_am_eq_want){.serial = pass + 1, .rate = 44100, .swap = BLOCKS * FRAMES / 2};
+        }
+        uint64_t start = now_ns();
+        for (unsigned block = 0; block < BLOCKS; ++block, now += 4687500u) {
+            sc_am_block(decks, &feed, now, 0);
+            for (unsigned d = 0; d < 4; ++d) {
+                float *ch[SC_AM_CHANNELS];
+                for (uint32_t c = 0; c < SC_AM_CHANNELS; ++c) ch[c] = c < 2 ? samples[d][c] : more[c];
+                if (d < 2)
+                    sc_am_planar_at(&decks[d], ch, channels, FRAMES, (double)block * FRAMES);
+                else
+                    for (unsigned i = 0; i < FRAMES; ++i) sc_am_frame_at(&decks[d], &samples[d][0][2 * i], 2, (double)block * FRAMES + i);
+            }
+        }
+        uint64_t elapsed = (now_ns() - start) / BLOCKS;
+        if (elapsed < least) least = elapsed;
+        observed = samples[0][0][7] + samples[3][0][7];
+    }
+    assert(feed.told[3].serial == 64 && decks[0].engaged && decks[3].engaged);
+    report(name, FRAMES, 0, budget, least, least > budget);
+    return least > budget;
+}
+
 /* #578: Auto Mix with all four decks on their way, two read in pieces and two frame by frame. A hundredth of a block is all it may take. */
 static unsigned auto_mix_blocks(void)
 {
@@ -453,6 +490,8 @@ int main(void)
     failures += keylock_blocks();
     failures += mic_echo_blocks();
     failures += auto_mix_blocks();
+    failures += auto_mix_eq_blocks(2, "auto-mix-eq-4-decks", 32);
+    failures += auto_mix_eq_blocks(SC_AM_CHANNELS, "auto-mix-eq-4-decks-8ch", 20);
     failures += mic_fx_blocks();
     dvs_budget_ring.active_mask = 1u;
     dvs_budget_ring.packed_aux_mic = 0;

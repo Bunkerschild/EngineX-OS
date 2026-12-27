@@ -491,6 +491,28 @@ late.until(s => s.starts.length === 2)
 assert.deepEqual(late.starts.map(s => [s[2], s[3]]), [[3, "continue"], [2, "mix"]])
 """)
 
+    def test_eq_style_sends_where_the_basses_change_hands(self):
+        # #578: in each song the frame on the bar line in the middle of the transition, or so many beats later as the new song is without bass.
+        self.sim("""
+const places = (opts, more) => { const u = make(opts); u.root.scAutoMixStyle = "eq"; if (more) more(u); u.begin(1, 0)
+  u.until(s => s.fades.some(f => f[2] === "in")); const out = u.fades.find(f => f[2] === "out"), into = u.fades.find(f => f[2] === "in"); return [out[7], into[7], out, into] }
+const next = bassLate => song(2, 124, 75000, {bassLate}), at = ms => Math.round(ms * 44100 / 1000)
+// 4 bars at 120 BPM in the old song: they end on the bar line at 78200, the middle is 4 s before; 4 s after the first beat in the new one, at 124
+let [out, into] = places({list: [song(1, 120, 80000), next(0), song(3, 118, 90000)]})
+assert.deepEqual(out, [at(74200), 44100]); assert.deepEqual(into, [at(200 + 8 * 60000 / 124), 44100])
+;[out, into] = places({list: [song(1, 120, 80000), next(4), song(3, 118, 90000)]}) // no bass in the bar after the middle: one bar later, each in its own tempo
+assert.deepEqual(out, [at(74200 + 4 * 500), 44100]); assert.deepEqual(into, [at(200 + 12 * 60000 / 124), 44100])
+// the length is changed when the next song was asked for already: both places still follow the song that goes, on one bar line
+{ const u = make({list: [song(1, 120, 80000), next(0), song(3, 118, 90000)]}); u.root.scAutoMixStyle = "eq"; u.begin(1, 0)
+  u.until(s => s.root.scAm.phase === "ready" && s.root.scAm.next); u.root.scAutoMixBars = 8; u.until(s => s.fades.some(f => f[2] === "in"))
+  assert.deepEqual([u.fades.find(f => f[2] === "out")[7], u.fades.find(f => f[2] === "in")[7]], [[at(74200), 44100], [at(200 + 8 * 60000 / 124), 44100]]) }
+// Fade, a song that cannot be in time, in time off: no places, the plain fade
+for (const [opts, more] of [[{}, u => { u.root.scAutoMixStyle = "fade" }], [{wild: true}], [{range: 1}], [{}, u => { u.root.scAutoMixSync = false }]]) {
+  const u = make({range: opts.range || 8, list: [song(1, 120, 80000), song(2, 124, 75000, {wild: opts.wild}), song(3, 118, 90000)]}); u.root.scAutoMixStyle = "eq"; if (more) more(u); u.begin(1, 0)
+  u.until(s => s.fades.some(f => f[2] === "in")); assert.deepEqual(u.fades.filter(f => f[2] === "in" || f[2] === "out").map(f => f[7]), [[], []])
+}
+""")
+
     def test_wild_grid_and_a_tempo_out_of_reach_are_plain_fades(self):
         self.sim("""
 for (const [b, sync, why] of [[song(2, 124, 75000, {wild: true}), true, "new-grid"], [song(2, 150, 75000), true, "range"], [song(2, 124, 75000), false, "off"], [song(2, 124, 75000, {unknown: true}), true, "new-unknown"]]) {
@@ -744,11 +766,11 @@ root.scAmKeepSpeed = 2; scRestoreBpmOnUnsync = false; scUnsyncRestoreBpm(2); ass
         for name in ("EngineX_Continue", "EngineX_AutoMixHint"):
             self.assertEqual(page.count('"%s"' % name), 1)
         for text, shown in (("Auto Mix in Time", "root.scContinueMode === 2"), ("Auto Mix Length", "root.scContinueMode === 2"),
-                            ("Back to Own BPM", "root.scContinueMode === 2 && root.scAutoMixSync")):
+                            ("Auto Mix Style", "root.scContinueMode === 2 && root.scAutoMixSync"), ("Back to Own BPM", "root.scContinueMode === 2 && root.scAutoMixSync")):
             row = page[page.index('text: "%s"' % text):]
             self.assertEqual(re.search(r"visible: (.*)", row).group(1), shown, text)
         words = {ln.split("\t")[0]: ln.rstrip("\n").split("\t") for ln in (HERE.parent / "ui-mod/i18n.tsv").read_text(encoding="utf-8").splitlines()}
-        for text in ["Continue", "Auto Mix", "Off", "Auto", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "Auto Mix in Time", "Auto Mix Length", "Back to Own BPM"] + \
+        for text in ["Continue", "Auto Mix", "Off", "Auto", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "Auto Mix in Time", "Auto Mix Length", "Auto Mix Style", "Fade", "EQ", "Back to Own BPM"] + \
                 re.findall(r'"((?:Automix DJ|The next song)[^"]+)"', page):
             self.assertEqual(len([w for w in words.get(text, []) if w]), 4, text)
 

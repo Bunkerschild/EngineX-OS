@@ -131,7 +131,7 @@ function unit(source, opts) {
                 if (path === "fade") {
                     for (let d = 1; d <= 4; d++) if (q.get("d" + d)) {
                         const [kind, ms, keep] = q.get("d" + d).split(":")
-                        sim.fades.push([sim.now, d, kind, Number(ms || 0), q.get("apart") === "1", q.get("why") || "", q.get("bpm") || ""])
+                        sim.fades.push([sim.now, d, kind, Number(ms || 0), q.get("apart") === "1", q.get("why") || "", q.get("bpm") || "", q.get("d" + d).split(":").slice(3).map(Number)])
                         if (o.hook && !(o.hookDies && sim.fades.length > o.hookDies)) D[d].fade = {kind, ms: Number(ms || 0), keep: Number(keep || 0), at: sim.now, from: D[d].gain}
                     }
                     answer({taken: o.hook && !(o.hookDies && sim.fades.length > o.hookDies)})
@@ -152,7 +152,8 @@ function unit(source, opts) {
         const bar = 240000 / s.bpm, end = Math.min(s.end || s.len, s.len - 400)
         if (s.wild) return {known: true, lengthMs: s.len, fromMs: end - Math.min(bars * bar, end / 3), toMs: end, beat: false, bpm: s.bpm, inMs: s.first, inBeat: false, inBpm: 0}
         const to = s.first + Math.floor((end - s.first) / bar) * bar
-        return {known: true, lengthMs: s.len, fromMs: to - bars * bar, toMs: to, beat: true, bpm: s.bpm, inMs: s.cue || s.first, inBeat: true, inBpm: s.bpm, cue: !!s.cue}
+        return {known: true, lengthMs: s.len, fromMs: to - bars * bar, toMs: to, beat: true, bpm: s.bpm, inMs: s.cue || s.first, inBeat: true, inBpm: s.bpm, cue: !!s.cue,
+            midMs: to - bars * bar / 2, beatMs: bar / 4, inBeatMs: bar / 4, bassLate: s.bassLate || 0}
     }
     const f = x => 0.46 * Math.sin(Math.PI / 2 * x) + 0.54 * x
     sim.most = 0; sim.over = 0; sim.quiet = 0; sim.starts = []; sim.pairs = []

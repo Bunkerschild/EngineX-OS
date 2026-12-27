@@ -17,6 +17,7 @@
 	property bool scAutoMix: false
 	property bool scAutoMixKnown: false // stream-sync has said it once since the start
 	property bool scAutoMixSync: true
+	property string scAutoMixStyle: "fade" // or "eq": on the beat the hook mixes by shelves, the basses changing hands in the middle (auto_mix_eq.h)
 	property int scAutoMixBars: 4
 	property bool scAutoMixReturn: true
 	property int scAutoMixReturnBars: 16 // 0: Auto
@@ -543,7 +544,19 @@
 		const beats = scAm.inTime ? Math.round((a.pos - scAm.plan.fromMs) * a.own / 60000) : 0 // the screen stood still: it comes in so many beats later
 		if (beats > 0) scAmSeek(scAm.into, scAm.next.inMs + beats * 60000 / b.own, b.len)
 		scAmPlay(scAm.into, true)
-		scAmFade("d" + scAm.out + "=out:" + ms + ":8000&d" + scAm.into + "=in:" + ms + (scAm.inTime ? "" : "&apart=1&why=" + scAm.unfit) + "&bpm=" + a.bpm.toFixed(1) + ":" + b.own.toFixed(1), ok => { root.scAm.taken = ok; if (!ok) root.scAmLetGo("the hook does not answer") })
+		const eq = scAmEqPlaces()
+		scAmFade("d" + scAm.out + "=out:" + ms + ":8000" + eq[0] + "&d" + scAm.into + "=in:" + ms + (eq[1] ? ":0" + eq[1] : "") + (scAm.inTime ? "" : "&apart=1&why=" + scAm.unfit) + "&bpm=" + a.bpm.toFixed(1) + ":" + b.own.toFixed(1), ok => { root.scAm.taken = ok; if (!ok) root.scAmLetGo("the hook does not answer") })
+	}
+	// Auto Mix Style "EQ", for two songs on the same beat only: where in each song the basses change hands, as the frame of that song and its frames a
+	// second (:frame:rate). On the bar line in the middle, or so many beats later as the new song is without bass. Else nothing: the plain fade.
+	function scAmEqPlaces() {
+		const p = scAm.plan, n = scAm.next, none = ["", ""]
+		if (scAutoMixStyle !== "eq" || !scAm.inTime || !n || !(p.midMs > 0) || !(p.beatMs > 0) || !(n.inBeatMs > 0)) return none
+		// Both are counted from the plan of the song that goes: the other one may have been asked for when the length was another.
+		const mid = Math.round((p.midMs - p.fromMs) / p.beatMs), late = Math.min(n.bassLate || 0, mid / 2)
+		const at = (d, ms) => { const hz = scAmProp(d, "Track/SampleRate").value; return hz > 0 ? ":" + Math.round(ms * hz / 1000) + ":" + Math.round(hz) : "" }
+		const places = [at(scAm.out, p.midMs + late * p.beatMs), at(scAm.into, n.inMs + (mid + late) * n.inBeatMs)]
+		return places[0] && places[1] ? places : none
 	}
 	// The song is somewhere else than it would have played on to. A screen that stood still for a moment sees an old place once, and the right one with the
 	// next look; what a hand has moved stays moved.

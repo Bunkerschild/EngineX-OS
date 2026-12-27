@@ -34,9 +34,10 @@ var (
 	// "auto": 4 bars for each BPM that the song has to go back, 8 to 64 (scAmBackBars in auto_mix.qml). An older version does not know the word and
 	// goes on with its 16.
 	uiAutoMixReturnBars = []string{"auto", "2", "4", "8", "16"}
+	uiAutoMixStyles     = []string{"fade", "eq"} // "eq": for two songs on the same beat the hook mixes by shelves (tools/ui-mod/auto_mix_eq.h)
 )
 
-// autoMixText is its part of settings.conf: only what differs from the defaults (off; in time, 4 bars, back to the song's own BPM over 16).
+// autoMixText is its part of settings.conf: only what differs from the defaults (off; in time, 4 bars, back to the song's own BPM over 16, fade).
 func (v uiSettings) autoMixText() string {
 	text := ""
 	if v.AutoMix {
@@ -54,6 +55,9 @@ func (v uiSettings) autoMixText() string {
 	if v.AutoMixReturnBars != "16" && slices.Contains(uiAutoMixReturnBars, v.AutoMixReturnBars) {
 		text += "auto_mix_return_bars=" + v.AutoMixReturnBars + "\n"
 	}
+	if v.AutoMixStyle != "fade" && slices.Contains(uiAutoMixStyles, v.AutoMixStyle) {
+		text += "auto_mix_style=" + v.AutoMixStyle + "\n"
+	}
 	return text
 }
 
@@ -67,6 +71,10 @@ func (v *uiSettings) loadAutoMix(key, val string) {
 	case key == "auto_mix_return_bars":
 		if slices.Contains(uiAutoMixReturnBars, val) {
 			v.AutoMixReturnBars = val
+		}
+	case key == "auto_mix_style":
+		if slices.Contains(uiAutoMixStyles, val) {
+			v.AutoMixStyle = val
 		}
 	case val != "0" && val != "1":
 	case key == "auto_mix":
@@ -99,6 +107,11 @@ func (v *uiSettings) updateAutoMix(q url.Values) error {
 			return errors.New("invalid setting")
 		}
 	}
+	if q.Has("autoMixStyle") {
+		if next.AutoMixStyle = q.Get("autoMixStyle"); !slices.Contains(uiAutoMixStyles, next.AutoMixStyle) {
+			return errors.New("invalid setting")
+		}
+	}
 	*v = next
 	return nil
 }
@@ -110,6 +123,7 @@ const (
 	autoMixQuiet    = 0.05  // of the song's loud parts, -26 dB: below this the song is over
 	autoMixSteady   = 0.015 // beats of one transition may differ by this from their mean, else the grid is not one to mix by
 	autoMixUsualBPM = 120.0 // for the length of a fade when nobody knows the tempo
+	autoMixBassFrom = 0.35  // EQ style: a beat has bass when its low band reaches this much of the song's strong ones
 )
 
 type autoMixSong struct {
@@ -119,6 +133,8 @@ type autoMixSong struct {
 	beats    []enginedb.DisplayBeat
 	bpm      float64 // the library's, for a song without a usable grid; 0: unknown
 	cueMS    float64 // the Cue the DJ has set; below 0: none
+	low      []byte  // the low band of the overview,
+	binMS    float64 // so long each of its values
 }
 
 type autoMixPlan struct {
@@ -132,6 +148,12 @@ type autoMixPlan struct {
 	InBeat   bool    `json:"inBeat"`
 	InBPM    float64 `json:"inBpm"`
 	Cue      bool    `json:"cue"` // InMS is the DJ's own Cue
+	// EQ style, on steady grids only: the beat in the middle of the transition in the song that goes, how long a beat of it is and of the one that
+	// comes, and how many beats after the middle the new song has its bass (the old one's stays until then).
+	MidMS    float64 `json:"midMs,omitempty"`
+	BeatMS   float64 `json:"beatMs,omitempty"`
+	InBeatMS float64 `json:"inBeatMs,omitempty"`
+	BassLate int     `json:"bassLate,omitempty"`
 }
 
 // autoMixSound finds where the sound of an overview begins and ends, in milliseconds.
@@ -157,6 +179,42 @@ func autoMixSound(w enginedb.DisplayWave, rate, lengthMS float64) (first, last f
 	}
 	bin := w.SamplesPerBin * 1000 / rate
 	return min(float64(from)*bin, lengthMS), min(float64(to+1)*bin, lengthMS), true
+}
+
+// hasBass: has the bar that begins with this beat bass in two of its four beats or more?
+func (s autoMixSong) hasBass(beat int, strong float64) bool {
+	with := 0
+	for k := beat; k < beat+4 && k+1 < len(s.beats); k++ {
+		from, to := max(0, int(s.beats[k].MS/s.binMS)), min(len(s.low)-1, int(s.beats[k+1].MS/s.binMS))
+		for i := from; i <= to; i++ {
+			if float64(s.low[i]) >= strong*autoMixBassFrom {
+				with++
+				break
+			}
+		}
+	}
+	return with >= 2
+}
+
+// bassLate is for a new song that comes in at beat at, over so many bars: the basses change hands on the bar line in the middle, or, when the new one
+// has none yet in the bar after it (an intro of hi-hats), on the first bar line from which it has, at the latest after three quarters of the length.
+// In beats after the middle: 0 to bars.
+func (s autoMixSong) bassLate(at, bars int) int {
+	if len(s.low) == 0 || s.binMS <= 0 {
+		return 0
+	}
+	sorted := slices.Clone(s.low)
+	slices.Sort(sorted)
+	strong := float64(sorted[len(sorted)*19/20]) // its strong bass: the level that a twentieth of the song reaches
+	if strong < 8 {
+		return 0 // no bass anywhere: nothing to wait for
+	}
+	for late := 0; late < bars; late += 4 {
+		if s.hasBass(at+2*bars+late, strong) {
+			return late
+		}
+	}
+	return bars
 }
 
 // autoMixTempo is the mean tempo of the beats from a to b, and whether they are steady.
@@ -205,6 +263,7 @@ func (s autoMixSong) plan(bars int) autoMixPlan {
 		}
 		if steady && end-s.beats[last].MS < 4.5*60000/got && length <= third && autoMixDownbeat(s.beats[from]) {
 			p.Beat, p.FromMS, p.ToMS = true, s.beats[from].MS, s.beats[last].MS
+			p.MidMS, p.BeatMS = s.beats[from+2*bars].MS, length/float64(bars*4)
 		}
 	}
 	p.BPM = bpm
@@ -235,6 +294,7 @@ func (s autoMixSong) plan(bars int) autoMixPlan {
 		if p.InBPM, steady = autoMixTempo(s.beats, at, min(at+bars*4, len(s.beats)-1)); steady && s.beats[at].MS < p.FromMS {
 			p.InBeat = true
 			p.InMS = s.beats[at].MS
+			p.InBeatMS, p.BassLate = 60000/p.InBPM, s.bassLate(at, bars)
 		}
 	}
 	return p
@@ -256,6 +316,10 @@ func autoMixRow(ctx context.Context, db *sql.DB, id int64) (s autoMixSong, ok bo
 	s.lengthMS, s.beats, s.cueMS = perf.DurationMS, perf.Beats, -1
 	if s.firstMS, s.lastMS, ok = autoMixSound(perf.Overview, perf.SampleRate, perf.DurationMS); !ok {
 		return s, false
+	}
+	s.low, s.binMS = make([]byte, len(perf.Overview.Bands)/3), perf.Overview.SamplesPerBin*1000/perf.SampleRate
+	for i := range s.low {
+		s.low[i] = perf.Overview.Bands[3*i]
 	}
 	if c, err := enginedb.ParseDeckCuesAndLoops(track, cues, nil, 0); err == nil && c.MainCueAdjusted && c.MainCue >= 0 && c.SampleRate > 0 {
 		s.cueMS = c.MainCue * 1000 / c.SampleRate
@@ -330,14 +394,17 @@ func (s *Server) autoMixSongGet(w http.ResponseWriter, r *http.Request) {
 
 // ---- the way to the hook ----
 
-// autoMixFeedPath holds four wants of 32 bytes (u32 seq, serial, kind, ms, keep_ms, apart; u64 posted_ns) and behind them four answers of the hook of
-// 16 bytes (u32 serial, kind; f32 gain; u32 blocks), little-endian: struct sc_am_feed in tools/ui-mod/auto_mix.h.
+// autoMixFeedPath holds four wants of 32 bytes (u32 seq, serial, kind, ms, keep_ms, apart; u64 posted_ns), behind them four answers of the hook of
+// 16 bytes (u32 serial, kind; f32 gain; u32 blocks) and behind those what the EQ style adds to a want, 16 bytes each (u32 serial, rate, swap, 0),
+// little-endian: struct sc_am_feed in tools/ui-mod/auto_mix.h.
 var autoMixFeedPath = "/run/enginex/auto-mix"
 
 const (
 	autoMixWantSize = 32
 	autoMixToldSize = 16
-	autoMixFeedSize = 4 * (autoMixWantSize + autoMixToldSize)
+	autoMixEqSize   = 16
+	autoMixEqAt     = 4 * (autoMixWantSize + autoMixToldSize)
+	autoMixFeedSize = autoMixEqAt + 4*autoMixEqSize
 	autoMixLongest  = 180000 // SC_AM_LONGEST_MS
 )
 
@@ -357,9 +424,12 @@ type autoMixWant struct {
 	kind     uint32
 	ms, keep uint32
 	apart    uint32 // 1: the two songs are not on the same beat (equal power then)
+	swap     uint32 // EQ style: the frame of this deck's song at which the basses have changed hands,
+	rate     uint32 // and the frames a second of that song; 0: the plain fade
 }
 
-// parseAutoMixWants reads d1=in:7500:0&d2=out:7500:4000, in the order of the decks, and apart=1 for two songs that are not on the same beat.
+// parseAutoMixWants reads d1=in:7500:0&d2=out:7500:4000, in the order of the decks, and apart=1 for two songs that are not on the same beat. An "in"
+// or an "out" of the EQ style has two more numbers, the frame at which the basses change hands and the song's frames a second: d1=in:7500:0:352800:44100.
 func parseAutoMixWants(q url.Values) ([]autoMixWant, error) {
 	var wants []autoMixWant
 	var apart uint32
@@ -378,7 +448,7 @@ func parseAutoMixWants(q url.Values) ([]autoMixWant, error) {
 		part := strings.Split(v, ":")
 		w := autoMixWant{deck: deck, apart: apart}
 		kind := slices.Index(autoMixKinds, part[0])
-		if kind < 0 || len(part) > 3 {
+		if kind < 0 || len(part) > 5 || len(part) == 4 {
 			return nil, errors.New("invalid deck")
 		}
 		w.kind = uint32(kind)
@@ -390,6 +460,14 @@ func parseAutoMixWants(q url.Values) ([]autoMixWant, error) {
 				}
 				*to = uint32(n)
 			}
+		}
+		if len(part) == 5 {
+			swap, err1 := strconv.ParseUint(part[3], 10, 32)
+			rate, err2 := strconv.ParseUint(part[4], 10, 32)
+			if err1 != nil || err2 != nil || rate < 8000 || rate > 192000 || (autoMixKinds[kind] != "in" && autoMixKinds[kind] != "out") {
+				return nil, errors.New("invalid place")
+			}
+			w.swap, w.rate = uint32(swap), uint32(rate)
 		}
 		wants = append(wants, w)
 	}
@@ -450,6 +528,13 @@ func autoMixPostLocked(f *os.File, wants []autoMixWant) (map[int]uint32, error) 
 		binary.LittleEndian.PutUint32(b[20:], w.apart)
 		binary.LittleEndian.PutUint64(b[24:], trackGainMonoNS())
 		if _, err := f.WriteAt(b[4:], off+4); err != nil {
+			return nil, err
+		}
+		var eq [autoMixEqSize]byte // under the same odd seq: the hook takes both or neither
+		binary.LittleEndian.PutUint32(eq[0:], serial)
+		binary.LittleEndian.PutUint32(eq[4:], w.rate)
+		binary.LittleEndian.PutUint32(eq[8:], w.swap)
+		if _, err := f.WriteAt(eq[:], autoMixEqAt+int64(w.deck-1)*autoMixEqSize); err != nil {
 			return nil, err
 		}
 		next := (seq | 1) + 1
@@ -536,6 +621,9 @@ func autoMixLine(q url.Values, wants []autoMixWant, taken bool) string {
 		return ""
 	}
 	how := "on the beat"
+	if in.rate != 0 && out.rate != 0 {
+		how += ", EQ"
+	}
 	if in.apart != 0 {
 		if how = autoMixApart[q.Get("why")]; how == "" {
 			how = "no reason given"
