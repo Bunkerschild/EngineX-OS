@@ -846,7 +846,8 @@ def delete_on_screen(service, list_title, name, other):
     stemmed_after_load(name, 0, name)
     back_to_list()
     another_song_on_the_deck(service, list_title, name)
-    stems_list_swipe(service, list_title, name, other)
+    if service != "tidal":  # TIDAL with the DJ's own login shows the account's playlists only: no Stems list of ours
+        stems_list_swipe(service, list_title, name, other)
 
 
 def stems_list_swipe(service, list_title, name, other):

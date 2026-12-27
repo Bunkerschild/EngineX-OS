@@ -160,7 +160,7 @@ const Planck = {librarianController: {devicesController: {isCurrentDeviceNetwork
   stemsQueueManager: {startRenderTracks: () => calls.push('render')}}};
 let calls = [], scStemBusy = false, textCommitValid = '', listPath = '';
 const root = {scUiLoaded: true, scScope: 'deezer', scTidalLoggedIn: false, scT: s => s, scSwipeDeck: () => 0,
-  scInServiceStems: () => /(^|\x01)(Stems|enginex-stems-[^\x01]*)$/.test(listPath),
+  scInServiceStems: () => /(^|\x01)enginex-stems-[^\x01]*$/.test(listPath),
   scOfficialUri: id => 'streaming://TIDAL/Track/' + id, scReStreamed: uri => calls.push('delete ' + uri), scReRoute: () => { calls.push('local'); return true; },
   scStemStream: () => { calls.push('queue'); return true; }, scStemOfficial: () => { calls.push('official'); return true; }, scReNotice: () => {}};
 const scOfficialRow = () => false, scStockStreamRow = () => false, scRowStreamUri = () => '';
@@ -180,7 +180,7 @@ function run(stemmed, path) {
   eval(body);
   return {labels, colors, calls, message: textCommitValid};
 }
-let r = run(true, 'Collection\x01My Playlists\x01Stems');
+let r = run(true, 'Collection\x01My Playlists\x01enginex-stems-deezer');
 if (left) {
   assert.deepEqual(r.labels, ['Deck 1', 'Stems']); assert.ok(!r.calls.some(c => c.startsWith('delete')));
 } else {
@@ -188,9 +188,9 @@ if (left) {
   assert.deepEqual(r.colors, ['g', 'red']);
   assert.deepEqual(r.calls, ['delete streaming://TIDAL/Track/7'], 'the question, and nothing is queued or made');
   assert.equal(r.message, 'Delete Stems');
-  assert.deepEqual(run(true, 'Collection\x01My Playlists\x01enginex-stems-deezer').labels, ['Deck 1', 'Delete Stems']);
+  assert.deepEqual(run(true, 'Collection\x01My Playlists\x01enginex-stems-jellyfin-3').labels, ['Deck 1', 'Delete Stems']);
 }
-for (const [stemmed, path] of [[false, 'Collection\x01My Playlists\x01Stems'], [true, 'Collection\x01My Playlists\x01Mock Chart'], [true, 'Collection\x01Stems of 2020'], [true, '']]) {
+for (const [stemmed, path] of [[false, 'Collection\x01My Playlists\x01enginex-stems-deezer'], [true, 'Collection\x01My Playlists\x01Stems'], [true, 'Collection\x01My Playlists\x01Mock Chart'], [true, 'Collection\x01Stems of 2020'], [true, '']]) {
   r = run(stemmed, path);
   assert.deepEqual(r.labels, ['Deck 1', 'Stems'], stemmed + ' ' + path);
   assert.deepEqual(r.colors, ['g', 'blue']);
@@ -210,8 +210,8 @@ for (const [stemmed, path] of [[false, 'Collection\x01My Playlists\x01Stems'], [
     def test_the_list_is_known_by_the_playlist_on_the_screen(self):
         script = ("const assert = require('node:assert/strict');\nlet scStreamingLists = null;\n" + present_functions(["scInServiceStems"]) + r"""
 assert.equal(scInServiceStems(), false);
-for (const [path, want] of [['Collection\x01My Playlists\x01Stems', true], ['Collection\x01Stems', true], ['Collection\x01My Playlists\x01enginex-stems-tidal', true],
-  ['Collection\x01My Playlists\x01Old Stems', false], ['Collection\x01My Playlists\x01Stems\x01More', false], ['Collection\x01My Playlists', false], ['', false]]) {
+for (const [path, want] of [['Collection\x01My Playlists\x01enginex-stems-tidal', true], ['Collection\x01enginex-stems-deezer', true], ['Collection\x01My Playlists\x01Stems', false],
+  ['Collection\x01My Playlists\x01Old enginex-stems-x', false], ['Collection\x01My Playlists\x01enginex-stems-deezer\x01More', false], ['Collection\x01My Playlists', false], ['', false]]) {
   scStreamingLists = {currentListPath: path};
   assert.equal(scInServiceStems(), want, path);
 }

@@ -11804,10 +11804,11 @@ SERVICES_MAIN = """
 		}
 		x.send()
 	}
-	// The list on the screen is a service's own Stems list (the one stems/source puts a song into): the playlist named "Stems".
+	// The list on the screen is a service's own Stems list (the one stems/source puts a song into). Its path ends in the list's id as stream-sync
+	// names it (stemsListID), so a playlist the DJ happens to call "Stems" is not taken for it.
 	function scInServiceStems() {
 		const lists = scStreamingLists
-		return !!lists && /(^|\x01)(Stems|enginex-stems-[^\x01]*)$/.test(String(lists.currentListPath || ""))
+		return !!lists && /(^|\x01)enginex-stems-[^\x01]*$/.test(String(lists.currentListPath || ""))
 	}
 	function scReStreamed(uri) {
 		if (scPerfBlocksOptional) { scReNotice(scPausedText(), false); return }
