@@ -7,7 +7,11 @@
  * sc_stems_carry_dir the statements that fill that row (pkg/webui/stems_carry.go), under a name the row's path gives.
  * When Engine reads the row, they run here, on Engine's own connection, "@ID" being the row. Each statement holds in its
  * WHERE what stream-sync read, so a row the DJ has touched since is left alone. A row that was filled is noted in
- * sc_stems_carried_dir: it is not filled again. */
+ * sc_stems_carried_dir.
+ *
+ * The other way round, after the Stems of a copy are deleted, the statements are for the streamed row (path
+ * "streaming://..."), named "u-..." by its library and path. Engine reads it when the song is next loaded, which can be
+ * after Turn Off: the folder is on /data. */
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -18,32 +22,64 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <utime.h>
 #include "rekordbox_analysis.h" /* struct sc_rbx_sqlite */
 
 /* Variables for the tests. */
-static const char *sc_stems_carry_dir = "/run/enginex/stems-carry";
+static const char *sc_stems_carry_dir = "/data/enginex/state/stems-carry";
 static const char *sc_stems_carried_dir = "/data/enginex/state/stems-carried";
-static const long sc_stems_carry_ttl = 600; /* seconds: a load that never came */
+static const long sc_stems_carry_ttl = 600;                  /* seconds, a copy's: a load that never came */
+static const long sc_stems_carry_stream_ttl = 90L * 86400;   /* a streamed row's */
 
-/* Whether any statement waits: the only thing done at a read while none does. "any" older than the statements may be is removed,
- * so a load that never came does not cost a query at every read from then on. */
+#define SC_STEMS_CARRY_NAME 19 /* "u-", 16 digits and the end */
+
+static long sc_stems_carry_age(const char *name) {
+    return strncmp(name, "u-", 2) ? sc_stems_carry_ttl : sc_stems_carry_stream_ttl;
+}
+
+/* Whether any statement waits: the only thing done at a read while none does. Once "any" is older than a copy's statements
+ * may be, the folder is looked through: what is too old goes, and "any" with it when nothing is left, so that a load that
+ * never came does not cost a query at every read from then on. */
 static int sc_stems_carry_waits(void) {
-    char any[256];
+    char any[256], file[512];
     struct stat st;
     snprintf(any, sizeof any, "%s/any", sc_stems_carry_dir);
     if (stat(any, &st)) return 0;
-    if (time(NULL) - st.st_mtime <= sc_stems_carry_ttl) return 1;
-    unlink(any);
-    return 0;
+    const time_t now = time(NULL);
+    if (now - st.st_mtime <= sc_stems_carry_ttl) return 1;
+    DIR *dir = opendir(sc_stems_carry_dir);
+    if (!dir) return 0;
+    int left = 0;
+    for (const struct dirent *e; (e = readdir(dir));) {
+        if (e->d_name[0] == '.' || !strcmp(e->d_name, "any")) continue;
+        snprintf(file, sizeof file, "%s/%s", sc_stems_carry_dir, e->d_name);
+        if (stat(file, &st)) continue;
+        if (now - st.st_mtime > sc_stems_carry_age(e->d_name)) unlink(file);
+        else left = 1;
+    }
+    closedir(dir);
+    if (left) utime(any, NULL); /* looked through: not again for a while */
+    else unlink(any);
+    return left;
 }
 
-/* The name a row's path gives: FNV-1a of its last two parts, "<song>/<file>". */
-static void sc_stems_carry_key(const char *path, char out[17]) {
+static uint64_t sc_stems_carry_hash(uint64_t h, const char *s) {
+    for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ULL;
+    return h;
+}
+
+/* The name a row gives its statements: a file's by the last two parts of its path, "<song>/<file>"; a streamed row's by its
+ * library and its path. FNV-1a, as in pkg/webui. */
+static void sc_stems_carry_key(const char *uuid, const char *path, char out[SC_STEMS_CARRY_NAME]) {
+    uint64_t h = 14695981039346656037ULL;
+    if (!strncmp(path, "streaming://", 12)) {
+        h = sc_stems_carry_hash(sc_stems_carry_hash(sc_stems_carry_hash(h, uuid), " "), path);
+        snprintf(out, SC_STEMS_CARRY_NAME, "u-%016llx", (unsigned long long)h);
+        return;
+    }
     const char *p = path + strlen(path);
     for (int slashes = 0; p > path && (p[-1] != '/' || ++slashes < 2);) p--;
-    uint64_t h = 14695981039346656037ULL;
-    for (; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ULL;
-    snprintf(out, 17, "%016llx", (unsigned long long)h);
+    snprintf(out, SC_STEMS_CARRY_NAME, "%016llx", (unsigned long long)sc_stems_carry_hash(h, p));
 }
 
 struct sc_stems_carry_row {
@@ -72,7 +108,7 @@ static int sc_stems_carry_count(void *arg, int n, char **v, char **names) {
 }
 
 /* The statements in file with the row's number for every "@ID", between the two counts; NULL when there is no such file. */
-static char *sc_stems_carry_sql(const char *file, long long track) {
+static char *sc_stems_carry_sql(const char *file, long long track, long ttl) {
     static const char head[] = "SAVEPOINT sc_stems_carry; SELECT total_changes();\n";
     static const char tail[] = "SELECT total_changes(); RELEASE sc_stems_carry";
     char *raw = NULL, *sql = NULL;
@@ -80,7 +116,7 @@ static char *sc_stems_carry_sql(const char *file, long long track) {
     int fd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return NULL;
     if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size < (4 << 20) &&
-        time(NULL) - st.st_mtime <= sc_stems_carry_ttl && (raw = malloc((size_t)st.st_size + 1)) &&
+        time(NULL) - st.st_mtime <= ttl && (raw = malloc((size_t)st.st_size + 1)) &&
         read(fd, raw, (size_t)st.st_size) == (ssize_t)st.st_size) {
         raw[st.st_size] = 0;
         char number[24];
@@ -125,12 +161,12 @@ static void sc_stems_carry_tidy(void) {
 static const char *sc_stems_carry_fill(const struct sc_rbx_sqlite *q, void *db, long long track) {
     if (track <= 0 || !sc_stems_carry_waits()) return NULL;
     struct sc_stems_carry_row row = {.rows = 0};
-    char query[128], key[17], file[256];
+    char query[128], key[SC_STEMS_CARRY_NAME], file[256];
     snprintf(query, sizeof query, "SELECT coalesce(path,''), (SELECT uuid FROM Information) FROM Track WHERE id=%lld", track);
     if (q->exec(db, query, sc_stems_carry_path, &row, NULL) || !row.rows) return NULL;
-    sc_stems_carry_key(row.path, key);
+    sc_stems_carry_key(row.uuid, row.path, key);
     snprintf(file, sizeof file, "%s/%s", sc_stems_carry_dir, key);
-    char *sql = sc_stems_carry_sql(file, track);
+    char *sql = sc_stems_carry_sql(file, track, sc_stems_carry_age(key));
     if (!sql) return NULL;
     int rc;
     /* Another connection of Engine's may be writing: wait a moment, as the other fills do. */

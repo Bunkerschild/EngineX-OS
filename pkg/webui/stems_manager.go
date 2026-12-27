@@ -1470,6 +1470,7 @@ func (s *Server) stemsDeckResult(w http.ResponseWriter, r *http.Request) {
 		}
 		if deleted != "" { // the copy of a streamed song is in that service's Stems list (#545)
 			s.forgetStemmed(context.WithoutCancel(r.Context()), deleted)
+			s.carryBackLater(deleted) // what the DJ set on the copy goes back to the streamed song (#470)
 		}
 	}()
 	st.mu.Lock()

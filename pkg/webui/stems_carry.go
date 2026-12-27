@@ -8,8 +8,8 @@ package webui
 // are the same sound on the same samples, and leaves the statements for the UI hook, which runs them on Engine's own connection when
 // Engine reads the copy's analysis (tools/ui-mod/stems_carry.h). Nothing is written to a library from here.
 //
-// It happens once: a copy that has a hot cue or a saved loop is left alone, the hook notes the row it filled, and from then on each row
-// keeps its own.
+// The first time it happens once: a copy that has a hot cue or a saved loop is left alone and the hook notes the row it filled. From then
+// on each row keeps its own, and what the DJ does on one of them follows the song to the other one (stems_carry_pairs.go).
 
 import (
 	"bytes"
@@ -37,13 +37,16 @@ import (
 )
 
 var (
-	stemsCarryDir   = "/run/enginex/stems-carry"          // one-shot statements for the hook; stems_carry.h reads them
+	// One-shot statements for the hook; stems_carry.h reads them. On /data: a streamed row's wait until its next load, after Turn Off too.
+	stemsCarryDir   = "/data/enginex/state/stems-carry"
 	stemsCarriedDir = "/data/enginex/state/stems-carried" // the hook's note of each row it filled: "<library uuid> <track id>"
 )
 
 const (
-	stemsCarryAny = "any"            // there while some statement waits: all the hook looks at when none does
-	stemsCarryTTL = 10 * time.Minute // a load that never came
+	stemsCarryAny       = "any"               // there while some statement waits: all the hook looks at when none does
+	stemsCarryTTL       = 10 * time.Minute    // a copy's: a load that never came
+	stemsCarryStreamTTL = 90 * 24 * time.Hour // a streamed row's
+	stemsCarryStream    = "u-"                // how a streamed row's file is named apart
 	// stemsCarrySlack is how far a length Engine counted may be from one counted here for the same encoded file (an encoder's padding),
 	// for a row that does not say how large the file was.
 	stemsCarrySlack = 4608
@@ -51,7 +54,7 @@ const (
 
 // perfRow is one library row with what the DJ can prepare on it.
 type perfRow struct {
-	uuid                                string
+	uuid, path                          string
 	id, edit                            int64
 	track, overview, beat, cues, loops  []byte
 	activeLoops, bpm, bpmAnalyzed, tkey sql.NullFloat64
@@ -63,29 +66,131 @@ const perfSelect = `SELECT (SELECT uuid FROM Information), t.id, coalesce(t.last
 	p.beatData, p.quickCues, p.loops, p.activeOnLoadLoops, t.bpm, t.bpmAnalyzed, t.key, t.isBeatGridLocked, coalesce(t.path, ''),
 	coalesce(t.uri, ''), t.fileBytes FROM Track t LEFT JOIN PerformanceData p ON p.trackId = t.id `
 
-// stemsCarry is one load's work: the prepared rows of the streamed song and the rows of its copy.
+// stemsCarry is one load's work: the rows of the streamed song and the rows of its copy.
 type stemsCarry struct {
-	source  *perfRow  // the row whose work goes over; nil: nothing was prepared
-	copies  []perfRow // the copy's rows (none: Engine has not imported it yet)
-	library string    // where Engine keeps the copy
+	rows   []perfRow // the streamed song's, in every library there is
+	copies []perfRow // the copy's (none: Engine has not imported it yet)
 }
 
 // carryPrepared leaves for the hook what the DJ prepared on the streamed song named by uris, for its copy with Stems at copyPath. streams
-// are files that may be what Engine played for those uris. A song with nothing prepared, or a copy that has cues of its own, costs two
-// reads of the libraries and nothing else. It returns within stemsCarryAnswer: what only listening can tell comes with a later load.
+// are files that may be what Engine played for those uris. A song with nothing to carry costs two reads of the libraries and a note. It
+// returns within stemsCarryAnswer: what only listening can tell comes with a later load.
 func (s *Server) carryPrepared(ctx context.Context, uris []string, official string, copyPath string, streams []string) {
 	ctx, cancel := context.WithTimeout(ctx, stemsCarryAnswer)
 	defer cancel()
 	c, why := s.stemsCarryRows(ctx, uris, official, copyPath)
-	if c == nil || c.source == nil {
+	if c == nil {
 		if why != "" {
 			log.Printf("stream-sync: stems cues: %s", why)
 		}
 		return
 	}
+	mine := firstAnalysed(c.copies)
+	if note := loadStemsPair(copyPath); note != nil && mine != nil {
+		if row := note.row(c.rows); row != nil {
+			s.carryOn(ctx, note, row, mine, c.copies, copyPath, streams)
+			return
+		}
+	}
+	// No note of these two rows: what was prepared on the streamed song goes to a copy the DJ has not worked on.
+	source := preparedRow(c.rows)
+	if source == nil {
+		// Nothing on the streamed song. Noted, so that what the DJ sets on the copy can come back to it: it cannot replace anything.
+		if row := lastEdited(c.rows); row != nil && prepDigest(*row) == "" {
+			if err := saveStemsPair(copyPath, &stemsPair{UUID: row.uuid, ID: row.id, Path: row.path}); err != nil {
+				log.Printf("stream-sync: stems cues: %v", err)
+			}
+		}
+		return
+	}
+	for _, row := range c.copies {
+		cues, errC := decodeQuickCues(row.cues)
+		loops, errL := decodeSavedLoops(row.loops)
+		if errC != nil || errL != nil {
+			log.Printf("stream-sync: stems cues: not carried over, the copy's cues could not be read")
+			return
+		}
+		if cues.hotCues() > 0 || loops.set() > 0 {
+			return // the DJ's own: never overwritten
+		}
+		if stemsMarked(stemsCarryKeys(copyPath), row) {
+			return // it was carried over once: from then on each keeps its own
+		}
+	}
+	sound, ok := s.soundOfPair(ctx, *source, c.copies, copyPath, streams)
+	if !ok {
+		return
+	}
+	statements, after, what, err := stemsCarrySQL(*source, c.copies, sound)
+	if err != nil {
+		if s.stemsEar.refused(stemsPairKey(*source, copyPath, true)+"\x00sql", err) {
+			log.Printf("stream-sync: stems cues: not carried over: %v", err)
+		}
+		return
+	}
+	if statements == "" {
+		return
+	}
+	// Until the statements run, the two were last alike with nothing on either.
+	note := &stemsPair{UUID: source.uuid, ID: source.id, Path: source.path, Next: &stemsSides{Stream: prepDigest(*source), Copy: prepDigest(after)}, To: "copy"}
+	if mine != nil {
+		note.Base.Copy = prepDigest(*mine)
+	}
+	note.compared(copyPath, sound.shift)
+	if err := handOver(copyPath, note, stemsCarryKeys(copyPath), statements); err != nil {
+		log.Printf("stream-sync: stems cues: not carried over: %v", err)
+		return
+	}
+	log.Printf("stream-sync: stems cues: %s of the streamed song for its copy with Stems (%s, moved %d samples)", what, sound.how, sound.shift)
+}
+
+// carryOn is a load of a pair that was noted: what the DJ has set on the streamed row since goes to the copy, if the copy is as it was.
+func (s *Server) carryOn(ctx context.Context, note *stemsPair, row, mine *perfRow, copies []perfRow, copyPath string, streams []string) {
+	note.settle(copyPath, row, mine)
+	theirs, held := prepDigest(*row), prepDigest(*mine)
+	switch {
+	case theirs == note.Base.Stream || !analysed(row):
+	case held != note.Base.Copy:
+		if s.stemsEar.refused("both\x00"+copyPath+theirs+held, nil) {
+			log.Printf("stream-sync: stems cues: both the streamed song and its copy with Stems have new work: each keeps its own")
+		}
+	default:
+		sound, ok := s.soundOfPair(ctx, *row, copies, copyPath, streams)
+		if !ok {
+			return
+		}
+		statements, after, what, err := stemsReplaceSQL(*row, *mine, sound.shift)
+		if err != nil {
+			if s.stemsEar.refused(stemsPairKey(*row, copyPath, true)+"\x00sql", err) {
+				log.Printf("stream-sync: stems cues: not carried over: %v", err)
+			}
+			return
+		}
+		note.compared(copyPath, sound.shift)
+		if statements == "" { // both hold it already
+			note.Base, note.Next, note.To = stemsSides{Stream: theirs, Copy: held}, nil, ""
+			err = saveStemsPair(copyPath, note)
+		} else {
+			note.Next, note.To = &stemsSides{Stream: theirs, Copy: prepDigest(after)}, "copy"
+			if err = handOver(copyPath, note, stemsCarryKeys(copyPath), statements); err == nil {
+				log.Printf("stream-sync: stems cues: %s of the streamed song for its copy with Stems (%s, moved %d samples)", what, sound.how, sound.shift)
+			}
+		}
+		if err != nil {
+			log.Printf("stream-sync: stems cues: not carried over: %v", err)
+		}
+		return
+	}
+	if err := saveStemsPair(copyPath, note); err != nil {
+		log.Printf("stream-sync: stems cues: %v", err)
+	}
+}
+
+// soundOfPair compares the file source was prepared on with the copy. Without listening where that tells; else by ear, behind the decks:
+// waited for as long as ctx allows. false: not now, or never, which was said once.
+func (s *Server) soundOfPair(ctx context.Context, source perfRow, copies []perfRow, copyPath string, streams []string) (stemsSound, bool) {
 	// The download the Stems were made from stands beside their folder; then the gateway's own file, and what Engine holds of its streams.
 	cache := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(copyPath))), filepath.Base(filepath.Dir(copyPath))+filepath.Ext(copyPath))
-	source, copies := *c.source, c.copies
 	files := stemsFiles(source, append(append([]string{cache}, streams...), s.engineStreams()...))
 	key := stemsPairKey(source, copyPath, len(files) > 0)
 	sound, err := stemsSameSound(ctx, source, copies, copyPath, files, nil)
@@ -95,7 +200,7 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 			return stemsSameSound(ctx, source, copies, copyPath, files, ear)
 		})
 		if heard == nil {
-			return
+			return stemsSound{}, false
 		}
 		select {
 		case <-heard.done:
@@ -103,42 +208,23 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 			select {
 			case <-heard.done:
 			case <-ctx.Done():
-				return // the deck gets its copy now; a later load has what was heard
+				return stemsSound{}, false // the deck gets its copy now; a later load has what was heard
 			}
 		}
-		if sound, err = heard.sound, heard.err; err != nil {
-			return // said once, where it was heard
-		}
+		return heard.sound, heard.err == nil // an error was said once, where it was heard
 	case err != nil:
 		if s.stemsEar.refused(key, err) {
 			log.Printf("stream-sync: stems cues: not carried over: %v", err)
 		}
-		return
+		return stemsSound{}, false
 	}
-	statements, what, err := stemsCarrySQL(source, copies, sound)
-	if err != nil {
-		if s.stemsEar.refused(key+"\x00sql", err) {
-			log.Printf("stream-sync: stems cues: not carried over: %v", err)
-		}
-		return
-	}
-	if statements == "" {
-		return
-	}
-	if err := writeStemsCarry(copyPath, statements); err != nil {
-		log.Printf("stream-sync: stems cues: not carried over: %v", err)
-		return
-	}
-	log.Printf("stream-sync: stems cues: %s of the streamed song for its copy with Stems (%s, moved %d samples)", what, sound.how, sound.shift)
+	return sound, true
 }
 
-// stemsCarryRows reads both sides. nil, or a nil source: there is nothing to do, and why is worth a line only when the DJ had prepared something.
+// stemsCarryRows reads both sides. nil: the streamed song has no row here, or the copy's library did not answer, which why says.
 func (s *Server) stemsCarryRows(ctx context.Context, uris []string, official string, copyPath string) (*stemsCarry, string) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	dataRoot, mediaRoot := s.shadow.dataRoot, s.shadow.mediaRoot
-	libs := []string{filepath.Join(dataRoot, "AppDataUser/AIR Music Technology/Engine/Engine Library/Database2/stm.db")}
-	libs = append(libs, streamedRowLibraries(dataRoot, mediaRoot)...)
 	where, args := []string{}, []any{}
 	for _, uri := range uris {
 		where, args = append(where, "t.uri = ?"), append(args, uri)
@@ -152,51 +238,53 @@ func (s *Server) stemsCarryRows(ctx context.Context, uris []string, official str
 	if len(where) == 0 {
 		return nil, ""
 	}
+	c := &stemsCarry{rows: s.streamedRows(ctx, strings.Join(where, " OR "), args, func(_, uri string) bool {
+		if slices.Contains(uris, uri) {
+			return true
+		}
+		id, ok := officialTrackID(uri)
+		return ok && id == official
+	})}
+	if len(c.rows) == 0 {
+		return nil, ""
+	}
+	var err error
+	c.copies, err = readCopyRows(ctx, engineLibrary(copyPath, s.shadow.dataRoot, s.shadow.mediaRoot), copyPath)
+	if err != nil {
+		return nil, fmt.Sprintf("not carried over, the library of the copy did not answer: %v", err)
+	}
+	return c, ""
+}
+
+// streamedRows are the rows of streamed songs that match where, in every library there is.
+func (s *Server) streamedRows(ctx context.Context, where string, args []any, keep func(path, uri string) bool) []perfRow {
+	dataRoot, mediaRoot := s.shadow.dataRoot, s.shadow.mediaRoot
+	libs := []string{filepath.Join(dataRoot, "AppDataUser/AIR Music Technology/Engine/Engine Library/Database2/stm.db")}
 	var rows []perfRow
-	for _, mdb := range libs {
-		found, err := readPerfRows(ctx, mdb, "WHERE "+strings.Join(where, " OR "), args, func(path, uri string) bool {
-			if slices.Contains(uris, uri) {
-				return true
-			}
-			id, ok := officialTrackID(uri)
-			return ok && id == official
-		})
+	for _, mdb := range append(libs, streamedRowLibraries(dataRoot, mediaRoot)...) {
+		found, err := readPerfRows(ctx, mdb, "WHERE "+where, args, keep)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Printf("stream-sync: stems cues: %v", err)
 		}
 		rows = append(rows, found...)
 	}
-	source := preparedRow(rows)
-	if source == nil {
-		return nil, ""
-	}
-	c := &stemsCarry{source: source, library: engineLibrary(copyPath, dataRoot, mediaRoot)}
+	return rows
+}
+
+// readCopyRows are the rows library has for the copy at copyPath; none, and no error, when it has no database.
+func readCopyRows(ctx context.Context, library, copyPath string) ([]perfRow, error) {
 	name := filepath.Base(copyPath)
-	copies, err := readPerfRows(ctx, filepath.Join(c.library, "Database2/m.db"), "WHERE t.filename IN (?,?,?)",
+	rows, err := readPerfRows(ctx, filepath.Join(library, "Database2/m.db"), "WHERE t.filename IN (?,?,?)",
 		[]any{name, norm.NFC.String(name), norm.NFD.String(name)}, func(path, _ string) bool {
 			if !filepath.IsAbs(path) {
-				path = filepath.Join(c.library, path)
+				path = filepath.Join(library, path)
 			}
 			return norm.NFC.String(filepath.Clean(path)) == norm.NFC.String(filepath.Clean(copyPath))
 		})
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Sprintf("not carried over, the library of the copy did not answer: %v", err)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
 	}
-	c.copies = copies
-	for _, row := range copies {
-		cues, errC := decodeQuickCues(row.cues)
-		loops, errL := decodeSavedLoops(row.loops)
-		if errC != nil || errL != nil {
-			return nil, "not carried over, the copy's cues could not be read"
-		}
-		if cues.hotCues() > 0 || loops.set() > 0 {
-			return nil, "" // the DJ's own: never overwritten
-		}
-		if stemsCarriedBefore(copyPath, row) {
-			return nil, "" // it was carried over once: from then on each keeps its own
-		}
-	}
-	return c, ""
+	return rows, err
 }
 
 func likeEscape(s string) string {
@@ -226,7 +314,7 @@ func readPerfRows(ctx context.Context, mdb, where string, args []any, keep func(
 			&r.tkey, &r.locked, &path, &uri, &r.bytes); err != nil {
 			return nil, fmt.Errorf("%s: %w", mdb, err)
 		}
-		r.uuid = uuid.String
+		r.uuid, r.path = uuid.String, path
 		if keep(path, uri) {
 			out = append(out, r)
 		}
@@ -504,12 +592,12 @@ func sqlText(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 // stemsCarrySQL writes what the hook runs, "@ID" being the copy's row. A copy Engine has not analysed gets the whole analysis of the
 // streamed song, so Engine need not analyse the same sound again; one it has analysed gets the DJ's work alone. Every statement holds what
 // was read in its WHERE, so nothing the DJ does in between is overwritten. what names what goes over, for the log.
-func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statements, what string, err error) {
+func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statements string, after perfRow, what string, err error) {
 	cues, errC := decodeQuickCues(source.cues)
 	loops, errL := decodeSavedLoops(source.loops)
 	grid, errB := decodeBeatData(source.beat)
 	if err := errors.Join(errC, errL, errB); err != nil {
-		return "", "", err
+		return "", after, "", err
 	}
 	shift, length := float64(sound.shift), float64(sound.samples)
 	inside := func(p float64) bool { return p >= 0 && p <= length }
@@ -521,7 +609,7 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 		}
 		// Engine keeps a pad a little before the start as it is (an encoder's lead-in).
 		if moved.slots[i].pos = c.pos + shift; sound.shift != 0 && !inside(moved.slots[i].pos) {
-			return "", "", fmt.Errorf("hot cue %d would fall outside the copy", i+1)
+			return "", after, "", fmt.Errorf("hot cue %d would fall outside the copy", i+1)
 		}
 	}
 	movedLoops := slices.Clone(loops)
@@ -533,7 +621,7 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 			movedLoops[i].end = x.end + shift
 		}
 		if sound.shift != 0 && (x.hasStart && !inside(movedLoops[i].start) || x.hasEnd && !inside(movedLoops[i].end)) {
-			return "", "", fmt.Errorf("saved loop %d would fall outside the copy", i+1)
+			return "", after, "", fmt.Errorf("saved loop %d would fall outside the copy", i+1)
 		}
 	}
 	if cues.cueSet {
@@ -561,11 +649,11 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 	var out strings.Builder
 	quick, err := moved.encode()
 	if err != nil {
-		return "", "", err
+		return "", after, "", err
 	}
 	beat, err := grid.moved(shift, length)
 	if err != nil {
-		return "", "", err
+		return "", after, "", err
 	}
 	var loopBlob []byte
 	if len(source.loops) > 0 {
@@ -573,14 +661,15 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 	}
 	_, sourceSamples, ok := trackLength(source.track)
 	if !ok {
-		return "", "", errBlob
+		return "", after, "", errBlob
 	}
 	analysis := source.track
 	if sound.samples != sourceSamples {
 		if analysis, err = withTrackLength(source.track, sound.samples); err != nil {
-			return "", "", err
+			return "", after, "", err
 		}
 	}
+	after = perfRow{cues: quick, loops: loopBlob, activeLoops: source.activeLoops, beat: beat}
 	// Engine has not analysed the copy (or has not imported it yet): the whole analysis.
 	fmt.Fprintf(&out, "UPDATE PerformanceData SET trackData=%s, overviewWaveFormData=%s, beatData=%s, quickCues=%s, loops=%s, activeOnLoadLoops=%s"+
 		" WHERE trackId=@ID AND coalesce(length(trackData),0)=0 AND coalesce(length(quickCues),0)=0 AND coalesce(length(loops),0)=0;\n",
@@ -601,7 +690,7 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 		}
 		own, err := decodeQuickCues(c.cues)
 		if err != nil {
-			return "", "", err
+			return "", after, "", err
 		}
 		merged := own
 		merged.slots = moved.slots
@@ -610,15 +699,18 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 		}
 		blob, err := merged.encode()
 		if err != nil {
-			return "", "", err
+			return "", after, "", err
 		}
+		after = c
+		after.cues = blob
 		set := []string{"quickCues=" + sqlBlob(blob)}
 		if loopBlob != nil { // and which of them are on at a load
 			set = append(set, "loops="+sqlBlob(loopBlob), "activeOnLoadLoops="+sqlNumber(source.activeLoops))
+			after.loops, after.activeLoops = loopBlob, source.activeLoops
 		}
 		regrid := false
 		if theirs, err := decodeBeatData(c.beat); err == nil && grid.corrected() && !theirs.corrected() {
-			regrid = true
+			regrid, after.beat = true, beat
 			set = append(set, "beatData="+sqlBlob(beat))
 		}
 		fmt.Fprintf(&out, "UPDATE PerformanceData SET %s WHERE trackId=@ID AND trackId=%d AND (SELECT uuid FROM Information)=%s AND quickCues IS %s AND loops IS %s",
@@ -630,7 +722,7 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 			out.WriteString(";\n")
 		}
 	}
-	return out.String(), strings.Join(parts, ", "), nil
+	return out.String(), after, strings.Join(parts, ", "), nil
 }
 
 // --- the hand-over -----------------------------------------------------------------------------------------------------
@@ -652,9 +744,17 @@ func stemsCarryKeys(path string) []string {
 	return keys
 }
 
-func stemsCarriedBefore(copyPath string, row perfRow) bool {
+// stemsCarryStreamKey names a streamed row as the hook can: by its library and its path, which is its address.
+func stemsCarryStreamKey(uuid, path string) string {
+	h := fnv.New64a()
+	h.Write([]byte(uuid + " " + path))
+	return fmt.Sprintf("%s%016x", stemsCarryStream, h.Sum64())
+}
+
+// stemsMarked tells whether the hook noted that it filled row, under one of keys.
+func stemsMarked(keys []string, row perfRow) bool {
 	note := fmt.Sprintf("%s %d", row.uuid, row.id)
-	for _, key := range stemsCarryKeys(copyPath) {
+	for _, key := range keys {
 		if b, err := os.ReadFile(filepath.Join(stemsCarriedDir, key)); err == nil && strings.TrimSpace(string(b)) == note {
 			return true
 		}
@@ -662,7 +762,7 @@ func stemsCarriedBefore(copyPath string, row perfRow) bool {
 	return false
 }
 
-func writeStemsCarry(copyPath, statements string) error {
+func writeStemsCarry(keys []string, statements string) error {
 	if err := os.MkdirAll(stemsCarryDir, 0o700); err != nil {
 		return err
 	}
@@ -671,16 +771,20 @@ func writeStemsCarry(copyPath, statements string) error {
 	}
 	old, _ := os.ReadDir(stemsCarryDir)
 	for _, f := range old {
-		if info, err := f.Info(); err == nil && f.Name() != stemsCarryAny && time.Since(info.ModTime()) > stemsCarryTTL {
+		ttl := stemsCarryTTL
+		if strings.HasPrefix(f.Name(), stemsCarryStream) {
+			ttl = stemsCarryStreamTTL
+		}
+		if info, err := f.Info(); err == nil && f.Name() != stemsCarryAny && time.Since(info.ModTime()) > ttl {
 			os.Remove(filepath.Join(stemsCarryDir, f.Name()))
 		}
 	}
-	for _, key := range stemsCarryKeys(copyPath) {
+	for _, key := range keys {
 		if err := writeAtomicTemp(stemsCarryDir, ".carry-*", filepath.Join(stemsCarryDir, key), []byte(statements), 0o600); err != nil {
 			return err
 		}
 	}
-	// Written anew each time: the hook drops one that is older than stemsCarryTTL.
+	// Written anew each time: the hook looks through the folder for what is too old when it is older than stemsCarryTTL.
 	return os.WriteFile(filepath.Join(stemsCarryDir, stemsCarryAny), []byte("waiting\n"), 0o600)
 }
 

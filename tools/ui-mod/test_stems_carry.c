@@ -41,11 +41,11 @@ static long long number(sqlite3 *db, const char *sql) {
     return v;
 }
 
-static char carry[64], carried[64], name[17];
+static char carry[64], carried[64], name[SC_STEMS_CARRY_NAME];
 
 static void leave(const char *path, const char *text) {
     char file[160];
-    sc_stems_carry_key(path, name);
+    sc_stems_carry_key("u-1", path, name);
     snprintf(file, sizeof file, "%s/%s", carry, name);
     FILE *f = fopen(file, "w");
     assert(f && fputs(text, f) >= 0 && !fclose(f));
@@ -74,13 +74,18 @@ int main(void) {
     sc_stems_carry_dir = carry;
     sc_stems_carried_dir = carried;
 
-    // The key is that of pkg/webui (stemsCarryKey): FNV-1a of the last two parts, whatever stands before them.
-    char a[17], b[17];
-    sc_stems_carry_key(COPY, a);
-    sc_stems_carry_key("/data/enginex/Stream/Stems/official-tidal-7/Artist - L'ete.flac", b);
+    // The key is that of pkg/webui (stemsCarryKey): FNV-1a of the last two parts, whatever stands before them, in any library.
+    char a[SC_STEMS_CARRY_NAME], b[SC_STEMS_CARRY_NAME];
+    sc_stems_carry_key("u-1", COPY, a);
+    sc_stems_carry_key("u-2", "/data/enginex/Stream/Stems/official-tidal-7/Artist - L'ete.flac", b);
     assert(!strcmp(a, b));
-    sc_stems_carry_key("official-tidal-7/Artist - L'ete.flac", b);
+    sc_stems_carry_key("", "official-tidal-7/Artist - L'ete.flac", b);
     assert(!strcmp(a, b));
+    // A streamed row's (stemsCarryStreamKey): by its library and its whole path. The value is pinned in the Go test too.
+    sc_stems_carry_key("uuid-stick", "streaming://TIDAL/Track/77640617", a);
+    assert(!strcmp(a, "u-ba73239410a69116"));
+    sc_stems_carry_key("uuid-own", "streaming://TIDAL/Track/77640617", b);
+    assert(strcmp(a, b));
 
     // Nothing waits: not one statement.
     sqlite3 *db = library(file);
@@ -130,6 +135,34 @@ int main(void) {
     leave(COPY, "UPDATE PerformanceData SET quickCues=X'02' WHERE trackId=@ID;\nUPDATE NoSuchTable SET x=1;\n");
     assert(!strcmp(sc_stems_carry_fill(&api, db, 1), "failed"));
     assert(sqlite3_get_autocommit(db) && number(db, "SELECT count(*) FROM PerformanceData WHERE quickCues IS NOT NULL") == 0);
+    sqlite3_close(db);
+
+    // A streamed row: its statements are its library's own, and wait for days.
+    char stale[160];
+    sc_stems_carry_key("u-1", COPY, name);
+    snprintf(stale, sizeof stale, "%s/%s", carry, name);
+    unlink(stale); /* what the failed one above left */
+    db = library(file);
+    assert(sqlite3_exec(db, "INSERT INTO Track(id,path) VALUES(7,'streaming://TIDAL/Track/7'); INSERT INTO PerformanceData(trackId) VALUES(7)",
+                        NULL, NULL, NULL) == SQLITE_OK);
+    leave("streaming://TIDAL/Track/7", fill);
+    assert(!strncmp(name, "u-", 2));
+    char waiting[160], everything[160];
+    snprintf(waiting, sizeof waiting, "%s/%s", carry, name);
+    snprintf(everything, sizeof everything, "%s/any", carry);
+    const struct utimbuf days = {time(NULL) - 5 * 86400, time(NULL) - 5 * 86400};
+    assert(!utime(waiting, &days) && !utime(everything, &days));
+    // Looked through once: it stays, and "any" is new again.
+    struct stat st;
+    assert(sc_stems_carry_waits() && there(carry, name) && !stat(everything, &st) && time(NULL) - st.st_mtime < 60);
+    assert(!strcmp(sc_stems_carry_fill(&api, db, 7), "filled"));
+    assert(number(db, "SELECT count(*) FROM PerformanceData WHERE trackId=7 AND quickCues=X'0203'") == 1);
+    assert(!there(carry, name) && !there(carry, "any") && there(carried, name));
+    // Too old even for a streamed row.
+    leave("streaming://TIDAL/Track/7", fill);
+    const struct utimbuf year = {time(NULL) - 365 * 86400, time(NULL) - 365 * 86400};
+    assert(!utime(waiting, &year) && !utime(everything, &year));
+    assert(!sc_stems_carry_waits() && !there(carry, name) && !there(carry, "any"));
     sqlite3_close(db);
 
     // A load that never came: after sc_stems_carry_ttl the statement is not run.

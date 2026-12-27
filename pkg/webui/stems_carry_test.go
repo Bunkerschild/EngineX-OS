@@ -175,6 +175,8 @@ func newCarryDeck(t *testing.T, copySound []int16) *carryDeck {
 		return db
 	}
 	d.own, d.prepared = open(d.lib, "uuid-own"), open(d.drive, "uuid-stick")
+	d.own.SetMaxOpenConns(1) // the helpers count the changes a connection made
+	d.prepared.SetMaxOpenConns(1)
 	d.exec(t, d.prepared, "INSERT INTO Track(id, path, uri, isAnalyzed, bpm, bpmAnalyzed, key, isBeatGridLocked, fileType, fileBytes) VALUES(4, ?, ?, 1, 117, 117.02, 7, 0, 'wav', ?)",
 		carryURI, carryURI, 44+2*carryLen)
 	d.source = perfRow{track: carryTrackData(t, carryLen), overview: []byte("overview"), beat: carryBeats(t, carryLen, 22615),
