@@ -504,3 +504,27 @@ func sorted(in []string) []string {
 	slices.Sort(out)
 	return out
 }
+
+// The DJ changed the stars on the unit and rekordbox changed them too before they went back: rekordbox's, one line in the log, and nothing
+// of the unit's is written over them.
+func TestStarsChangedOnBothSides_567(t *testing.T) {
+	mount := bothLibraries(t, [5]byte{3, 5, 0, 4, 2})
+	writeBack(t, mount)
+	onUnit(t, mount, 1, 100) // five on the unit
+	onUnit(t, mount, 2, 20)  // one on the unit, rekordbox leaves this song alone
+	starsExport(t, mount, [5]byte{1, 5, 0, 4, 2}, time.Hour)
+	starsOneLibrary(t, mount, [5]byte{1, 5, 0, 4, 2}, time.Hour)
+	out := captureLog(t)
+	mountNow(t, mount, MountOptions{OnDemand: true})
+	if got := unitRatings(t, mount); !reflect.DeepEqual(sorted(got), sorted([]string{"20", "20", "0", "80", "40"})) {
+		t.Errorf("the unit: %v", got)
+	}
+	if n := strings.Count(out.String(), "changed on the unit and in rekordbox"); n != 1 {
+		t.Errorf("%d lines about it:\n%s", n, out)
+	}
+	writeBack(t, mount)
+	want := []int{1, 1, 0, 4, 2}
+	if pdb, one := pdbStarsOf(t, mount), oneStarsOf(t, mount); !reflect.DeepEqual(pdb, want) || !reflect.DeepEqual(one, want) {
+		t.Errorf("export.pdb %v, exportLibrary.db %v, want %v", pdb, one, want)
+	}
+}
