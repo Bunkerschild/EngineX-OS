@@ -6,6 +6,9 @@
  * 120 Hz is 30 dB and more down. The high one has its corner at 2.7 kHz and one step, from the mids to the highs. Each is a state variable filter in
  * trapezoid form whose states do not depend on the gains, so a gain may move from one frame to the next, and at rest the output is the input.
  *
+ * "EQ Light" is a volume fade of equal power with the low shelf alone: 6 dB off the bass of the new song until that place and off the old one's from
+ * there on, so the two do not add up and a bar stays within a decibel of a song alone (measured on six pairs of songs, 2 to 16 bars).
+ *
  * The bass changes hands at a place in the song, not at a time: the hook knows of every frame it reads which one of the song it is, so the change falls
  * on the bar line also with Key Lock, where Engine reads the song ahead of what is heard.
  *
@@ -22,6 +25,7 @@
 #define SC_AM_LOW_HZ 300.0f
 #define SC_AM_HIGH_HZ 2700.0f
 #define SC_AM_SWAP_S 0.02f  /* the basses cross over in so long, over when the bar line is there */
+#define SC_AM_LIGHT 0.8409f   /* EQ Light: the fourth root of a half, the bass that is not to be heard is 6 dB down */
 #define SC_AM_HIGH_MOST 8.0f /* the highs over the mids, at the most: below that the mids follow the highs */
 enum { SC_AM_CHANNELS = 8, SC_AM_PAIRS = SC_AM_CHANNELS / 2, SC_AM_CHUNK = 64 };
 enum { SC_AM_EQ_NONE, SC_AM_EQ_IN, SC_AM_EQ_OUT }; /* which way the bass goes at its place */
@@ -168,6 +172,14 @@ static inline float sc_am_bass_at(uint32_t way, double pos, double swap, float p
     if (!(w > 0.0f)) return 0.0f;
     if (w >= 1.0f) return 1.0f;
     return w * (2.0f - w);
+}
+
+/* The root the low shelf takes at this place. EQ: the bass alone, whole or gone. EQ Light: the fade's own (rm), 6 dB under it on the side that does
+ * not have the bass. */
+static inline float sc_am_bass_of(uint32_t way, double pos, double swap, float per, uint32_t light, float rm)
+{
+    const float w = sc_am_bass_at(way, pos, swap, per);
+    return light ? rm * (SC_AM_LIGHT + (1.0f - SC_AM_LIGHT) * w) : w;
 }
 
 #endif

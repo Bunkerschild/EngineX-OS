@@ -220,25 +220,165 @@ assert.deepEqual(u.starts.map(s => [s[2], s[3]]), [[2, "mix"], [3, "mix"]])
 """)
 
     def test_a_song_of_the_djs_own_stays(self):
+        # It stays on its deck: it is not loaded over and not taken off. And it is the next song (it used to be waited past, and Continue went on).
         self.sim(self.LIST + """
-// two decks: the other one holds a song that was loaded by hand and never played, even the next one of the list
 for (const mine of [song(50, 120, 90000), list[1]]) {
   const u = make({decks: 2, list, others: [song(50, 120, 90000)]}); u.begin(1, 0); u.run(1000)
   u.deck[2].song = mine
-  u.run(100000)
-  assert.equal(u.deck[2].song, mine); assert.equal(u.deck[2].plays, false)
-  assert.equal(u.starts[0][3], "continue"); assert.equal(u.starts[0][1], 1)
-  assert.equal(mixes(u), 0)
+  u.until(s => s.starts.length === 1)
+  assert.deepEqual(u.starts[0].slice(1), [2, mine.id, "mix"]); assert.equal(u.deck[2].song, mine)
+  assert.equal(u.said("press Track/NextTrack").length, 0, "nothing was loaded over it"); assert.equal(u.said("press Unload").length, 0)
 }
-// four decks: the next free one is taken
-const u = make({list}); u.begin(1, 0); u.run(1000); u.deck[2].song = song(50, 120, 90000)
+// four decks: the next one too, before a deck that stands empty
+const u = make({list}); u.begin(1, 0); u.run(1000); u.deck[3].song = song(50, 120, 90000); u.row = 0
 u.until(s => s.starts.length === 1)
-assert.deepEqual(u.starts[0].slice(1), [4, 2, "mix"]); assert.equal(u.deck[2].song.id, 50)
+assert.deepEqual(u.starts[0].slice(1), [3, 50, "mix"]); assert.equal(u.said("press Track/NextTrack").length, 0)
 // one that has been played is free: not in the first seconds after the DJ has touched it
 const v = make({decks: 2, list, others: [song(50, 120, 200000)]}); v.begin(1, 0)
 v.deck[2].song = song(50, 120, 200000); v.deck[2].plays = true; v.run(22000); v.deck[2].plays = false
 v.until(s => s.starts.length === 2) // the first one is that song itself
 assert.deepEqual(v.starts[1].slice(1), [2, 2, "mix"])
+""")
+
+    def test_the_song_the_dj_has_prepared_comes_in_from_where_they_left_it(self):
+        self.sim(self.LIST + """
+const long = [song(1, 120, 120000), ...list.slice(1)], mine = () => song(50, 120, 200000, {cue: 2000})
+const run = (more, opts) => { const u = make(Object.assign({decks: 2, list: long, others: [mine()]}, opts)); u.begin(1, 0); u.run(1000)
+  u.deck[2].song = mine(); u.deck[2].pos = 2000; u.run(3000); if (more) more(u); return u }
+const seeks = u => u.said("seek 2").map(x => Number(x.split(" ")[2]))
+// not touched after loading: its Cue point, as ever
+let u = run(); u.until(s => s.starts.length === 1)
+assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]); assert.equal(seeks(u).pop(), 2000); assert.equal(u.asked, undefined)
+// the jog wheel, a hot cue, a beat jump: from there, the first beat at it or behind it
+u = run(u => { u.deck[2].pos = 30130 }); u.until(s => s.starts.length === 1)
+assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]); assert.equal(seeks(u).pop(), 30200); // beats at 200 ms and every half second
+ assert.ok(u.asked.every(a => a[1] === 30130), "" + u.asked)
+assert.equal(u.said("press Track/NextTrack").length, 0); assert.equal(u.said("press Unload").length, 0)
+// afterwards the list goes on behind its last song, and no song twice
+u.until(s => s.starts.length === 2); assert.deepEqual(u.starts[1].slice(1), [1, 2, "mix"])
+""")
+
+    def test_a_deck_the_dj_is_still_at_is_not_thrown_into_the_room(self):
+        self.sim(self.LIST + """
+const long = [song(1, 120, 120000), ...list.slice(1)], mine = () => song(50, 120, 200000)
+const set = () => { const u = make({decks: 2, list: long, others: [mine()]}); u.begin(1, 0); u.run(1000); u.deck[2].song = mine(); return u }
+const at = 110200 // where the transition begins
+const jog = (u, until) => { let turned = 0; u.until(s => { if (s.deck[1].pos < until && s.now - turned >= 2000) { turned = s.now; s.deck[2].pos += 700 } return s.deck[1].pos >= until }) }
+// they let go 9 s before it: the transition as planned
+let u = set(); jog(u, at - 9500); u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]); assert.equal(u.said("press Sync").length, 1)
+// still at it when it should begin: it waits, and fades later as long as there is time
+u = set(); jog(u, at - 6000); u.until(s => s.deck[1].pos > at); assert.equal(u.starts.length, 0, "not at its time"); u.until(s => s.starts.length === 1)
+assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]); assert.ok(u.fades.filter(f => f[2] === "in").every(f => f[4] && f[5] === "late"), "a plain fade")
+// still at it until the end: as today, Continue, and the deck keeps its song
+u = set(); jog(u, 119000); u.until(s => s.starts.length === 1); assert.equal(u.starts[0][3], "continue"); assert.equal(u.starts[0][1], 1)
+assert.equal(u.deck[2].song.id, 50); assert.equal(u.deck[2].plays, false); assert.equal(mixes(u), 0)
+// a touch while it is being set up for the transition: back off, nothing heard
+u = set(); u.until(s => s.root.scAm.phase === "armed"); u.deck[2].touch = true; u.run(500); assert.equal(u.deck[2].plays, false); assert.notEqual(u.root.scAm.phase, "mix")
+""")
+
+    def test_our_next_song_becomes_the_djs_when_they_move_it(self):
+        # Our own writes move what the deck's pitch fader is said to stand at (the sim does as the real Engine there): they are no hand.
+        self.sim(self.LIST + """
+const long = [song(1, 120, 120000), ...list.slice(1)], others = [song(50, 120, 200000)]
+const u = make({decks: 2, list: long, others}); u.begin(1, 0); u.run(500); u.deck[2].song = others[0]; u.deck[2].speed = u.deck[2].hand = 0.7
+u.root.scAmPitch[2] = {was: 0.5, now: 0.7} // a tempo that an earlier transition left there: put back when the deck is set up
+u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]); assert.ok(u.fades.filter(f => f[2] === "in").every(f => !f[4]), "in time")
+""")
+        # The way the reporter works (#578): Auto Mix has loaded the next song, the DJ brings it to the place with the jog wheel.
+        self.sim(self.LIST + """
+const long = [song(1, 120, 120000), ...list.slice(1)]
+const u = make({decks: 2, list: long}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "ready"); u.run(3000)
+u.deck[2].pos = 20000; u.until(s => s.starts.length === 1)
+assert.deepEqual(u.starts[0].slice(1), [2, 2, "mix"]); assert.equal(u.said("press Track/NextTrack").length, 1); assert.equal(u.said("press Unload").length, 0)
+assert.equal(u.said("seek 2").map(x => Number(x.split(" ")[2])).pop(), 20039) // the first beat of a 124 BPM grid at or behind it
+""")
+
+    def test_another_song_that_the_dj_gets_ready_takes_ours_place(self):
+        self.sim(self.LIST + """
+const long = [song(1, 120, 120000), ...list.slice(1)], mine = () => song(50, 120, 200000)
+// on the deck where our next one waits
+let u = make({decks: 2, list: long, others: [mine()]}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "ready"); u.run(1000); u.deck[2].song = mine()
+u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]); assert.equal(u.deck[2].song.id, 50)
+// on another deck: ours is taken off again and comes after theirs
+u = make({list: long, others: [mine()]}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "ready"); u.run(1000); u.deck[3].song = mine(); u.row = 1
+u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [3, 50, "mix"]); assert.equal(u.deck[2].song, null)
+u.until(s => s.starts.length === 2); assert.equal(u.starts[1][2], 2, "not left out")
+// a shut layer holds an old song: nothing waits for it
+u = make({list: long, others: [mine()]}); u.touchMixer(3, "Volume/Level", 0); u.begin(1, 0); u.deck[3].song = mine(); u.until(s => s.starts.length === 1)
+assert.deepEqual(u.starts[0].slice(1), [2, 2, "mix"])
+""")
+
+    def test_two_prepared_songs_and_a_shut_fader(self):
+        self.sim(self.LIST + """
+const long = [song(1, 120, 120000), ...list.slice(1)], others = () => [song(50, 120, 200000), song(51, 120, 200000)]
+let u = make({list: long, others: others()}); u.begin(1, 0); u.run(500); u.deck[3].song = others()[1]; u.deck[2].song = others()[0]
+u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"], "the other side first")
+// its fader is down: it is waited for, and said; up in time, it comes in
+u = make({decks: 2, list: long, others: others()}); u.touchMixer(2, "Volume/Level", 0); u.begin(1, 0); u.deck[2].song = others()[0]
+u.until(s => s.deck[1].pos > 80000); assert.equal(u.root.scAmWhy, "Auto Mix: raise the fader of Deck 2"); assert.equal(u.said("press Track/NextTrack").length, 0)
+u.touchMixer(2, "Volume/Level", 0.8); u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"])
+// listened to in the headphones for half a minute, fader down: it has not been played, and it is not loaded over
+u = make({decks: 2, list: long, others: others()}); u.touchMixer(2, "Volume/Level", 0); u.begin(1, 0); u.deck[2].song = others()[0]; u.run(500)
+u.deck[2].plays = true; u.run(30000); u.deck[2].plays = false; u.run(500); u.deck[2].pos = 4000; u.run(500); u.touchMixer(2, "Volume/Level", 0.8)
+u.until(s => s.starts.some(x => x[3] === "mix")); assert.deepEqual(u.starts.filter(x => x[3] === "mix")[0].slice(1), [2, 50, "mix"]); assert.equal(u.said("press Track/NextTrack").length, 0)
+""")
+
+    # #590 and #578: 100 and 126 BPM never came in on the beat within 8 %. Auto Mix Range gives the deck that comes in a wider one for the mix.
+    FAR = """const list = [song(1, 100, 80000), song(2, 126, 120000), song(3, 122, 90000)]
+const go = (range, more, opts) => { const u = make(Object.assign({decks: 2, list}, opts)); u.root.scAutoMixRange = range; if (more) more(u); u.begin(1, 0); return u }
+const bpm = u => u.bpm(2), jumps = (u, ms) => { let was = bpm(u), most = 0; u.run(ms, s => { if (s.deck[2].plays && was > 0) most = Math.max(most, Math.abs(bpm(s) - was)); was = bpm(s) }); return most }
+"""
+
+    def test_auto_mix_range_brings_in_what_the_decks_own_range_does_not_reach(self):
+        self.sim(self.FAR + """
+// As the Deck: as it was, a plain fade
+let u = go(0); u.until(s => s.starts.length === 1); assert.ok(u.fades.filter(f => f[2] === "in").every(f => f[4] && f[5] === "range")); assert.equal(u.deck[2].range, 8)
+// ±20 % is not enough for these two either: 100 is 20.6 % under 126
+u = go(20); u.until(s => s.starts.length === 1); assert.ok(u.fades.filter(f => f[2] === "in").every(f => f[4])); assert.equal(u.deck[2].range, 8)
+// ±50 %: on the beat, at the old song's tempo; the way back without a jump, and the deck has its own range again at its end
+u = go(50); u.until(s => s.starts.length === 1); assert.ok(u.fades.filter(f => f[2] === "in").every(f => !f[4])); assert.equal(u.deck[2].range, 50)
+assert.ok(Math.abs(bpm(u) - 100) < 0.2, "" + bpm(u))
+u.until(s => !s.root.scAm.glide && s.root.scAm.phase === "wait" && s.deck[2].speed === 0.5); u.run(1000)
+assert.equal(u.deck[2].range, 8); assert.ok(Math.abs(bpm(u) - 126) < 0.01); assert.equal(u.deck[2].hand, 0.5)
+assert.deepEqual(u.ranges.map(r => r[2]), [50, 8])
+u = go(50); u.until(s => s.starts.length === 1); assert.ok(jumps(u, 50000) < 0.5, "a jump"); assert.equal(u.deck[2].range, 8)
+// two tempos within the deck's own range: its range is not touched
+u = make({decks: 2, list: [song(1, 120, 80000), song(2, 124, 75000)]}); u.root.scAutoMixRange = 50; u.begin(1, 0); u.until(s => s.starts.length === 1)
+assert.equal(u.ranges, undefined)
+// 20 is enough for 120 and 132
+u = make({decks: 2, list: [song(1, 120, 80000), song(2, 132, 75000)]}); u.root.scAutoMixRange = 20; u.begin(1, 0); u.until(s => s.starts.length === 1)
+assert.equal(u.deck[2].range, 20); assert.ok(u.fades.filter(f => f[2] === "in").every(f => !f[4]))
+""")
+
+    def test_the_djs_own_range_is_back_whatever_happens(self):
+        self.sim(self.FAR + """
+// the DJ's pitch fader is not in its middle on the deck that comes in: 3 % up, and there again when its song is over
+const up = u => { u.deck[2].speed = u.deck[2].hand = 0.5 + 3 / 16 }
+let u = go(50, up); u.until(s => s.root.scAm.phase === "mix"); assert.equal(u.deck[2].range, 50)
+// Back to Own BPM off: as wide as needed until the song is over, then the DJ's range and their 3 %
+u = go(50, u => { up(u); u.root.scAutoMixReturn = false }); u.until(s => s.starts.length === 1); u.run(30000)
+assert.equal(u.deck[2].range, 50); assert.ok(Math.abs(bpm(u) - 100) < 0.2)
+u.deck[2].plays = false; u.run(500); u.deck[2].song = null; u.run(2000)
+assert.equal(u.deck[2].range, 8); assert.ok(Math.abs(u.deck[2].speed - (0.5 + 3 / 16)) < 1e-6, "" + u.deck[2].speed)
+// taken over in the middle: far outside their range it stays until the song is over
+u = go(50); u.until(s => s.root.scAm.phase === "mix"); u.run(2000); u.deck[2].touch = true; u.run(2000); assert.equal(u.root.scAm.phase, "wait")
+assert.equal(u.deck[2].range, 50); assert.ok(Math.abs(bpm(u) - 100) < 0.2, "no jump")
+u.deck[2].plays = false; u.run(500); u.deck[2].song = null; u.run(2000); assert.equal(u.deck[2].range, 8); assert.equal(u.deck[2].speed, 0.5)
+// taken over, and the tempo is within their range: at once, and the tempo stays
+u = make({decks: 2, list: [song(1, 115, 80000), song(2, 126, 75000)]}); u.root.scAutoMixRange = 20; u.begin(1, 0); u.until(s => s.root.scAm.phase === "mix")
+assert.equal(u.deck[2].range, 20); u.deck[2].speed = u.deck[2].hand = 0.5 - 7 / 40; u.run(1000); assert.equal(u.deck[2].range, 8)
+assert.ok(Math.abs(bpm(u) - 126 * 0.93) < 0.01)
+// the DJ sets a range themselves: it is theirs
+u = go(50); u.until(s => s.root.scAm.phase === "mix"); u.run(500); u.deck[2].range = 100; u.deck[2].speed = 0.5 + (u.deck[2].speed - 0.5) / 2
+u.until(s => s.starts.length === 1); u.run(60000); assert.equal(u.deck[2].range, 100)
+// Auto Mix switched off while the tempo is on its way back
+u = go(50); u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(3000); u.root.scAutoMixOn = false; u.root.scAmSwitched(); u.run(1000)
+assert.equal(u.deck[2].range, 50, "the tempo is still far out"); u.deck[2].plays = false; u.run(500); u.deck[2].song = null; u.run(2000); assert.equal(u.deck[2].range, 8)
+// the unit is switched off: Engine writes its settings down with the DJ's range
+u = go(50); u.until(s => s.root.scAm.phase === "mix"); u.root.scAmRangesNow(); assert.ok(u.deck[2].range <= 50); u.deck[2].plays = false
+// emptied during the way back
+u = go(50); u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(3000); u.deck[2].plays = false; u.run(300); u.deck[2].song = null; u.run(2000)
+assert.equal(u.deck[2].range, 8); assert.equal(u.deck[2].speed, 0.5)
 """)
 
     def test_a_song_played_before_auto_mix_was_chosen_is_over(self):
@@ -254,8 +394,8 @@ const set = (ms, more) => { // a set by hand: song 77 on deck 1, then song 1 of 
   return u.starts[u.starts.length - 1].slice(1)
 }
 assert.deepEqual(set(90000), [1, 2, "mix"], "the deck of the song that was mixed out before is free")
-assert.deepEqual(set(30000), [2, 2, "continue"], "listened to for half a minute: it stays, and Continue goes on")
-assert.deepEqual(set(90000, u => { u.deck[1].song = null; u.run(50); u.deck[1].song = others[0]; u.run(1000) }), [2, 2, "continue"], "loaded again by hand: the DJ's next one")
+assert.deepEqual(set(30000), [2, 2, "continue"], "heard for half a minute and not to its end: neither over nor the next one, it stays")
+assert.deepEqual(set(90000, u => { u.deck[1].song = null; u.run(50); u.deck[1].song = others[0]; u.run(1000) }), [2, 2, "mix"], "loaded again by hand: it comes in first, then the list goes on")
 // three quarters of a minute, a stop, and half a minute more
 const u = make({decks: 2, list, others}); u.root.scAutoMixOn = false
 u.deck[1].song = others[0]; u.deck[1].plays = true; u.run(45000); u.deck[1].plays = false; u.run(9000); assert.equal(u.root.scAmWasPlayed(1, u.root.scAmLook(1).song), false)
@@ -420,7 +560,7 @@ v.deck[2].pos = 40000; const m = v.said("press Track/NextTrack").length; v.run(6
 // deck 2 has played it to the end; the DJ takes it from the list once more, to play it again: it is theirs now
 const again = song(50, 120, 200000), u = make({decks: 2, list, others: [again]}); u.begin(1, 0); u.deck[1].pos = 1000
 u.deck[2].song = again; u.deck[2].plays = true; u.run(22000); u.deck[2].plays = false; u.run(300); u.deck[2].song = null; u.run(300); u.deck[2].song = again
-u.until(s => s.starts.length === 2); assert.deepEqual(u.starts[1].slice(1), [1, 2, "continue"]); assert.equal(u.deck[2].song, again)
+u.until(s => s.starts.length === 2); assert.deepEqual(u.starts[1].slice(1), [2, 50, "mix"]); assert.equal(u.deck[2].song, again)
 """)
 
     def test_from_auto_mix_to_continue_no_song_is_left_out(self):
@@ -506,6 +646,9 @@ assert.deepEqual(out, [at(74200 + 4 * 500), 44100]); assert.deepEqual(into, [at(
 { const u = make({list: [song(1, 120, 80000), next(0), song(3, 118, 90000)]}); u.root.scAutoMixStyle = "eq"; u.begin(1, 0)
   u.until(s => s.root.scAm.phase === "ready" && s.root.scAm.next); u.root.scAutoMixBars = 8; u.until(s => s.fades.some(f => f[2] === "in"))
   assert.deepEqual([u.fades.find(f => f[2] === "out")[7], u.fades.find(f => f[2] === "in")[7]], [[at(74200), 44100], [at(200 + 8 * 60000 / 124), 44100]]) }
+// EQ Light: the same places, and a 1 behind them
+;[out, into] = places({list: [song(1, 120, 80000), next(0), song(3, 118, 90000)]}, u => { u.root.scAutoMixStyle = "light" })
+assert.deepEqual(out, [at(74200), 44100, 1]); assert.deepEqual(into, [at(200 + 8 * 60000 / 124), 44100, 1])
 // Fade, a song that cannot be in time, in time off: no places, the plain fade
 for (const [opts, more] of [[{}, u => { u.root.scAutoMixStyle = "fade" }], [{wild: true}], [{range: 1}], [{}, u => { u.root.scAutoMixSync = false }]]) {
   const u = make({range: opts.range || 8, list: [song(1, 120, 80000), song(2, 124, 75000, {wild: opts.wild}), song(3, 118, 90000)]}); u.root.scAutoMixStyle = "eq"; if (more) more(u); u.begin(1, 0)

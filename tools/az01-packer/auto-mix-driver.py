@@ -20,6 +20,9 @@ Cases (AM_CASES, default "list"):
   emptied deck 2 was emptied while it played: Engine would start the next song there by itself. It is not heard before the transition
   fresh   a song that has never been played: it is analysed while it plays, and still goes out with its sound and its bars
   mod     the Mod Automix DJ is on (JP11, installed by SFX_BEFORE, with auto_mix=1 in SFX_SETTINGS): ours keeps out of the way, and the Mod mixes
+  prepared  a song the DJ has on the free deck, or our next one moved by hand, comes in from there, and the list goes on behind it
+  light   Auto Mix Style EQ Light: how far each bass is down, before and after the middle, from the recording
+  range   Auto Mix Range with songs of 100 and 126 BPM: As the Deck, ±50 %, ±50 % with the way back off
   night   AM_NIGHT songs (default 60) with Engine's memory before and after
   eq      Auto Mix Style EQ, Key Lock off and on (AM_KEYLOCK='0 1'), AM_BARS bars (8): two songs whose bass, mids and highs are tones of their own, so
           each part of each song is read beat by beat out of the sum of the outputs; the beat on which the basses change hands, the first kick of the
@@ -596,7 +599,10 @@ def case_eqstems(names, ends):
         mid = span[0] + ms / 2000
         say("INFO", "the new song's bass (95 Hz) and mids (700 Hz) in the last bar before the middle, after it, and at the end",
             [[level_(t, hz) for hz in (95.0, 700.0)] for t in (mid - 1.0, mid + 0.6, span[1] + 1.0)])
-        check(level_(mid - 1.0, 95.0) < level_(span[1] + 1.0, 95.0) - 24 and abs(level_(mid + 0.6, 95.0) - level_(span[1] + 1.0, 95.0)) <= 2, "the new song's bass comes in the middle, whole")
+        # Over a whole bar: a short window says 2 to 3 dB more or less with where the kick falls in it.
+        bar_ = lambda t: round(20 * np.log10(tone_at(mono[int(t * sr):int((t + 2.0) * sr)], sr, 95.0) + 1e-9), 1)
+        got = [bar_(mid + 0.5), bar_(span[1] + 0.5)]
+        check(level_(mid - 1.0, 95.0) < level_(span[1] + 1.0, 95.0) - 24 and abs(got[0] - got[1]) <= 1, "the new song's bass comes in the middle, whole", got)
         check(float(np.abs(x[:, :4] if PLAYER else x[:, :2]).max()) < 0.999, "nothing cut off")
         np.savez_compressed("%s/eqstems.npz" % a.out, mono=mono.astype("f4"), sr=sr, span=span)
     quiet_decks()
@@ -771,6 +777,200 @@ def case_tempo(names, ends):
         check(tr(pref, field="index") == index, "Sync Mode %s: the setting is what it was" % kinds_[index], tr(pref, field="index"))
         quiet_decks()
     tr(pref, was, "index")
+
+
+def case_prepared(names, ends):
+    """The song that is ready on the free deck is the next one, from where the DJ has left it: first one that they take from the list themselves,
+    then our own next one, moved by hand."""
+    check(mode(2), "Auto Mix is chosen")
+    for q in ("autoMixSync=1", "autoMixBars=4", "autoMixReturn=1"):
+        ui(q)
+    place = 20.2  # seconds into the song that comes in
+    for what, first, theirs, then in (("the DJ's own song", names[6], names[5], names[7]), ("our next song, moved by hand", names[6], names[7], None)):
+        time.sleep(1)
+        w = Watch()
+        w.start()
+        begin(first)
+        deck2 = lambda: (w.last() or {"decks": [{}, {}]})["decks"][1]
+        if then:
+            browse()
+            if row_to(theirs):
+                tap("/Client/Librarian/LoadToDeck2")
+        else:
+            until(lambda: (w.last() or {}).get("phase"), lambda v: v == "ready", 60, 0.3)
+        until(lambda: deck2().get("song") == theirs and not deck2().get("loading") and deck2().get("analyzed"), bool, 30, 0.3)
+        js("(tr('/GUI/ShowBrowseView').state = false, 1)")
+        time.sleep(2)
+        js("(tr('/Engine/Deck2/Track/SetSongPosition').value = %f, 1)" % (place / deck2()["len"]))
+        time.sleep(1)
+        check(deck2().get("song") == theirs and abs(deck2().get("pos", 0) - place) < 0.3, "%s: it is on deck 2 at %s s" % (what, place), [deck2().get("song"), deck2().get("pos")])
+        time.sleep(9)  # hands off
+        state, end = {}, time.time() + 160
+        need = 2 if then else 1
+        while time.time() < end:
+            v = w.last()
+            if v and v["phase"] == "wait" and len(transitions(w.looks)) >= need:
+                break
+            if v:
+                hurry(v, state)
+            time.sleep(0.1)
+        time.sleep(2)
+        w.stop = True
+        mixes = transitions(w.looks)
+        with open(a.out + "/looks-prepared-%d.json" % (1 if then else 2), "w") as f:
+            json.dump(w.looks, f)
+        if not check(mixes, "%s: there is a transition" % what, (w.last() or {}).get("why")):
+            quiet_decks()
+            continue
+        one, two = mixes[0]
+        x = one["decks"][1]
+        bpm = SONGS[names.index(theirs)][0]
+        beat = 60.0 / bpm
+        on = 0.25 + np.ceil((place - 0.04 - 0.25) / beat) * beat  # the first beat at the place or behind it
+        check(one["into"] == 2 and x["song"] == theirs and one["inTime"], "%s: it comes in, in time" % what, [one["into"], x["song"], one["inTime"], one["why"]])
+        check(-0.1 < x["pos"] - on < 1.5, "%s: from where it was left" % what, "at %.2f s with the first look, the beat behind the place is at %.2f s" % (x["pos"], on))
+        check(all(v["decks"][1]["song"] == theirs for v in w.looks[w.looks.index(one):w.looks.index(two)]), "%s: nothing is loaded over it" % what)
+        mono, _ = heard(one["frames"] - 4 * RATE, two["frames"] - one["frames"] + 8 * RATE)
+        kinds = names.index(first) % 2, names.index(theirs) % 2
+        if kinds[0] != kinds[1]:
+            heard_beat = 60.0 / max(60, two["decks"][1]["bpm"] or bpm)  # at the tempo both run at
+            off = apart(mono, RATE, kinds, heard_beat, 4.0, 4.0 + (two["frames"] - one["frames"]) / RATE)
+            worst = max(map(abs, off)) if off else 999
+            check(len(off) >= 4 and worst < 5, "%s: the beats fall together" % what, "%d beats, %.2f ms at the most" % (len(off), worst))
+        if then:
+            after = mixes[1][0] if len(mixes) > 1 else None
+            got = after["decks"][DECKS.index(after["into"])]["song"] if after else None
+            check(got == then, "%s: the list goes on behind it" % what, got)
+        quiet_decks()
+        for d_ in DECKS:  # no SYNC and no tempo of this round in the next one
+            js("(root.scPress('/Engine/Deck%d/UnSync'), 1)" % d_)
+            tr("/Engine/Deck%d/Speed" % d_, 0.5, "value")
+
+
+def case_light(names, ends):
+    """Auto Mix Style EQ Light: the fade, with 6 dB off the bass of the song that does not have it; read from the recording, with Key Lock on."""
+    check(mode(2), "Auto Mix is chosen")
+    bars = int(os.environ.get("AM_BARS", "8"))
+    for q in ("autoMixSync=1", "autoMixStyle=light", "autoMixBars=%d" % bars, "autoMixReturn=0"):
+        ui(q)
+    two = eq_songs()
+    r = run_eq("tones", two[0], True, bars)
+    if r:
+        sr, beat = RATE, 0.5
+        a0 = r[0]["frames"] - 8 * int(beat * sr)
+        mono, _ = heard(a0, r[1]["frames"] - a0 + 12 * int(beat * sr))
+        phase = marks_phase(mono, sr, beat, (0, 1))
+        onsets = [phase + int(k * beat * sr) for k in range(int((len(mono) - phase) / (beat * sr)) - 1)]
+        raw = np.array([[tone_at(mono[i + int(0.24 * sr):i + int(0.48 * sr)], sr, hz) for hz in TONES[0] + TONES[1]] for i in onsets]) + 1e-9
+        s, e = (int(round((v["frames"] - a0 - phase) / (beat * sr))) for v in (r[0], r[1]))
+        alone = np.r_[np.median(raw[1:max(2, s - 1), :3], axis=0), np.median(raw[e + 2:, 3:], axis=0)]
+        rows = 20 * np.log10(raw / alone)
+        mid = s + bars * 2
+        before, after = slice(s + (mid - s) // 2, mid - 1), slice(mid + 1, mid + (e - mid) // 2)
+        old, new = rows[:, 0] - rows[:, 1], rows[:, 3] - rows[:, 4]  # each song's bass beside its mids
+        got = [float(np.median(v[p])) for v in (old, new) for p in (before, after)]
+        say("INFO", "EQ Light, %d bars: each bass beside its mids, before and after the middle: old %.1f, %.1f dB; new %.1f, %.1f dB" % ((bars,) + tuple(got)))
+        check(abs(got[0]) < 1 and abs(got[1] + 6) < 1, "EQ Light: the old song's bass is whole until the middle and 6 dB down after it", got[:2])
+        check(abs(got[2] + 6) < 1 and abs(got[3]) < 1, "EQ Light: the new song's bass is 6 dB down until the middle and whole after it", got[2:])
+        win = int(4 * beat * sr)
+        rms = lambda k: float(np.sqrt(np.mean(mono[onsets[k]:onsets[k] + win] ** 2)))
+        one, two_ = float(np.median([rms(k) for k in range(1, s - 4)])), float(np.median([rms(k) for k in range(e + 1, len(onsets) - 4)]))
+        inside = [rms(k) for k in range(s, e - 3)]
+        low, high = 20 * np.log10(min(inside) / min(one, two_)), 20 * np.log10(max(inside) / max(one, two_))
+        check(low > -1.6 and high < 1.2, "EQ Light: a bar stays beside one song alone", "%.2f to %+.2f dB" % (low, high))
+        np.savez_compressed("%s/light.npz" % a.out, mono=mono.astype("f4"), sr=sr, rows=rows, start=s, end=e, mid=mid)
+    quiet_decks()
+
+
+def case_range(names, ends):
+    """Auto Mix Range (#590): 100 and 126 BPM, which a deck's 8 % never reach. As the Deck, ±50 %, and ±50 % with Back to Own BPM off."""
+    pair = []
+    for n, bpm in ((30, 100), (31, 126)):
+        name = "am-%d-%d.wav" % (n, bpm)
+        pair.append(name)
+        song(STICK + "/music/" + name, n, bpm, 75)
+        js("importTrack(%s)" % json.dumps("/media/STICK/music/" + name))
+    time.sleep(4)
+    for name, d in zip(pair, (1, 2)):
+        browse()
+        if row_to(name):
+            tap("/Client/Librarian/LoadToDeck%d" % d)
+        until(lambda: tr("/Engine/Deck%d/OriginalBPM" % d, field="unnormalized"), lambda v: v, 40, 0.5)
+        time.sleep(3)
+    say("INFO", "the two songs", [tr("/Engine/Deck%d/OriginalBPM" % d, field="unnormalized") for d in (1, 2)])
+    quiet_decks()
+    check(mode(2), "Auto Mix is chosen")
+    look = lambda: js("[String(tr('/Engine/Deck2/SpeedRange').string),tr('/Engine/Deck2/Speed').value,tr('/Engine/Deck2/CurrentBPM').unnormalized]")
+    for what, asked in (("As the Deck", "autoMixRange=deck&autoMixReturn=1&autoMixReturnBars=8"), ("±50 %", "autoMixRange=50&autoMixReturn=1&autoMixReturnBars=8"),
+                        ("±50 %, way back off", "autoMixRange=50&autoMixReturn=0")):
+        for q in ("autoMixSync=1", "autoMixStyle=fade", "autoMixBars=4"):
+            ui(q)
+        ui(asked)
+        for d in DECKS:
+            js("(root.scPress('/Engine/Deck%d/UnSync'), 1)" % d)
+            tr("/Engine/Deck%d/Speed" % d, 0.5, "value")
+        time.sleep(1)
+        w = Watch()
+        w.start()
+        begin(pair[0])
+        browse()
+        if row_to(pair[1]):
+            tap("/Client/Librarian/LoadToDeck2")
+        until(lambda: tr("/Engine/Deck2/Track/SongAnalyzed") and tr("/Engine/Deck2/OriginalBPM", field="unnormalized"), lambda v: v, 30, 0.3)
+        js("(tr('/GUI/ShowBrowseView').state = false, 1)")
+        time.sleep(1)
+        tr("/Engine/Deck2/Speed", 0.7, "value")  # the DJ's own pitch on the deck that comes in, +3.2 %
+        time.sleep(9)
+        was = look()
+        state, seen, end = {}, [], time.time() + 150
+        while time.time() < end:
+            v = w.last()
+            if v:
+                seen.append((v["phase"], v["glide"]) + tuple(look()))
+                done = v["phase"] not in ("mix", "close") and len(transitions(w.looks)) >= 1
+                if done and (what != "±50 %" or not v["glide"] and seen[-1][2] == "8"):
+                    break
+                hurry(v, state)
+            time.sleep(0.1)
+        time.sleep(1)
+        after = look()
+        w.stop = True
+        mixes = transitions(w.looks)
+        with open(a.out + "/range-%d.json" % len(what), "w") as f:
+            json.dump({"was": was, "after": after, "seen": seen}, f)
+        if not check(mixes, "Range %s: there is a transition" % what, (w.last() or {}).get("why")):
+            quiet_decks()
+            continue
+        one, two = mixes[0]
+        mixed = [q for q in seen if q[0] == "mix"]
+        say("INFO", "Range %s: deck 2 before, in the mix, after (range, Speed, BPM)" % what, [was, mixed[len(mixed) // 2][2:] if mixed else None, after])
+        if what == "As the Deck":
+            check(not one["inTime"] and mixed and all(q[2] == "8" for q in mixed) and after[0] == "8", "Range %s: a plain fade, the deck's range untouched" % what, [one["inTime"], after])
+        else:
+            check(one["inTime"] and mixed and all(q[2] == "50" and abs(q[4] - 100) < 0.3 for q in mixed), "Range %s: in time, at 100 BPM in a range of 50" % what,
+                  [one["inTime"], one["why"], mixed[-1][2:] if mixed else None])
+            mono, _ = heard(one["frames"] - 4 * RATE, two["frames"] - one["frames"] + 8 * RATE)
+            off = apart(mono, RATE, (0, 1), 60.0 / 100, 4.0, 4.0 + (two["frames"] - one["frames"]) / RATE)
+            worst = max(map(abs, off)) if off else 999
+            check(len(off) >= 4 and worst < 5, "Range %s: the recorded beats fall together" % what, "%d beats, %.2f ms at the most" % (len(off), worst))
+        if what == "±50 %":
+            first = next((k for k, q in enumerate(seen) if q[0] == "mix"), 0)
+            upto = next((k for k in range(first, len(seen)) if seen[k][2] == "8"), len(seen) - 1)
+            back = [q[4] for q in seen[first:upto + 1]]  # from the mix to the range that is theirs again
+            step = max((abs(b - a_) for a_, b in zip(back, back[1:])), default=999)
+            check(len(back) > 20 and step < 1.5, "Range %s: the way back without a jump" % what, "%d looks, %.2f BPM from one to the next at the most" % (len(back), step))
+            check(after[0] == "8" and abs(after[2] - 126) < 0.1 and abs(after[1] - 0.5) < 0.001, "Range %s: the deck has its own range again, at its own tempo" % what, after)
+        if what == "±50 %, way back off":
+            check(after[0] == "50" and abs(after[2] - 100) < 0.3, "Range %s: the tempo stays, and the wide range with it" % what, after)
+            tr("/Engine/Deck2/Play", False)
+            time.sleep(1)
+            js("(root.scPress('/Engine/Deck2/Unload'), 1)")
+            time.sleep(3)
+            gone = look()
+            check(gone[0] == "8" and abs(gone[1] - 0.7) < 0.002, "Range %s: emptied, it has its own range and the DJ's pitch again" % what, gone)
+        quiet_decks()
+    for d in DECKS:
+        tr("/Engine/Deck%d/Speed" % d, 0.5, "value")
 
 
 def case_back(names, ends):
@@ -1489,7 +1689,7 @@ RATE = min((44100, 48000), key=lambda r: abs(r - (frames() - n0) / (time.time() 
 if a.board in ("JP24", "RMZ2"):
     RATE = 44100  # the 64-bit Engine calculates at this rate, whatever the sandbox's sound card clock (48000 there) makes of it
 say("INFO", "the output runs at", RATE)
-names_, ends_ = prepare(int(os.environ.get("AM_SONGS", str(len(SONGS))))) if set(CASES) - {"eq", "eqstems", "rows"} else ([], {})
+names_, ends_ = prepare(int(os.environ.get("AM_SONGS", str(len(SONGS))))) if set(CASES) - {"eq", "eqstems", "rows", "light", "range"} else ([], {})
 if os.environ.get("AM_STYLE"):
     ui("autoMixStyle=%s" % os.environ["AM_STYLE"])
 for c_ in CASES:

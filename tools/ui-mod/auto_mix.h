@@ -53,9 +53,10 @@ struct sc_am_told {
     uint32_t blocks;
 };
 /* With an "in" or an "out" of the EQ style: written with the want whose serial it names. rate: frames a second of the deck's song, 0 for the plain
- * fade; swap: the frame of this song at which the basses have changed hands. */
+ * fade; swap: the frame of this song at which the basses have changed hands. light: "EQ Light", a volume fade with the bass of the song that does
+ * not have it turned down. */
 struct sc_am_eq_want {
-    uint32_t serial, rate, swap, unused;
+    uint32_t serial, rate, swap, light;
 };
 struct sc_am_feed {
     struct sc_am_want want[SC_AM_DECKS];
@@ -78,9 +79,9 @@ struct sc_am_deck {
     uint32_t seen, frames, last; /* the block of the last read; output frames counted in it, and in the one before */
     int known;
     /* EQ style: what the output callback takes from the want, */
-    uint32_t eq_rate, eq_swap;
+    uint32_t eq_rate, eq_swap, eq_light;
     /* hands to the render thread with every block (rm, hs: the roots sc_am_eq_mix takes), */
-    uint32_t way, rate_to, swap_to, rm_bits, hs_bits;
+    uint32_t way, rate_to, swap_to, light_to, rm_bits, hs_bits;
     /* and what the render thread is at */
     int engaged;
     float rm, rl, hs, rm_step, hs_step;
@@ -198,15 +199,17 @@ static inline void sc_am_block(struct sc_am_deck d[SC_AM_DECKS], struct sc_am_fe
                     d->serial = got.serial;
                     d->eq_rate = eq.serial == got.serial && eq.rate >= 8000 && eq.rate <= 192000 && (got.kind == SC_AM_IN || got.kind == SC_AM_OUT) ? eq.rate : 0;
                     d->eq_swap = eq.swap;
+                    d->eq_light = d->eq_rate && eq.light == 1;
                     if (got.kind != SC_AM_FREE || d->kind != SC_AM_FREE) sc_am_begin(d, got.kind, got.ms, got.keep_ms, got.apart, now);
                 }
             }
         }
         int over;
         const uint64_t ns = now > d->since ? now - d->since : 0;
-        float g = sc_am_at(d->kind, d->from, d->ms, d->keep_ms, d->apart, ns, &over), high = 1.0f;
+        /* EQ Light goes by equal power: the basses cannot add up, the reason for the lower curve of two songs on a beat is gone. */
+        float g = sc_am_at(d->kind, d->from, d->ms, d->keep_ms, d->apart | d->eq_light, ns, &over), high = 1.0f;
         const uint32_t way = !d->eq_rate ? SC_AM_EQ_NONE : d->kind == SC_AM_IN ? SC_AM_EQ_IN : d->kind == SC_AM_OUT ? SC_AM_EQ_OUT : SC_AM_EQ_NONE;
-        if (way) g = sc_am_eq_gain(d->kind, d->from, d->ms, ns, &high);
+        if (way && !d->eq_light) g = sc_am_eq_gain(d->kind, d->from, d->ms, ns, &high); /* EQ Light: the volume is the plain fade's */
         uint32_t bits;
         memcpy(&bits, &g, sizeof bits);
         __atomic_store_n(&d->to_bits, bits, __ATOMIC_RELAXED);
@@ -214,6 +217,7 @@ static inline void sc_am_block(struct sc_am_deck d[SC_AM_DECKS], struct sc_am_fe
         sc_am_put(&d->hs_bits, high);
         __atomic_store_n(&d->rate_to, d->eq_rate, __ATOMIC_RELAXED);
         __atomic_store_n(&d->swap_to, d->eq_swap, __ATOMIC_RELAXED);
+        __atomic_store_n(&d->light_to, d->eq_light, __ATOMIC_RELAXED);
         __atomic_store_n(&d->way, way, __ATOMIC_RELEASE); /* behind its rate and place: who reads it first has theirs */
         d->known = 1;
         __atomic_store_n(&d->blocks, d->blocks + 1, __ATOMIC_RELEASE);
@@ -291,6 +295,7 @@ SC_AM_SIMD static inline void sc_am_eq_play(struct sc_am_deck *d, float *const *
 {
     uint32_t way = __atomic_load_n(&d->way, __ATOMIC_ACQUIRE);
     const uint32_t rate = __atomic_load_n(&d->rate_to, __ATOMIC_RELAXED), swap = __atomic_load_n(&d->swap_to, __ATOMIC_RELAXED);
+    const uint32_t light = __atomic_load_n(&d->light_to, __ATOMIC_RELAXED);
     if (!rate) way = SC_AM_EQ_NONE; /* the block after this one is being written: its "no rate" with this one's "way" */
     const float rm_to = sc_am_get(&d->rm_bits), hs_to = sc_am_get(&d->hs_bits);
     const int begins = !d->engaged || (way && rate != d->eq.rate);
@@ -308,7 +313,7 @@ SC_AM_SIMD static inline void sc_am_eq_play(struct sc_am_deck *d, float *const *
         if (!begins) sc_am_eq_start(&d->eq, d->eq.rate);
         d->rm = rm_to;
         d->hs = hs_to;
-        d->rl = way ? sc_am_bass_at(way, pos, (double)swap, d->eq.per) : rm_to;
+        d->rl = way ? sc_am_bass_of(way, pos, (double)swap, d->eq.per, light, rm_to) : rm_to;
     }
     if (gone || piece || begins) {
         const float over = (float)(!piece ? d->last : piece > SC_AM_BLOCK ? piece : SC_AM_BLOCK);
@@ -323,7 +328,7 @@ SC_AM_SIMD static inline void sc_am_eq_play(struct sc_am_deck *d, float *const *
         for (uint32_t i = 0; i < n; i++) {
             d->rm = sc_am_go(d->rm, rm_to, d->rm_step);
             d->hs = sc_am_go(d->hs, hs_to, d->hs_step);
-            const float want = way ? sc_am_bass_at(way, pos + (double)(done + i), (double)swap, d->eq.per) : d->rm, by = want - d->rl;
+            const float want = way ? sc_am_bass_of(way, pos + (double)(done + i), (double)swap, d->eq.per, light, d->rm) : d->rm, by = want - d->rl;
             d->rl = by > most ? d->rl + most : by < -most ? d->rl - most : want;
             sc_am_eq_mix(d->rm, d->rl, d->hs, mix[i]);
         }

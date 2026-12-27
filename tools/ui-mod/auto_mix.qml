@@ -17,8 +17,9 @@
 	property bool scAutoMix: false
 	property bool scAutoMixKnown: false // stream-sync has said it once since the start
 	property bool scAutoMixSync: true
-	property string scAutoMixStyle: "fade" // or "eq": on the beat the hook mixes by shelves, the basses changing hands in the middle (auto_mix_eq.h)
+	property string scAutoMixStyle: "fade" // or "eq": on the beat the hook mixes by shelves, the basses changing hands in the middle (auto_mix_eq.h); "light": the fade with the basses kept apart
 	property int scAutoMixBars: 4
+	property int scAutoMixRange: 0 // Auto Mix Range: 20 or 50 percent for a transition when the deck's own pitch range is too narrow; 0: As the Deck
 	property bool scAutoMixReturn: true
 	property int scAutoMixReturnBars: 16 // 0: Auto
 	// The choice as it is written (settings.conf, the status): "auto", 2, 4, 8 or 16 bars; anything else is 16.
@@ -37,7 +38,7 @@
 	readonly property var scAmSyncPref: { const p = Planck.getProperty("/Client/Preferences/Profile/Application/SyncMode"); return p ? p.translator : null } // Tempo, Beat, Bar
 	property int scAmSyncWas: -1 // the unit's own Sync Mode, while it stands on Beat for a transition
 	// Engine writes its settings down when the unit is switched off, and at no other time. The mix runs out with the sound.
-	Connections { target: root; function onIsQuittingChanged() { if (root.isQuitting) root.scAmSyncBack() } }
+	Connections { target: root; function onIsQuittingChanged() { if (root.isQuitting) { root.scAmSyncBack(); root.scAmRangesNow() } } }
 	property var scAm: scAmFresh()
 	property int scAmTurn: 0 // goes up when the plan ends: answers of the service to an older one are nobody's
 	onScAutoMixOnChanged: scAmSwitched()
@@ -54,11 +55,11 @@
 	// at a load, nothing runs for it. A minute, and not scAmPlayedMs: who listens to the next song in the headphones has not played it. Or to its end.
 	property var scAmBefore: ({})
 	function scAmBeforeTold(d, now) {
-		const look = scAmLook(d), b = scAmBefore[d] || (scAmBefore[d] = {song: "", ms: 0, since: 0})
-		if (b.since) b.ms += Math.max(0, now - b.since)
-		if (b.song !== look.song) { b.song = look.song; b.ms = 0 }
+		const look = scAmLook(d), b = scAmBefore[d] || (scAmBefore[d] = {song: "", ms: 0, heard: 0, since: 0, open: false}), open = scAmOpen(d)
+		if (b.since) { b.ms += Math.max(0, now - b.since); if (b.open || open) b.heard += Math.max(0, now - b.since) } // heard: the room could, not the headphones alone
+		if (b.song !== look.song) { b.song = look.song; b.ms = 0; b.heard = 0 }
 		else if (!look.plays && look.len > 0 && look.len - look.pos < 1000) b.ms = 60000
-		b.since = look.plays ? now : 0
+		b.since = look.plays ? now : 0; b.open = open
 	}
 	function scAmWasPlayed(d, song) {
 		const b = scAmBefore[d]
@@ -75,6 +76,7 @@
 	property int scAmKeepSpeed: 0 // "Restore BPM on Sync Off" (#289) leaves this deck alone once: its SYNC is switched off here, and a jump of the tempo would be heard
 	property var scAmPitch: ({}) // decks whose tempo a transition has changed: {was: the deck's own pitch, now: what we have left there}
 	property bool scAmQuick: false // a transition is near or runs, or a tempo glides
+	property var scAmWide: ({}) // decks whose pitch range a transition has widened: {was: the DJ's, set: ours, song: then on it, due: theirs again}
 	property var scAmOwed: ({}) // decks that shall come back to their full level, until the hook has said so: {at: asked for last, n: how often}
 	property real scAmNow: 0 // the time of the last look
 	property string scAmWhy: "" // one short, actionable reason for the current song
@@ -112,7 +114,8 @@
 	readonly property int scAmArmMs: 1500     // and so long before it the free deck is set up, silent
 	readonly property int scAmLateMs: 6000    // switched on, or jumped to, near the end of a song: a plain fade that begins so much later
 	readonly property int scAmShortestMs: 2000
-	readonly property int scAmPlayedMs: 20000 // a song that has played so long since its load has been played
+	readonly property int scAmPlayedMs: 20000 // a song that the room has heard so long since its load has been played; in the headphones it does not count
+	readonly property int scAmLoadedMs: 1500  // so long after a load Engine itself may still put a song in its place; a move after that is a hand
 	readonly property int scAmHandsOffMs: 8000 // a deck is free when nobody has touched it for so long
 	readonly property int scAmSureLooks: 4    // a jump is seen by so many looks one after the other
 	readonly property int scAmRowMs: 5000     // the browser's row has rested for so long
@@ -120,14 +123,16 @@
 
 	function scAmFresh() {
 		return {phase: "wait", out: 0, into: 0, song: "", plan: null, asked: false, next: null, inTime: false, unfit: "", looks: 0, at: 0, before: "", glide: null,
-			hands: {}, last: {}, coming: null, ours: {}, played: {}, heard: {}, guard: {}, ways: {}, why: "", row: -1, rowAt: 0}
+			hands: {}, last: {}, coming: null, ours: {}, played: {}, heard: {}, guard: {}, ways: {}, why: "", row: -1, rowAt: 0,
+			theirs: false, bring: "", chosen: 0, sought: -1, soughtAt: 0}
 	}
 	function scAmSwitched() {
 		if (scAutoMixOn) return
 		if (scAm.phase === "mix" || scAm.phase === "close") scAmLetGo("off")
 		else if (scAm.phase !== "wait") scAmLeave("off") // Continue goes on from here
 		scAm.glide = null; scAm.ways = {}
-		scAmQuick = Object.keys(scAmOwed).length > 0
+		for (const d in scAmWide) scAmWide[d].due = true
+		scAmQuick = Object.keys(scAmOwed).length > 0 || Object.keys(scAmWide).length > 0
 	}
 	function scAmProp(d, name) { return root.scTr("/Engine/Deck" + d + "/" + name) || scShadowEmptyObject }
 
@@ -198,13 +203,28 @@
 	}
 	// The other side first, then the layers.
 	function scAmOrder(d) { return [[], [2, 4, 3], [1, 3, 4], [4, 2, 1], [3, 1, 2]][d] }
-	// A deck stands free when nobody has touched it for a while and its song is over: it was played, or we had put it there. A song that the DJ has
-	// loaded and not played stays, also when it is the next one of the list: it is the one they are about to play, and to take the deck from under
-	// their hands costs more than a transition that does not happen.
-	function scAmFree(d, look, now) {
+	// Nothing is taken from under the DJ's hands: a deck that was touched in the last seconds is left alone, so nothing they still listen to in the
+	// headphones is thrown into the room.
+	function scAmStill(d, look, now) {
 		const h = scAm.heard[d]
-		if (!scAmUsable(d) || !scAmOpen(d) || look.plays || look.loading || (h && now - h.touched < scAmHandsOffMs)) return false
-		return !look.loaded || scAmWasPlayed(d, look.song) || scAm.ours[d] === look.song
+		return scAmUsable(d) && !look.plays && !look.loading && !(h && now - h.touched < scAmHandsOffMs)
+	}
+	// A deck stands free for a song of the list when its own is over (played, or we had put it there), or it has none.
+	function scAmFree(d, look, now) {
+		return scAmStill(d, look, now) && scAmOpen(d) && (!look.loaded || scAmWasPlayed(d, look.song) || scAm.ours[d] === look.song)
+	}
+	// A song that the DJ has on a deck and has not played is the next one (#578): it comes in from where they have left it, or from its Cue point when
+	// they have not moved it. Moved by hand, a song that we had put there is theirs as well. A song that the room has heard for a while, but not to its
+	// end, is neither: it stays.
+	function scAmPrepared(d, look) {
+		const b = scAmBefore[d]
+		return look.loaded && !!look.song && !scAmWasPlayed(d, look.song) && scAm.ours[d] !== look.song && !(b && b.song === look.song && b.heard >= scAmPlayedMs)
+	}
+	// The deck whose prepared song comes next, 0: none. The other side first; one whose fader is shut only on the other side, where the DJ cues the
+	// next one: it is waited for and said. A shut layer with an old song on it holds nothing up.
+	function scAmTheirs(d, looks) {
+		const order = scAmOrder(d), ready = order.filter(o => looks[o] && scAmUsable(o) && !looks[o].plays && (looks[o].loading || scAmPrepared(o, looks[o])))
+		return ready.find(o => scAmOpen(o)) || (ready.indexOf(order[0]) >= 0 ? order[0] : 0)
 	}
 
 	function scAmRow() {
@@ -223,12 +243,12 @@
 		for (let d = 1; d <= 4; d++) {
 			const look = looks[d]
 			if (!look) continue
-			const h = scAm.heard[d] || (scAm.heard[d] = {song: look.song, ms: 0, at: now, touched: 0, ownUntil: 0, pos: look.pos})
+			const h = scAm.heard[d] || (scAm.heard[d] = {song: look.song, ms: 0, at: now, touched: 0, ownUntil: 0, pos: look.pos, loaded: 0, moved: false})
 			let touched = false
 			// While a deck loads nothing it says about its song counts: the new path stands beside the old song's "loaded", and then it has none for a moment.
 			if (look.loading) { h.at = now; h.pos = look.pos; continue }
 			if (h.song !== look.song) {
-				h.song = look.song; h.ms = 0
+				h.song = look.song; h.ms = 0; h.loaded = now; h.moved = false
 				delete scAm.played[d]; delete scAm.ours[d] // also when it is the same one again: somebody has loaded it
 				// The song we have asked for, also when it comes after we have given up waiting (a slow stream): it is not the DJ's.
 				if (scAm.coming && scAm.coming.deck === d && look.song && look.song !== scAm.coming.before && now - scAm.coming.at < 180000) {
@@ -238,10 +258,15 @@
 				}
 				else touched = true
 			}
-			else if (look.plays) h.ms += Math.min(1000, now - h.at)
-			else if (Math.abs(look.pos - h.pos) > 5 && scAm.into !== d) touched = true // it stands, and its place moves: a hand
+			else if (look.plays) { if (scAmOpen(d)) h.ms += Math.min(1000, now - h.at) }
+			// It stands, and its place moves: a hand. On the deck of a transition we move it ourselves, except while the DJ's own song waits there.
+			else if (Math.abs(look.pos - h.pos) > 5 && (scAm.into !== d || scAm.phase === "ready" && now - scAm.at > 500)) {
+				touched = true
+				if (now - h.loaded > scAmLoadedMs) { h.moved = true; if (!scAm.played[d]) delete scAm.ours[d] }
+			}
 			if (h.ms >= scAmPlayedMs) scAm.played[d] = look.song
-			const hands = scAmHand(d)
+			const hands = scAmHand(d), tempo = scAmHandNames.length
+			if (h.tempoUntil > now && h.hands && h.hands.length === hands.length) for (const i of [tempo, scAmHandNames.indexOf("SpeedRange")]) h.hands[i] = hands[i]
 			if (scAmMoved(h.hands, hands)) touched = true
 			if (touched && now >= h.ownUntil) h.touched = now
 			h.hands = hands; h.at = now; h.pos = look.pos
@@ -253,7 +278,63 @@
 
 	// The unit's SYNC button on the deck that comes in. With the official Sync Mode on Tempo it would only match the speed and the beats would fall beside
 	// each other, so that setting stands on Beat during the transition. Engine switches SYNC off on every deck when it changes: it can go back at the end only.
+	// Our own writes to a deck's tempo are no hand on it, though they move what its pitch fader is said to stand at.
+	function scAmOwnTempo(d) { const h = scAm.heard[d]; if (h) h.tempoUntil = scAmNow + 800 }
+	function scAmUnSync(d) { scAmOwnTempo(d); scPress("/Engine/Deck" + d + "/UnSync") }
+	function scAmPct(d) { return parseFloat(scAmProp(d, "SpeedRange").string) || 8 }
+	// Changes a deck's pitch range. Engine keeps the tempo through it and says the pitch fader's value anew, and takes no range that the tempo does not
+	// fit into (the smallest that does, then). What we have noted of that deck's pitch is said anew with it.
+	function scAmRangeSet(d, index) {
+		const t = root.scTr("/Engine/Deck" + d + "/SpeedRange")
+		if (!t) return
+		const from = scAmPct(d)
+		scAmOwnTempo(d)
+		t.index = index
+		const k = from / scAmPct(d), anew = (o, names) => { if (o) for (const n of names) if (o[n] >= 0) o[n] = 0.5 + (o[n] - 0.5) * k }
+		if (k === 1) return
+		anew(scAmPitch[d], ["was", "now"])
+		anew(scAm.ways[d], ["to", "now", "hand"])
+		if (scAm.glide && scAm.glide.deck === Number(d)) anew(scAm.glide, ["to", "from", "wrote", "hand"])
+	}
+	// Auto Mix Range: the deck that comes in gets it for the mix when its own range is too narrow for the two tempos.
+	function scAmWiden(d, song, ratio) {
+		const t = root.scTr("/Engine/Deck" + d + "/SpeedRange")
+		if (!t || !scAutoMixRange || Math.abs(ratio - 1) * 100 < scAmPct(d) - 0.05 || scAmPct(d) >= scAutoMixRange) { if (scAmWide[d]) { scAmWide[d].song = song; scAmWide[d].due = false } return }
+		const i = Array.from(t.entries || []).indexOf(String(scAutoMixRange))
+		if (i < 0) return
+		const w = scAmWide[d] || (scAmWide[d] = {was: t.index})
+		w.song = song; w.due = false
+		scAmRangeSet(d, i)
+		w.set = t.index
+	}
+	// The DJ has their range again: when our way back is over, when nothing came of the transition or they took it over, and when the song is gone. Never
+	// while the tempo lies outside their range, and never after they have set the range themselves.
+	function scAmRangesBack() {
+		for (const d in scAmWide) {
+			const w = scAmWide[d], t = root.scTr("/Engine/Deck" + d + "/SpeedRange"), speed = root.scTr("/Engine/Deck" + d + "/Speed")
+			if (!t || !speed || t.index !== w.set) { delete scAmWide[d]; continue }
+			if (scAm.into === Number(d) && scAm.phase !== "wait" || scAm.glide && scAm.glide.deck === Number(d) || scAm.ways[d]) continue
+			const b = scAmLook(Number(d)), gone = !b.loading && b.song !== w.song
+			if (!w.due && !gone) continue
+			const theirs = parseFloat(Array.from(t.entries)[w.was])
+			let pct = (speed.value - 0.5) * 2 * scAmPct(d)
+			if (Math.abs(pct) > theirs + 0.001) {
+				if (!gone || b.plays) continue // as wide as needed until the song is over
+				// The song is over: the deck's own pitch from before the transition.
+				pct = scAmPitch[d] ? (scAmPitch[d].was - 0.5) * 2 * scAmPct(d) : 0
+				delete scAmPitch[d]
+				scAmOwnTempo(d)
+				speed.value = 0.5 + pct / (2 * scAmPct(d))
+			}
+			scAmRangeSet(d, w.was)
+			speed.value = 0.5 + pct / (2 * theirs) // said again: an empty deck keeps the number, which means another pitch in another range
+			delete scAmWide[d]
+		}
+	}
+	// Engine writes its settings down as it goes: the DJ's ranges, whatever the tempo (it takes the next that fits).
+	function scAmRangesNow() { for (const d in scAmWide) scAmRangeSet(d, scAmWide[d].was); scAmWide = ({}) }
 	function scAmSyncOn(d) {
+		for (let i = 1; i <= 4; i++) scAmOwnTempo(i) // a change of the Sync Mode switches SYNC off on every deck
 		const s = root.scTr("/Engine/Deck" + d + "/Speed"), mine = scAmPitch[d]
 		if (s && !(mine && Math.abs(s.value - mine.now) < 0.0005)) scAmPitch[d] = {was: s.value, now: -1}
 		const p = scAmSyncPref, beat = p && p.string === "Tempo" ? Array.from(p.entries || []).indexOf("Beat") : -1
@@ -264,11 +345,12 @@
 	// a hand has moved it since.
 	function scAmPitchBack(d) {
 		const s = root.scTr("/Engine/Deck" + d + "/Speed"), mine = scAmPitch[d]
-		if (s && mine && Math.abs(s.value - mine.now) < 0.0005) s.value = mine.was
+		if (s && mine && Math.abs(s.value - mine.now) < 0.0005) { scAmOwnTempo(d); s.value = mine.was }
 		delete scAmPitch[d]; delete scAm.ways[d]
 	}
 	function scAmSyncBack() {
 		if (scAmSyncWas < 0) return
+		for (let i = 1; i <= 4; i++) scAmOwnTempo(i)
 		if (scAm.into && scAmProp(scAm.into, "SyncMode").string !== "Off") scAmKeepSpeed = scAm.into
 		if (scAmSyncPref) scAmSyncPref.index = scAmSyncWas
 		scAmSyncWas = -1
@@ -304,12 +386,12 @@
 	}
 
 	// Where a deck's song goes out and comes in. The library says it; without a row there (a stream that is not analysed yet) Engine's own numbers do.
-	function scAmPlanOf(d, look, done) {
+	function scAmPlanOf(d, look, done, at) { // at: the place from which the DJ's song comes in, -1: its Cue point
 		const uuid = /databaseUuid=([0-9A-Za-z-]+)/.exec(look.song), g = name => String(scAmProp(d, name).string || "")
 		const tid = g("Track/TrackId"), id = /trackId=([0-9]+)/.exec(look.song) || /^([0-9]+)/.exec(tid)
 		const who = uuid && id ? "databaseUuid=" + uuid[1] + "&trackId=" + id[1]
 			: "net=" + encodeURIComponent(g("Track/TrackNetworkPath").substring(0, 512)) + "&uri=" + encodeURIComponent(g("Track/TrackUri").substring(0, 512)) + "&tid=" + encodeURIComponent(tid.substring(0, 32))
-		scAmAsk("GET", "http://127.0.0.1:8080/v1/enginex/automix/song?bars=" + scAutoMixBars + "&" + who, v => done(v && v.known && Math.abs(v.lengthMs - look.len) < 3000 ? v : null))
+		scAmAsk("GET", "http://127.0.0.1:8080/v1/enginex/automix/song?bars=" + scAutoMixBars + "&" + who + (at >= 0 ? "&at=" + Math.round(at) : ""), v => done(v && v.known && Math.abs(v.lengthMs - look.len) < 3000 ? v : null))
 	}
 	function scAmPlanWithout(look) {
 		const bpm = look.own >= 30 ? look.own : 120, to = Math.max(0, look.len - 500)
@@ -330,13 +412,14 @@
 		scAmNow = now
 		if (scAmWhyShown && (now - scAmWhyAt >= 12000 || (scAmWhyDeck && !scAmWhyClosed(scAmWhyDeck)))) scAmWhyShown = false
 		scAmFullAsk()
-		if (!scAutoMixOn) { scAmQuick = Object.keys(scAmOwed).length > 0; return } // switched off, and only that is still waited for
+		if (!scAutoMixOn) { scAmRangesBack(); scAmQuick = Object.keys(scAmOwed).length > 0 || Object.keys(scAmWide).length > 0; return } // switched off: only that
 		if (scDvsOn[scAm.out] || scDvsOn[scAm.into]) scAmSteered()
 		const looks = [null, null, null, null, null]
 		for (let d = 1; d <= 4; d++) if (scAmUsable(d) || d === scAm.out || d === scAm.into) looks[d] = scAmLook(d)
 		scAmKeepBook(looks, now)
 		scAmWaysLeft(looks, now)
 		if (scAm.glide) scAmGlide(looks, now)
+		scAmRangesBack()
 		if (scAm.phase === "wait") scAmWait(looks, now)
 		else {
 			const a = looks[scAm.out], b = looks[scAm.into]
@@ -347,7 +430,7 @@
 			else if (scAm.phase === "mix") scAmMix(a, b, now)
 			else if (scAm.phase === "close") scAmClose(a, b, now)
 		}
-		scAmQuick = !!scAm.glide || ["load", "armed", "mix", "close"].indexOf(scAm.phase) >= 0 || (scAm.phase === "ready" && scAm.soon)
+		scAmQuick = !!scAm.glide || Object.keys(scAmWide).length > 0 || ["load", "armed", "mix", "close"].indexOf(scAm.phase) >= 0 || (scAm.phase === "ready" && scAm.soon)
 	}
 
 	// One song plays by itself. Load the next one when its end comes near.
@@ -369,15 +452,24 @@
 			return
 		}
 		scAmAskAgain(a, now)
-		const left = scAmUntil(a, now)
+		const theirs = scAmTheirs(d, looks), left = scAmUntil(a, now, theirs > 0)
 		if (left === null) { scAm.none = true; scAm.why = "too late"; return } // plain Continue
-		if (left > scAmLeadMs || (left > scAmRowLeftMs && scAmScrolls(now))) return
+		if (left > scAmLeadMs) return
+		if (theirs) {
+			const b = looks[theirs]
+			if (!scAmStill(theirs, b, now)) { scAm.why = "the DJ is at the next song"; return } // looked for again until it is too late
+			if (!scAmOpen(theirs)) { scAmWhyTell(scAmWhyClosed(theirs), theirs); scAm.why = "the next song's channel is shut"; return }
+			scAm.into = theirs; scAm.before = b.song; scAm.at = now; scAm.next = null; scAm.nextAsked = false; scAm.soon = false
+			scAm.theirs = true; scAm.bring = b.song; scAm.chosen = now; scAm.phase = "ready"; scAm.why = ""
+			return
+		}
+		if (left > scAmRowLeftMs && scAmScrolls(now)) return
 		for (const o of scAmOrder(d)) {
 			const b = looks[o]
 			if (!b || !scAmFree(o, b, now)) continue
-			scAm.into = o; scAm.before = b.song; scAm.at = now; scAm.next = null; scAm.nextAsked = false; scAm.soon = false
+			scAm.into = o; scAm.before = b.song; scAm.at = now; scAm.next = null; scAm.nextAsked = false; scAm.soon = false; scAm.theirs = false; scAm.bring = ""; scAm.chosen = now
 			// Ours from the last time, never played: Engine passes over a song that is on a deck, and it would be left out.
-			if (b.loaded && scAm.ours[o] === b.song && scAm.played[o] !== b.song) { scAm.phase = "ready"; return }
+			if (b.loaded && scAm.ours[o] === b.song && scAm.played[o] !== b.song) { scAm.bring = b.song; scAm.phase = "ready"; return }
 			// Silent while it is loaded: a song that Engine starts by itself (scAmKeepBook) is not heard.
 			scAm.phase = "load"; scAm.pressed = false; scAm.stopped = false; scAm.heldAt = now
 			scAmFade("d" + o + "=silent:1:12000", ok => {
@@ -391,21 +483,21 @@
 		for (const o of scAmOrder(d)) {
 			const b = looks[o]
 			if (!b || !scAmUsable(o) || b.plays || b.loading || (scAm.heard[o] && now - scAm.heard[o].touched < scAmHandsOffMs)) continue
-			if (b.loaded && !scAmWasPlayed(o, b.song) && scAm.ours[o] !== b.song) continue // a song the DJ loaded by hand stays theirs
+			if (b.loaded && !scAmWasPlayed(o, b.song) && scAm.ours[o] !== b.song) continue // heard for a while and not to its end: it stays
 			const kind = scAmWhyClosed(o)
 			if (kind) { scAmWhyTell(kind, o); break }
 		}
 		scAm.why = "no free deck" // looked for again until it is too late, and then Continue does it
 	}
 	// How long until the transition, in real time. null: there is not enough left of the song. Jumped past the place, or switched on behind it: a plain
-	// fade that is as short as it has to be.
-	function scAmUntil(a, now) {
+	// fade that is as short as it has to be. loaded: the next song is on its deck already (the DJ's own), so it is waited for as long as there is time.
+	function scAmUntil(a, now, loaded) {
 		const p = scAm.plan
 		if (a.pos <= p.fromMs + 250 * a.rate) return (p.fromMs - a.pos) / a.rate
-		const from = a.pos + scAmLateMs * a.rate
+		const lead = loaded ? scAmArmMs + 500 : scAmLateMs, from = a.pos + lead * a.rate
 		if ((p.toMs - from) / a.rate < scAmShortestMs) return null
 		scAm.plan = {known: p.known, lengthMs: p.lengthMs, fromMs: from, toMs: p.toMs, beat: false, bpm: p.bpm, inMs: p.inMs, inBeat: false, inBpm: 0, cue: p.cue, late: true}
-		return scAmLateMs
+		return lead
 	}
 	// Before the transition the DJ may do on the playing deck what they like. Another song on it, a stop, a second deck that plays: this plan is over.
 	function scAmStands(a, b) {
@@ -419,9 +511,10 @@
 		if (scAm.unsync) {
 			const speed = root.scTr("/Engine/Deck" + scAm.into + "/Speed")
 			if (speed && scAmPitch[scAm.into]) scAmPitch[scAm.into].now = speed.value // put back when the deck is used again: SYNC is still on now
-			scPress("/Engine/Deck" + scAm.into + "/UnSync")
+			scAmUnSync(scAm.into)
 		}
 		if (scAm.relight) scPress("/Engine/Deck" + scAm.into + "/Sync") // as the DJ has left it
+		if (scAmWide[scAm.into]) scAmWide[scAm.into].due = true
 		scAmOver(why)
 	}
 	// DVS was switched on for one of the two decks (#333): from now on a control record steers it, and nothing here touches it any more.
@@ -434,7 +527,7 @@
 	// and Continue would leave it out.
 	function scAmLeave(why) {
 		const d = scAm.into, b = d ? scAmLook(d) : null
-		if (b && b.loaded && !b.plays && b.song === scAm.ours[d] && scAm.played[d] !== b.song) { delete scAm.ours[d]; scPress("/Engine/Deck" + d + "/Unload") }
+		if (b && b.loaded && !b.plays && !scAm.theirs && b.song === scAm.ours[d] && scAm.played[d] !== b.song) { delete scAm.ours[d]; scPress("/Engine/Deck" + d + "/Unload") }
 		scAm.none = true
 		scAmBack(why)
 	}
@@ -454,21 +547,39 @@
 			if (b.plays) { if (scAm.stopped && now - scAm.at > 500) { scAmPlay(scAm.into, false); scAm.at = now } scAm.stopped = true; return }
 			if (scAm.stopped) scAmSeek(scAm.into, 0, b.len)
 			scAmFull([scAm.into])
-			scAm.phase = "ready"
+			scAm.bring = b.song; scAm.phase = "ready"; scAm.at = now
 			return
 		}
 		// Engine has none (a list with one song), or it could not be loaded.
 		if (now - scAm.at > 10000) { scAm.none = true; scAm.coming = null; scAmBack("no next song") }
 	}
+	// Our next song gives way to one that the DJ has prepared since: it is taken off again, or Engine would pass over it.
+	function scAmYield(now) {
+		const d = scAm.into, order = scAmOrder(scAm.out)
+		for (const o of order) {
+			const h = scAm.heard[o], look = o !== d && h && h.loaded > scAm.chosen ? scAmLook(o) : null
+			if (!look || look.loading || look.plays || !scAmUsable(o) || !scAmPrepared(o, look) || !(scAmOpen(o) || o === order[0])) continue
+			scAmLeave("the DJ has another song ready"); scAm.none = false
+			return true
+		}
+		return false
+	}
 	function scAmReady(a, b, now) {
 		if (!scAmStands(a, b)) return
-		if (!b.loaded || b.song !== scAm.ours[scAm.into]) { scAm.none = true; scAmOver("another song on the free deck"); return }
+		if (b.loading) return
+		// Another song on the free deck: the DJ's own, and it is the next one. Emptied: Continue, as ever.
+		if (!b.loaded) { scAm.none = true; scAmOver("the free deck was emptied"); return }
+		if (b.song !== scAm.bring) { scAmBack("another song on the free deck"); return }
+		// The DJ is at it: it is taken again when they have let go, from where they have left it.
+		if (scAm.heard[scAm.into].touched > scAm.chosen && (scAm.theirs || !scAm.ours[scAm.into])) { scAmBack("the DJ is at the next song"); return }
+		if (!scAm.theirs && scAmYield(now)) return
 		if (!scAm.nextAsked || (!scAm.next && now - scAm.nextAt > 4000)) { // asked again while a new song is still analysed
 			scAm.nextAsked = true; scAm.nextAt = now
-			scAmPlanOf(scAm.into, b, v => { if (v && root.scAm.phase === "ready") root.scAm.next = v })
+			const chosen = scAm.chosen
+			scAmPlanOf(scAm.into, b, v => { if (v && root.scAm.phase === "ready" && root.scAm.chosen === chosen) root.scAm.next = v }, scAm.theirs && scAm.heard[scAm.into].moved ? b.pos : -1)
 		}
 		scAmAskAgain(a, now)
-		const left = scAmUntil(a, now)
+		const left = scAmUntil(a, now, scAm.theirs)
 		if (left === null) { scAmLeave("too late"); return }
 		scAm.soon = left < scAmArmMs + 1000
 		if (left > scAmArmMs) return
@@ -476,7 +587,8 @@
 			const kind = scAmWhyClosed(scAm.into)
 			scAmWhyTell(kind, scAm.into)
 			// A crossfader is not fought: the song stays where it is, and the mix goes on when the crossfader has been moved over, or ends with the time.
-			if (kind !== "crossfader") scAmLeave("the channel is shut")
+			// The DJ's own song is waited for as well; ours is taken off again, and Continue goes on.
+			if (kind !== "crossfader") { if (scAm.theirs) scAmBack("the channel is shut"); else scAmLeave("the channel is shut") }
 			return
 		}
 		scAm.unfit = scAmUnfit(a, b); scAm.inTime = !scAm.unfit
@@ -490,7 +602,7 @@
 		if (!scAutoMixSync) return "off"
 		if (!p.beat) return p.late ? "late" : p.known ? "old-grid" : "old-unknown"
 		if (!n || !n.inBeat || !(b.own > 0) || !(a.bpm > 0)) return n ? "new-grid" : "new-unknown"
-		let range = parseFloat(scAmProp(scAm.into, "SpeedRange").string) || 8
+		let range = Math.max(scAmPct(scAm.into), scAutoMixRange) // Auto Mix Range: scAmWiden
 		if (scSyncGuardPct > 0) range = Math.min(range, scSyncGuardPct)
 		// Sync Mode on Tempo: the old song would lose the player it follows, see scAmSyncOn
 		if (scAmSyncPref && scAmSyncPref.string === "Tempo" && a.sync !== "Off" && !scAmProp(scAm.out, "DeckIsMaster").state) return "led"
@@ -504,6 +616,8 @@
 	}
 	function scAmArmed(a, b, now) {
 		if (!scAmStands(a, b)) return
+		if (scAm.heard[scAm.into].touched > scAm.chosen && (scAm.theirs || !scAm.ours[scAm.into])) { scAmBack("the DJ is at the next song"); return }
+		if (scAm.set && scAm.sought >= 0 && now - scAm.soughtAt > 300 && Math.abs(b.pos - scAm.sought) > 700) { scAm.heard[scAm.into].touched = now; scAm.heard[scAm.into].moved = true; delete scAm.ours[scAm.into]; scAmBack("the DJ is at the next song"); return }
 		scAm.looks++
 		if (now - scAm.at > (scAm.taken ? 8000 : 1000) && scAm.looks > 10) { if (scAm.taken) scAmBack("a jump on the old deck"); else scAmLeave("the hook does not answer"); return }
 		if (!scAm.taken) return
@@ -512,13 +626,15 @@
 			scAm.glide = null // the tempo stands during a transition
 			scAmPitchBack(scAm.into)
 			const n = scAm.next
-			if (n && n.inMs >= 0) scAmSeek(scAm.into, n.inMs, b.len)
+			scAm.sought = -1
+			if (n && n.inMs >= 0) { scAmSeek(scAm.into, n.inMs, b.len); scAm.sought = n.inMs; scAm.soughtAt = now }
 			if (scAm.inTime) {
+				scAmWiden(scAm.into, b.song, a.bpm / b.own)
 				if (!scAmProp(scAm.out, "DeckIsMaster").state && a.sync === "Off") scPress("/Engine/Deck" + scAm.out + "/RequestMaster")
 				// Lit by the DJ: off and on again. Engine holds a deck with SYNC on a clock of its own, and when the song that plays is moved by its waveform
 				// while the next one stands ready, that clock can stay where it was: the next one came in a third of a beat beside it. A second press alone does not help.
 				if (b.sync === "Off") { scAm.unsync = true; scAmSyncOn(scAm.into) }
-				else { scAm.relight = true; scPress("/Engine/Deck" + scAm.into + "/UnSync") }
+				else { scAm.relight = true; scAmUnSync(scAm.into) }
 			}
 			return
 		}
@@ -532,7 +648,7 @@
 		if (scAm.inTime) {
 			const held = b.sync === "BeatOrBarSync"
 			// The deck has not taken it: two songs beside each other are no transition in time.
-			if (!held && now - scAm.at > 1000) { scAm.inTime = false; scAm.unfit = "not-taken"; scAmSyncBack(); if (scAm.unsync) { scAm.unsync = false; scPress("/Engine/Deck" + scAm.into + "/UnSync") } }
+			if (!held && now - scAm.at > 1000) { scAm.inTime = false; scAm.unfit = "not-taken"; scAmSyncBack(); if (scAm.unsync) { scAm.unsync = false; scAmUnSync(scAm.into) } }
 		}
 		if ((scAm.plan.fromMs - a.pos) / a.rate > 25) return
 		// The new song is silent when it starts and SYNC puts it on the beat of the old one, so a look that comes some hundredths late is not heard.
@@ -552,10 +668,10 @@
 	// second (:frame:rate). On the bar line in the middle, or so many beats later as the new song is without bass. Else nothing: the plain fade.
 	function scAmEqPlaces() {
 		const p = scAm.plan, n = scAm.next, none = ["", ""]
-		if (scAutoMixStyle !== "eq" || !scAm.inTime || !n || !(p.midMs > 0) || !(p.beatMs > 0) || !(n.inBeatMs > 0)) return none
+		if (scAutoMixStyle !== "eq" && scAutoMixStyle !== "light" || !scAm.inTime || !n || !(p.midMs > 0) || !(p.beatMs > 0) || !(n.inBeatMs > 0)) return none
 		// Both are counted from the plan of the song that goes: the other one may have been asked for when the length was another.
 		const mid = Math.round((p.midMs - p.fromMs) / p.beatMs), late = Math.min(n.bassLate || 0, mid / 2)
-		const at = (d, ms) => { const hz = scAmProp(d, "Track/SampleRate").value; return hz > 0 ? ":" + Math.round(ms * hz / 1000) + ":" + Math.round(hz) : "" }
+		const at = (d, ms) => { const hz = scAmProp(d, "Track/SampleRate").value; return hz > 0 ? ":" + Math.round(ms * hz / 1000) + ":" + Math.round(hz) + (scAutoMixStyle === "light" ? ":1" : "") : "" }
 		const places = [at(scAm.out, p.midMs + late * p.beatMs), at(scAm.into, n.inMs + (mid + late) * n.inBeatMs)]
 		return places[0] && places[1] ? places : none
 	}
@@ -571,7 +687,7 @@
 		scAm.looks++ // times alone say nothing after the screen has stood still
 		if (!scAm.taken && gone > 1000 && scAm.looks > 10) return scAmLetGo("the hook does not answer")
 		if (scAmMoved(scAm.hands[1], scAmHand(scAm.out)) || scAmMoved(scAm.hands[2], scAmHand(scAm.into))) return scAmLetGo("a control was moved")
-		if (a.song !== scAm.song || b.song !== scAm.ours[scAm.into]) return scAmLetGo("a song was loaded")
+		if (a.song !== scAm.song || b.song !== scAm.bring) return scAmLetGo("a song was loaded")
 		if (!b.plays && (w.plays || (gone > 1500 && scAm.looks > 10))) return scAmLetGo(w.plays ? "the new song was stopped" : "the new song did not start")
 		if (!a.plays && gone < scAm.ms - 300) return scAmLetGo("the old song was stopped")
 		if (gone > 700 && (a.sync !== w.syncA || b.sync !== w.syncB)) return scAmLetGo("SYNC was pressed")
@@ -598,9 +714,11 @@
 		scAm.played[scAm.out] = scAm.song
 		const d = scAm.into, inTime = scAm.inTime, speed = root.scTr("/Engine/Deck" + d + "/Speed")
 		scAmPitchBack(scAm.out)
+		if (scAmWide[scAm.out]) scAmWide[scAm.out].due = true
 		if (scAmPitch[d] && speed) scAmPitch[d].now = speed.value
-		if (scAm.unsync) { scAmKeepSpeed = d; scAm.unsync = false; scPress("/Engine/Deck" + d + "/UnSync") }
+		if (scAm.unsync) { scAmKeepSpeed = d; scAm.unsync = false; scAmUnSync(d) }
 		scAmOver("")
+		if (!inTime && scAmWide[d]) scAmWide[d].due = true // on a beat it keeps the old one's tempo: as wide as needed until the song is over
 		if (inTime && scAutoMixReturn && speed) {
 			scAm.glide = scAmWayBack(d, b, now + 1000, 0.5)
 			scAm.ways[d] = {song: b.song, to: scAmPitch[d] ? scAmPitch[d].was : 0.5, now: speed.value, hand: speed.softValue}
@@ -636,6 +754,7 @@
 			for (const d of [scAm.out, scAm.into]) if (scAm.heard[d]) scAm.heard[d].touched = scAmNow
 		}
 		scAm.glide = null; scAm.unsync = false
+		for (const d of [scAm.out, scAm.into]) if (scAmWide[d]) scAmWide[d].due = true
 		scAmOver(why)
 	}
 	// Back to the song's own tempo over 2 to 64 bars, in steps nobody hears. Ends where a hand takes the tempo.
@@ -657,5 +776,5 @@
 		g.wrote = speed.value = k >= 1 ? g.to : g.from + (g.to - g.from) * k
 		if (scAmPitch[g.deck]) scAmPitch[g.deck].now = g.wrote
 		if (w) w.now = g.wrote
-		if (k >= 1) { scAm.glide = null; delete scAm.ways[g.deck] }
+		if (k >= 1) { scAm.glide = null; delete scAm.ways[g.deck]; if (scAmWide[g.deck]) scAmWide[g.deck].due = true }
 	}

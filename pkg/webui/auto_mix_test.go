@@ -66,7 +66,15 @@ func TestAutoMixSettings_578(t *testing.T) {
 			t.Errorf("%s: %d, file changed %v", bad, code, conf() != before)
 		}
 	}
-	if code, _ := uiPost(t, srv.URL, "autoMix=0&autoMixSync=1&autoMixBars=4&autoMixReturn=1&autoMixReturnBars=16&autoMixStyle=fade"); code != 200 || strings.Contains(conf(), "auto_mix") {
+	if code, v := uiPost(t, srv.URL, "autoMixRange=50"); code != 200 || v.AutoMixRange != "50" || !strings.Contains(conf(), "\nauto_mix_range=50\n") {
+		t.Errorf("the range: %d %+v", code, v)
+	}
+	for _, bad := range []string{"autoMixRange=", "autoMixRange=8", "autoMixRange=100", "autoMixRange=Deck"} {
+		if code, _ := uiPost(t, srv.URL, bad); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	if code, _ := uiPost(t, srv.URL, "autoMix=0&autoMixSync=1&autoMixBars=4&autoMixReturn=1&autoMixReturnBars=16&autoMixStyle=fade&autoMixRange=deck"); code != 200 || strings.Contains(conf(), "auto_mix") {
 		t.Fatalf("taken back: %q", conf())
 	}
 	var v uiSettings
@@ -81,8 +89,22 @@ func TestAutoMixSettings_578(t *testing.T) {
 // Back to Own BPM got Auto and 2 Bars, Auto Mix Length 16 Bars. What an older version reads of them is its usual 16 bars and 4 bars: the way back is
 // never switched off by a word it does not know.
 func TestAutoMixNewChoicesForAnOlderVersion_578(t *testing.T) {
-	bars, back := uiAutoMixBars, uiAutoMixReturnBars
-	defer func() { uiAutoMixBars, uiAutoMixReturnBars = bars, back }()
+	bars, back, styles := uiAutoMixBars, uiAutoMixReturnBars, uiAutoMixStyles
+	defer func() { uiAutoMixBars, uiAutoMixReturnBars, uiAutoMixStyles = bars, back, styles }()
+	{ // EQ Light, for a version that knows Fade and EQ only: Fade
+		dir := t.TempDir()
+		srv := httptest.NewServer(New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil))
+		code, v := uiPost(t, srv.URL, "autoMix=1&autoMixStyle=light")
+		srv.Close()
+		if code != 200 || v.AutoMixStyle != "light" {
+			t.Fatalf("light: %d %+v", code, v)
+		}
+		uiAutoMixStyles = []string{"fade", "eq"}
+		if v := New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil).loadUI(); !v.AutoMix || v.AutoMixStyle != "fade" {
+			t.Errorf("light read by an older version: %+v", v)
+		}
+		uiAutoMixStyles = styles
+	}
 	for _, c := range [][2]string{{"16", "auto"}, {"16", "2"}} {
 		uiAutoMixBars, uiAutoMixReturnBars = bars, back
 		dir := t.TempDir()
@@ -123,6 +145,13 @@ func TestAutoMixCopy_578(t *testing.T) {
 	on.AutoMixBars, on.AutoMixReturn, on.AutoMixReturnBars, on.AutoMixStyle = "16", true, "auto", "eq"
 	if got, _, err = copyUIMerge(v, copyUIForOthers(on), "SC6000"); err != nil || got.AutoMixBars != "16" || !got.AutoMixReturn || got.AutoMixReturnBars != "auto" || got.AutoMixStyle != "eq" {
 		t.Fatalf("the new choices: %v %+v", err, got)
+	}
+	on.AutoMixRange = "50"
+	if got, _, err = copyUIMerge(v, copyUIForOthers(on), "SC6000"); err != nil || got.AutoMixRange != "50" {
+		t.Fatalf("the range: %v %+v", err, got)
+	}
+	if got, _, err = copyUIMerge(got, copyUIForOthers(v), "SC6000"); err != nil || got.AutoMixRange != "deck" {
+		t.Fatalf("a copy without the range: %v %+v", err, got)
 	}
 	if _, _, err := copyUIMerge(v, map[string]json.RawMessage{"autoMixBars": json.RawMessage(`"32"`)}, "SC6000"); err == nil {
 		t.Error("a length that is not offered is accepted")
@@ -286,7 +315,7 @@ func TestAutoMixFeed_578(t *testing.T) {
 		return w.Code, v.Taken
 	}
 	for _, bad := range []string{"", "d1=loud", "d1=in:x", "d1=in:200000", "d5=in:100", "d1=in:1:2:3", "d1=in:-5", "d1=in:5&apart=2",
-		"d1=in:1:0:5:100", "d1=in:1:0:x:44100", "d1=free:1:0:5:44100", "d1=silent:1:0:5:44100", "d1=in:1:0:5:44100:1"} {
+		"d1=in:1:0:5:100", "d1=in:1:0:x:44100", "d1=free:1:0:5:44100", "d1=silent:1:0:5:44100", "d1=in:1:0:5:44100:2", "d1=in:1:0:5:44100:1:1", "d1=free:1:0:5:44100:1"} {
 		if code, _ := post(bad); code != 400 {
 			t.Errorf("%q: %d", bad, code)
 		}
@@ -346,6 +375,14 @@ func TestAutoMixFeed_578(t *testing.T) {
 	if u32(b, 192) != u32(b, 4) || u32(b, 196) != 44100 || u32(b, 200) != 3175200 || u32(b, 208) != u32(b, 36) || u32(b, 212) != 48000 || u32(b, 216) != 352800 || u32(b, 12) != 7500 || u32(b, 16) != 8000 {
 		t.Errorf("the EQ record: % x", b[:64])
 	}
+	post("d1=out:7500:8000:3175200:44100:1&d2=in:7500:0:352800:48000:1") // EQ Light
+	if b = read(); u32(b, 196) != 44100 || u32(b, 204) != 1 || u32(b, 220) != 1 || u32(b, 216) != 352800 {
+		t.Errorf("the EQ Light record: % x", b[192:])
+	}
+	post("d1=out:7500:8000:3175200:44100&d2=in:7500:0:352800:48000")
+	if b = read(); u32(b, 204)|u32(b, 220) != 0 {
+		t.Errorf("EQ after it: % x", b[192:])
+	}
 	post("d1=out:7500:8000&d2=in:7500")
 	if b = read(); u32(b, 196) != 0 || u32(b, 212) != 0 || u32(b, 192) != u32(b, 4) {
 		t.Errorf("a plain fade after it: % x", b[192:])
@@ -354,12 +391,38 @@ func TestAutoMixFeed_578(t *testing.T) {
 	if b = read(); u32(b, 52) != 0 {
 		t.Error("the curve of the last one stays")
 	}
-	if u32(b, 36) != 6 || u32(b, 40) != 0 {
+	if u32(b, 36) != 8 || u32(b, 40) != 0 {
 		t.Errorf("after a restart: % x", b[32:64])
 	}
 	if h, err := os.ReadFile("../../tools/ui-mod/auto_mix.h"); err != nil || !strings.Contains(string(h), "enum { SC_AM_FREE, SC_AM_SILENT, SC_AM_IN, SC_AM_OUT, SC_AM_KINDS };") ||
 		!strings.Contains(string(h), `#define SC_AM_DIR "/run/enginex"`) || !strings.Contains(string(h), "SC_AM_LONGEST_MS = 180000") || old != "/run/enginex/auto-mix" {
 		t.Error("the hook's header does not agree")
+	}
+}
+
+// A song that the DJ has left at a place of their own comes in from there: the first beat of its grid at it or behind it, whatever beat of the bar.
+func TestAutoMixFromTheDJsPlace_578(t *testing.T) {
+	near := func(a, b float64) bool { return math.Abs(a-b) < 0.01 }
+	s := autoMixSong{lengthMS: 80000, lastMS: 78000, beats: autoMixGrid(120, 250, 80000, 0), bpm: 120, cueMS: 10250, low: make([]byte, 800), binMS: 100}
+	for _, c := range []struct{ place, in float64 }{
+		{30130, 30250}, {30250, 30250}, {30280, 30250}, {30291, 30750}, {0, 250},
+		{74000, 74250}, // behind the song's own place to go out: still on the beat
+	} {
+		if p := s.planFrom(4, c.place); !p.InBeat || p.Cue || !near(p.InMS, c.in) || !near(p.InBeatMS, 500) {
+			t.Errorf("from %v: %+v", c.place, p)
+		}
+	}
+	if p := s.planFrom(4, -1); !p.Cue || !near(p.InMS, 10250) {
+		t.Errorf("no place of their own: %+v", p)
+	}
+	// Too near the end for a tempo, and a song without a grid: from the place itself, not on a beat.
+	if p := s.planFrom(4, 79000); p.InBeat || !near(p.InMS, 79000) {
+		t.Errorf("at the very end: %+v", p)
+	}
+	none := s
+	none.beats = nil
+	if p := none.planFrom(4, 30130); p.InBeat || !near(p.InMS, 30130) {
+		t.Errorf("no grid: %+v", p)
 	}
 }
 
@@ -373,12 +436,12 @@ func TestAutoMixSongRequests_578(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &p)
 		return w.Code, p
 	}
-	for _, q := range []string{"databaseUuid=u&trackId=1", "bars=5&trackId=1", "bars=4&net=" + strings.Repeat("a", trackGainRawMax+1)} {
+	for _, q := range []string{"databaseUuid=u&trackId=1", "bars=5&trackId=1", "bars=4&net=" + strings.Repeat("a", trackGainRawMax+1), "bars=4&at=-1", "bars=4&at=NaN", "bars=4&at=x", "bars=4&at="} {
 		if code, _ := get(q); code != http.StatusBadRequest {
 			t.Errorf("%.40s: %d", q, code)
 		}
 	}
-	for _, q := range []string{"bars=4&databaseUuid=nobody&trackId=1", "bars=2&net=&uri=&tid=", "bars=8&uri=" + url.QueryEscape("streaming://TIDAL/Track/5")} {
+	for _, q := range []string{"bars=4&at=30130&databaseUuid=nobody&trackId=1", "bars=4&databaseUuid=nobody&trackId=1", "bars=2&net=&uri=&tid=", "bars=8&uri=" + url.QueryEscape("streaming://TIDAL/Track/5")} {
 		if code, p := get(q); code != 200 || p.Known {
 			t.Errorf("%s: %d %+v", q, code, p)
 		}
@@ -391,18 +454,18 @@ func TestConsoleAutoMix_578(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`id="autoMix"`, `id="autoMixSync"`, `id="autoMixBars"`, `id="autoMixReturn"`, `id="autoMixStyle"`} {
+	for _, want := range []string{`id="autoMix"`, `id="autoMixSync"`, `id="autoMixBars"`, `id="autoMixReturn"`, `id="autoMixStyle"`, `id="autoMixRange"`} {
 		if strings.Count(string(page), want) != 1 {
 			t.Errorf("%s: %d times in the page", want, strings.Count(string(page), want))
 		}
 	}
-	for _, key := range []string{"autoMix", "autoMixHint", "autoMixSync", "autoMixBars", "autoMixReturn", "autoMixBackAuto", "autoMixBack2", "autoMixStyle", "autoMixStyleHint", "autoMixFade", "autoMixBack4", "autoMixBack8", "autoMixBack16", "autoMixMod"} {
+	for _, key := range []string{"autoMix", "autoMixHint", "autoMixSync", "autoMixBars", "autoMixReturn", "autoMixBackAuto", "autoMixBack2", "autoMixStyle", "autoMixStyleHint", "autoMixFade", "autoMixRange", "autoMixRangeHint", "autoMixRangeDeck", "autoMixBack4", "autoMixBack8", "autoMixBack16", "autoMixMod"} {
 		if !regexp.MustCompile(`(?m)^` + key + `:\['(?:[^'\\]|\\.)+','(?:[^'\\]|\\.)+','(?:[^'\\]|\\.)+','(?:[^'\\]|\\.)+'\],$`).Match(page) {
 			t.Errorf("%s is not there in four languages", key)
 		}
 	}
 	// A hidden row that is nobody's kid is named under "This unit does not have": the three below the first one are not missing, they only stand under it.
-	if !strings.Contains(string(page), `['sync','bars','style','back'].includes(r.dataset.automix))r.classList.add('kid')`) || strings.Count(string(page), "data-automix=\"") != 5 {
+	if !strings.Contains(string(page), `['sync','bars','style','range','back'].includes(r.dataset.automix))r.classList.add('kid')`) || strings.Count(string(page), "data-automix=\"") != 6 {
 		t.Error("a row of Auto Mix would be named as missing")
 	}
 	node, err := exec.LookPath("node")
@@ -413,19 +476,20 @@ func TestConsoleAutoMix_578(t *testing.T) {
 	if block == nil {
 		t.Fatal("no block for it in the page")
 	}
-	script := `const v=JSON.parse(process.argv[1]),off=JSON.parse(process.argv[2]),set={},rows=['main','sync','bars','style','back'].map(k=>({dataset:{automix:k},hidden:false}));
+	script := `const v=JSON.parse(process.argv[1]),off=JSON.parse(process.argv[2]),set={},rows=['main','sync','bars','style','range','back'].map(k=>({dataset:{automix:k},hidden:false}));
 const sub={dataset:{}},box={},t=k=>k,$=()=>box,document={querySelectorAll:s=>s==='[data-automix]'?rows:[],querySelector:s=>s==='[data-automix=main] .sub'?sub:null},setVal=(k,x)=>set[k]=x;
 ` + string(block) + `
 process.stdout.write(rows.filter(r=>!r.hidden).map(r=>r.dataset.automix).join(' ')+' | '+JSON.stringify(set)+(sub.textContent==='autoMixMod'&&box.disabled?' the Mod is on':''))`
 	for _, c := range []struct{ v, off, want string }{
-		{`{"autoMix":false,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true}`, `[]`, `main | {"autoMix":"0","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":"16"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true,"autoMixReturnBars":"8"}`, `[]`, `main sync bars style back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":"8"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"8","autoMixReturn":false,"autoMixReturnBars":"8"}`, `[]`, `main sync bars style back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"8","autoMixStyle":"fade","autoMixReturn":"0"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"16","autoMixReturn":true,"autoMixReturnBars":"auto"}`, `[]`, `main sync bars style back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"16","autoMixStyle":"fade","autoMixReturn":"auto"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixReturn":true,"autoMixStyle":"eq"}`, `[]`, `main sync bars style back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"eq","autoMixReturn":"16"}`},
-		{`{"autoMix":true,"autoMixSync":false,"autoMixBars":"2","autoMixReturn":true}`, `[]`, `main sync bars | {"autoMix":"1","autoMixSync":"0","autoMixBars":"2","autoMixStyle":"fade","autoMixReturn":"16"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true,"autoMixMod":true}`, `[]`, `main | {"autoMix":"0","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":"16"} the Mod is on`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true}`, `["stems"]`, ` | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":"16"}`},
+		{`{"autoMix":false,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true}`, `[]`, `main | {"autoMix":"0","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"16"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true,"autoMixReturnBars":"8"}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"8"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"8","autoMixReturn":false,"autoMixReturnBars":"8"}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"8","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"0"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"16","autoMixReturn":true,"autoMixReturnBars":"auto"}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"16","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"auto"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixReturn":true,"autoMixStyle":"eq"}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"eq","autoMixRange":"deck","autoMixReturn":"16"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"light","autoMixRange":"50","autoMixReturn":true}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"light","autoMixRange":"50","autoMixReturn":"16"}`},
+		{`{"autoMix":true,"autoMixSync":false,"autoMixBars":"2","autoMixReturn":true}`, `[]`, `main sync bars | {"autoMix":"1","autoMixSync":"0","autoMixBars":"2","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"16"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true,"autoMixMod":true}`, `[]`, `main | {"autoMix":"0","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"16"} the Mod is on`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true}`, `["stems"]`, ` | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"16"}`},
 	} {
 		if out, err := exec.Command(node, "-e", script, c.v, c.off).CombinedOutput(); err != nil || string(out) != c.want {
 			t.Errorf("%s %s:\n got %s (%v)\nwant %s", c.v, c.off, out, err, c.want)
