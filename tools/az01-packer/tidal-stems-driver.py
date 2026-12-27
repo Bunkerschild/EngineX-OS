@@ -18,6 +18,7 @@ Cases (all by default, in this order; each can run alone):
   delete     (only when named) Delete Stems on a held streamed song: the button, the question, the refusals while a deck holds it, what
              is left afterwards, Stems made again, and the same from the Web Console
   deletelists (only when named) the button on a search result and in the Prepare list, and a delete from the Prepare list
+  deleteplanted (only when named) as delete, for the 64-bit boards: their sandbox renders no Stems, so a file stands for them
   twins      (only when named) two drives hold rows of two players under the same old numbers: this deck's own rows on CARD, the other
              player's on STICK. Own one first and other one first, on two decks: an own row plays its song, the other says where it is from
 --js runs one expression in the probe and prints its value.
@@ -961,7 +962,103 @@ def case_deletelists():
     shot("%s-prepare-after" % a.board)
 
 
-CASES = {"gain": case_gain, "rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted, "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins, "soak": case_soak, "delete": case_delete, "deletelists": case_deletelists}
+def plant_stems(before):
+    """A 64-bit sandbox renders no Stems (the unit's signed processor is in no image): once Engine has the copy as a track, a file is put where
+    its Stems would be. What is shown with it is the screen, the question, Engine's removal and what is left; not a render."""
+    def copy_row():
+        db = sqlite3.connect(library() + "/Database2/m.db", timeout=10)
+        try:
+            uuid = db.execute("SELECT uuid FROM Information").fetchone()[0]
+            ids = [r[0] for r in db.execute("SELECT id FROM Track WHERE path LIKE '%Stream/Stems/%' ORDER BY id")]
+            return uuid, [i for i in ids if i not in before]
+        finally:
+            db.close()
+    uuid, ids = until(copy_row, lambda v: v[1], 90)
+    if not ids:
+        return ""
+    time.sleep(15)  # the render that cannot run has given up
+    name = "%d %s.stems" % (ids[-1], uuid)
+    os.makedirs(library() + "/Stems", exist_ok=True)
+    with open(library() + "/Stems/" + name, "wb") as f:
+        f.write(bytes(1 << 20))
+    return name
+
+
+def copy_rows():
+    db = sqlite3.connect(library() + "/Database2/m.db", timeout=10)
+    try:
+        return [r[0] for r in db.execute("SELECT id FROM Track WHERE path LIKE '%Stream/Stems/%'")]
+    finally:
+        db.close()
+
+
+def deleteplanted_one(service, list_title, name, other):
+    open_service(service)
+    if not check(open_list(list_title, name), "delete: %s's list opens" % service):
+        return
+    v = load(name, lambda v: v["loaded"] and str(v["uri"]).startswith("streaming:") and v["song"] == name)
+    check(bool(v and str(v["uri"]).startswith("streaming:")), "delete: %s streams on the deck" % name, v)
+    back_to_list()
+    before = copy_rows()
+    if not check(tap_action(name, "Stems"), "delete: %s: Stems tapped" % name):
+        return
+    planted = plant_stems(before)
+    clear()
+    if not check(planted, "delete: %s: Engine has the copy as a track (its Stems file is planted)" % name):
+        return
+    check(until(lambda: marked(name), bool, 60), "delete: %s: the row has the Stems icon" % name)
+    v = hold(other)
+    check(bool(v) and not v["button"], "delete: %s, without Stems, has no button" % other, v)
+    close_screen()
+    refused(name, "the deck streams the song")
+    another_song_on_the_deck(service, list_title, name)
+    files, lists, lib = stems_files(), stems_lists(), library_state()
+    v = hold(name)
+    ok = bool(v and v["button"])
+    if ok:
+        b, (w, h) = v["button"], v["screen"]
+        ok = b["x"] >= 0 and b["y"] >= 0 and b["x"] + b["w"] <= w and b["y"] + b["h"] <= h and b["w"] >= 100 and b["h"] >= 40
+    shot("%s-held-%s" % (a.board, service))
+    if not check(ok, "delete: %s: Delete Stems stands on the held song's screen" % name, v):
+        close_screen()
+        return
+    tap_delete()
+    check(said("Delete the Stems of this track?"), "delete: %s: it asks first" % name, on_screen()[-6:])
+    shot("%s-question-%s" % (a.board, service))
+    answer("Cancel")
+    time.sleep(2)
+    check(stems_files() == files, "delete: %s: Cancel keeps them" % name, [files, stems_files()])
+    if not held_screen():
+        hold(name)
+    tap_delete()
+    check(answer("Delete Stems"), "delete: %s: and the answer is yes" % name)
+    gone = until(stems_files, lambda f: planted not in f, 60)
+    check(planted not in gone and len(gone) == len(files) - 1, "delete: %s: Engine removed its Stems file, and only that one" % name, [files, gone])
+    now = until(stems_lists, lambda v: len(v) == len(lists) - 1, 30)
+    check(len(now) == len(lists) - 1 and not any(t == name for _, t in now), "delete: %s: and it left the service's Stems list" % name, [lists, now])
+    after = library_state()
+    check(after == lib and after["integrity"] == "ok", "delete: %s: the library is whole, its rows are as before" % name, [lib, after])
+    v = until(held_screen, lambda v: not v or not v["button"], 15)
+    check(not v or not v["button"], "delete: %s: the button is gone from the open screen" % name, v)
+    clear()
+    close_screen()
+    check(until(lambda: marked(name), lambda v: not v, 30) is False, "delete: %s: the icon is gone from the list" % name)
+    shot("%s-list-after-%s" % (a.board, service))
+    load(name, lambda v: v["loaded"] and v["song"] == name)
+    time.sleep(3)
+    v = deck()
+    check(v["loaded"] and str(v["uri"]).startswith("streaming:") and not v["stemmed"], "delete: %s plays from the service again, without Stems" % name, v)
+    back_to_list()
+    another_song_on_the_deck(service, list_title, name)
+
+
+def case_deleteplanted():
+    """#545 on the 64-bit boards, where no sandbox can render Stems."""
+    deleteplanted_one("tidal", "Mock Set", "Plain Track", "Second Plain Track")
+    deleteplanted_one("deezer", "Mock Chart", "Charted Track", "Deezer Song")
+
+
+CASES = {"gain": case_gain, "rows": case_rows, "plain": case_plain, "version": case_version, "encrypted": case_encrypted, "small": case_small, "marks": case_marks, "loads": case_loads, "elsewhere": case_elsewhere, "player": case_player, "twins": case_twins, "soak": case_soak, "delete": case_delete, "deletelists": case_deletelists, "deleteplanted": case_deleteplanted}
 for name in a.cases:
     if name not in CASES:
         sys.exit("unknown case " + name)
@@ -976,7 +1073,7 @@ try:
     if check(open_list("Mock Set", "Plain Track"), "TIDAL's playlist opens"):
         for r in js("rows()")["rows"]:
             say("INFO", "row", [r["song"], r["artist"], r["length"], r["uri"]])
-        for name in a.cases or [n for n in CASES if n not in ("twins", "soak", "gain", "delete", "deletelists")]:
+        for name in a.cases or [n for n in CASES if n not in ("twins", "soak", "gain", "delete", "deletelists", "deleteplanted")]:
             CASES[name]()
     stray = [r for r in asked() if r["auth"] == "other"]
     check(not stray, "every request to TIDAL carried the DJ's own login or none", stray[:3])
