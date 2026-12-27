@@ -935,13 +935,14 @@ def case_deletelists():
     check(tap_action("Plain Track", "Prepare"), "lists: Plain Track goes to the Prepare list")
     time.sleep(2)
     js("(Planck.getProperty('/Client/Librarian/Collections').translator.string = CollectionNameStreamingSearch, 1)")
-    js("(Planck.getProperty('/Client/Librarian/Search').translator.string = 'Plain', 1)")
+    time.sleep(2)
+    # The deck's on-screen keyboard ends in the controller's search.
+    how = js("(() => { try { Planck.librarianController.currentCollectionController.search('Plain'); return 'asked' } catch (e) { return String(e) } })()")
     if until(lambda: js("!!row('Plain Track')"), bool, 20):
         check(until(lambda: marked("Plain Track"), bool, 30), "lists: a search result of it has the icon")
         held_button("Plain Track", "search result")
     else:
-        say("INFO", "lists: no search results in this run", js("rows()")["collection"])
-    js("(Planck.getProperty('/Client/Librarian/Search').translator.string = '', 1)")
+        say("INFO", "lists: no search results in this run", [how, js("rows()")["collection"]])
     # History, where the deck played it: the list of this session, under whatever name Engine gives it.
     open_service("tidal")
     load("Plain Track", lambda v: v["loaded"] and v["song"] == "Plain Track")
