@@ -9,7 +9,8 @@
 	// The hook fades by its own clock (auto_mix.h), before Key Lock and before the mixer: no fader, EQ or filter is moved here.
 	//
 	// The DJ always wins. Whatever they touch on one of the two decks or their channels ends the automatic at once: both decks come back to their full
-	// level within a moment, and nothing is stopped.
+	// level within a moment, and nothing is stopped. Two things are for playing over a mix and do not end it: the Sweep FX (their buttons and every knob)
+	// and the crossfader. Auto Mix never moves the crossfader; where the next song cannot be heard because of it, it says so and goes on from there.
 	//
 	// Where to mix, the glide back to the song's own tempo and the watch on the controls are ideas of Automix DJ by Loris Linic (GPL-3.0-or-later), the
 	// Mod for the PRIME GO. While that Mod is on, this stays off.
@@ -147,7 +148,7 @@
 	// What only a hand moves on a deck and its channel. Numbers count from three hundredths of their way on: a fader that rests is not quite still.
 	readonly property var scAmHandNames: ["ExternalScratchWheelTouch", "Track/KeyLock", "Track/SlipMode", "Track/LoopEnableState", "SpeedRange", "Track/NudgeForward", "Track/NudgeBackward",
 		"Stems/VocalState", "Stems/BassState", "Stems/DrumsState", "Stems/MelodyState"]
-	readonly property var scAmChannelNames: ["Volume/Level", "Trim/Knob", "Equalizer/EqLow", "Equalizer/EqMid", "Equalizer/EqHigh", "SweepFx/Value",
+	readonly property var scAmChannelNames: ["Volume/Level", "Trim/Knob", "Equalizer/EqLow", "Equalizer/EqMid", "Equalizer/EqHigh",
 		"ChannelStrip/Level0", "ChannelStrip/Level1", "ChannelStrip/Level2"] // the last three: the EQ knobs of a unit whose EQ can stand on the Stems
 	function scAmHand(d) {
 		const v = []
@@ -159,8 +160,6 @@
 		v.push(speed && speed.softValue !== undefined ? speed.softValue : 0) // the fader itself, not the speed that SYNC gives
 		if (!scIsPlayerBoard) {
 			for (const name of scAmChannelNames) { const t = root.scTr("/Engine/Mixer/Channel" + d + "/" + name); v.push(t && typeof t.value === "number" ? t.value : 0) }
-			const x = root.scTr("/Engine/Mixer/CrossfaderPosition")
-			v.push(x && typeof x.value === "number" ? x.value : 0)
 		}
 		return v
 	}
@@ -467,7 +466,13 @@
 		if (left === null) { scAmLeave("too late"); return }
 		scAm.soon = left < scAmArmMs + 1000
 		if (left > scAmArmMs) return
-		if (!scAmOpen(scAm.into)) { scAmWhyTell(scAmWhyClosed(scAm.into), scAm.into); scAmLeave("the channel is shut"); return }
+		if (!scAmOpen(scAm.into)) {
+			const kind = scAmWhyClosed(scAm.into)
+			scAmWhyTell(kind, scAm.into)
+			// A crossfader is not fought: the song stays where it is, and the mix goes on when the crossfader has been moved over, or ends with the time.
+			if (kind !== "crossfader") scAmLeave("the channel is shut")
+			return
+		}
 		scAm.unfit = scAmUnfit(a, b); scAm.inTime = !scAm.unfit
 		scAm.phase = "armed"; scAm.looks = 0; scAm.taken = false; scAm.set = false; scAm.at = now; scAm.unsync = false
 		scAmFade("d" + scAm.into + "=silent:1:15000", ok => { root.scAm.taken = ok; if (!ok) root.scAmLeave("the hook does not answer") })
@@ -527,7 +532,7 @@
 		// The new song is silent when it starts and SYNC puts it on the beat of the old one, so a look that comes some hundredths late is not heard.
 		const ms = Math.round(Math.max(scAmShortestMs / 2, (scAm.plan.toMs - a.pos) / a.rate))
 		if (scAm.inTime && b.sync !== "BeatOrBarSync") { scAm.inTime = false; scAm.unfit = "not-taken"; scAmSyncBack() }
-		scAm.phase = "mix"; scAm.at = now; scAm.ms = ms; scAm.taken = false
+		scAm.phase = "mix"; scAm.at = now; scAm.ms = ms; scAm.taken = false; scAm.shutAt = 0
 		scAm.hands[1] = scAmHand(scAm.out); scAm.hands[2] = scAmHand(scAm.into)
 		scAm.last = {a: {at: now, pos: a.pos, odd: 0}, b: {at: now, pos: b.pos, odd: 0}, plays: false, syncA: a.sync, syncB: b.sync}
 		scAm.looks = 0
@@ -556,6 +561,10 @@
 		if (!w.plays || gone < 700 || scAm.looks <= 10) { w.b.pos = b.pos; w.b.at = now } // SYNC puts it on the beat when it starts
 		else if (scAmJumped(w.b, b, now)) return scAmLetGo("a jump on the new deck")
 		w.plays = b.plays
+		// The DJ plays with the crossfader and it goes on. Where the new song has been out of hearing for a while, one line says so.
+		if (scAmWhyClosed(scAm.into) !== "crossfader") scAm.shutAt = 0
+		else if (!scAm.shutAt) scAm.shutAt = now
+		else if (now - scAm.shutAt > 2000) scAmWhyTell("crossfader", scAm.into)
 		if (gone < scAm.ms + 40 && a.pos < scAm.plan.toMs + 60) return
 		scAm.phase = "close"; scAm.at = now
 		scAm.heard[scAm.out].ownUntil = now + 2000 // our own stop, and its pitch put back, are no hand: the deck is free for the next song at once

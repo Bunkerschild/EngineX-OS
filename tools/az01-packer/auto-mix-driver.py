@@ -8,6 +8,7 @@ Cases (AM_CASES, default "list"):
   list    ten short songs one after the other: the beats of both songs in every transition (5 ms), the level (1.5 dB), clipping, the order, the end
   tempo   the same with the official Sync Mode on Tempo and on Bar, for three songs each: the beats fall together, and the setting stays
   touch   every touch in the middle of a transition: both decks back at their full level, nothing stopped
+  played  what is played over a mix and does not end it: the Sweep FX knobs of every channel, the effect their buttons choose, the crossfader
   rows    the three buttons in the Control Center and the rows of Playback, by real touch and as pictures in four languages (without SFX_NO_DRAW)
   back    the way back to the song's own tempo over 4, 8 and 16 bars of the song that is heard
   starts  PLAY on a deck with SYNC, again and again: do its beats fall on those of the deck that plays, with SYNC lit before and pressed after the jump?
@@ -680,7 +681,6 @@ TOUCH = [
     ("SYNC on the old deck", "root.scPress('/Engine/Deck%(out)d/'+(tr('/Engine/Deck%(out)d/SyncMode').string==='Off'?'Sync':'UnSync'))", ""),
     ("the platter of the new deck", "tr('/Engine/Deck%(into)d/ExternalScratchWheelTouch').state=true", "platter"),
     ("the fader of the old deck", "tr('/Engine/Mixer/Channel%(out)d/Volume/Level').value=0.8", "mixer"),
-    ("the filter of the new deck", "tr('/Engine/Mixer/Channel%(into)d/SweepFx/Value').value=0.6", "mixer"),
     ("the EQ of the new deck", "tr('/Engine/Mixer/Channel%(into)d/Equalizer/EqLow').value=0.4", "mixer"),
     ("the new deck is emptied", "root.scPress('/Engine/Deck%(into)d/Unload')", "load"),
     ("LOAD on the new deck", "load('/media/STICK/music/%(other)s', %(into)d)", "load"),
@@ -740,6 +740,66 @@ def case_touch(names, ends):
         time.sleep(1)
     w.stop = True
     quiet_decks()
+
+
+def case_played(names, ends):
+    """The Sweep FX (their knobs, and the effect that one of their buttons chooses) and the crossfader: before a transition, in the middle of it and after it.
+    It goes on as if nothing had happened."""
+    if PLAYER:
+        return
+    check(mode(2), "Auto Mix is chosen")
+    ui("autoMixBars=4")
+
+    def knobs(v):
+        for d in DECKS:
+            tr("/Engine/Mixer/Channel%d/SweepFx/Value" % d, v, "value")
+
+    def button(k):
+        for d in DECKS:
+            tr("/Engine/Mixer/Channel%d/SweepFx/Type" % d, k, "unnormalized")
+
+    was = tr("/Engine/Mixer/Channel1/SweepFx/Type", field="unnormalized")
+    say("INFO", "the Sweep FX of channel 1: type, knob", [was, tr("/Engine/Mixer/Channel1/SweepFx/Value", field="value")])
+    PLAYS = [("the Sweep FX knobs of every channel", lambda k: knobs((0.62, 0.38, 0.55)[k])),
+             ("the Sweep FX buttons", lambda k: button((1, 2, 3)[k])),
+             ("the crossfader", lambda k: tr("/Engine/Mixer/CrossfaderPosition", (0.3, 0.72, 0.5)[k], "value"))]
+    for n, (what, do) in enumerate(PLAYS):
+        quiet_decks()
+        console()
+        knobs(0.5)
+        w = Watch()
+        w.start()
+        begin(names[n], 1)
+        time.sleep(1.5)
+        v = w.last()["decks"][0]
+        tr("/Engine/Deck1/Track/SetSongPosition", max(0.0, 1 - 30.0 / max(31, v["len"])), "value")
+        v = w.wait(lambda v: v["phase"] == "ready", 40)
+        if not check(v, "%s before it: the next song is there" % what, (w.last() or {}).get("why")):
+            w.stop = True
+            continue
+        do(0)
+        v = w.wait(lambda v: v["phase"] == "mix", 45)
+        if not check(v, "%s before it: a transition runs" % what, (w.last() or {}).get("why")):
+            w.stop = True
+            continue
+        time.sleep(1.5)
+        do(1)
+        time.sleep(1.2)
+        q, told = w.last(), feed()
+        gains = [round(told[q[k] - 1][1], 2) for k in ("out", "into")] if q["phase"] == "mix" and told else None
+        check(q["phase"] == "mix" and gains and max(gains) < 1.0, "%s in the middle: it goes on" % what, [q["phase"], q["why"], gains])
+        after = w.wait(lambda q: q["phase"] == "wait", 25)
+        do(2)
+        time.sleep(1.5)
+        q = w.last()
+        i, j = DECKS.index(v["out"]), DECKS.index(v["into"])
+        check(after and not after["why"] and not q["decks"][i]["plays"] and q["decks"][j]["plays"], "%s: the transition comes to its end, the old song stops, the new one plays" % what,
+              [(after or {}).get("why"), [(d["song"][3:8], d["plays"]) for d in q["decks"]]])
+        w.stop = True
+    knobs(0.5)
+    button(was)
+    quiet_decks()
+    console()
 
 
 def case_shut(names, ends):
