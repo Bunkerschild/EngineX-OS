@@ -142,7 +142,7 @@ def swipe(side):
     path = next(p for p in edits if p.endswith("Swipe%sItem.qml" % side))
     joined = "".join(new for _, new in edits[path])
     lines = dict(re.findall(r"readonly property (?:bool|string|list<\w+>) (scStem|scStemsRow|scServiceStems|scStemLabel|actionLabels|actionCommitMessages|actionColors): (.*)", joined))
-    start = joined.index("        if (actionIndex < leftActions.length && ")
+    start = joined.index("        if (actionIndex < %sActions.length && " % side.lower())
     body = joined[start:joined.index("        } else if (scDeck > 0 && ", start)] + "        }\n"
     return lines, body
 
@@ -171,6 +171,7 @@ function run(stemmed, path) {
   const row = {index: 0, isStreamingTrack: true, streamingProviderName: '', scStreamStem: stemmed ? '' : undefined, stemState: 0, absolutePath: '',
     modelData: {trackId: 7, song: 'S', uri: 'streaming://TIDAL/Track/7', stems: 0}};
   const leftActions = [{display: {label: 'Deck 1', commitMessage: 'Deck 1', color: 'g'}, trigger: () => calls.push('load')}];
+  const rightActions = leftActions;
   const scStem = eval(lines.scStem), scStemsRow = eval(lines.scStemsRow);
   const scServiceStems = lines.scServiceStems ? eval(lines.scServiceStems) : undefined;
   const scStemLabel = eval(lines.scStemLabel);
