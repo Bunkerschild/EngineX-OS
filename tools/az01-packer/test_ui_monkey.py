@@ -94,6 +94,12 @@ class Report(unittest.TestCase):
         self.assertEqual(rc, 1, text)
         self.assertIn('the streamed row "Streamed TIDAL" lost stock\'s left action: Deck 1, Prepare', text)
 
+    def test_a_knob_or_back_that_goes_nowhere_is_a_finding(self):
+        # An owner's SC5000: a window without a place in ControlFocusNode's list took both away until a finger closed it. The probe looks all the time.
+        rc, text = self.run_report(("stock-tour", [START, END]), ("enginex-monkey", [START, END, ("W", 'UIMK KNOB|7|BACK goes nowhere|{"dialog":true}')]))
+        self.assertEqual(rc, 1, text)
+        self.assertIn("KNOB: 7|BACK goes nowhere", text)
+
     def test_a_failed_page_step_is_a_finding(self):
         rc, text = self.run_report(("stock-tour", [START, END]), ("enginex-tour", [START, ("W", "UIMK FAIL|Track Info Label: x"), END]))
         self.assertEqual(rc, 1, text)

@@ -110,7 +110,7 @@ def arm_findings(arm, rows):
     elif not kinds['TOUR-DONE'] and not (kinds['SOAK'] and kinds['DONE']):  # a soak arm has no tour
         out.append('the page tour never ended (last record: %s)' % '|'.join(records[-1])[:120])
     for r in records:
-        if r[0] in ('STUCK', 'DEAD', 'FAIL', 'PROBE-ERROR', 'CRASH'):
+        if r[0] in ('STUCK', 'DEAD', 'KNOB', 'FAIL', 'PROBE-ERROR', 'CRASH'):
             out.append('%s: %s' % (r[0], '|'.join(r[1:])[:300]))
     runs = arm / 'runs.tsv'
     for line in runs.read_text().splitlines() if runs.exists() else []:
