@@ -468,7 +468,11 @@ window.ENGINEX_INTRO = {
         "items": [
           { "s": "直接使用 rekordbox 5、6、7 的 U 盘", "t": "直接使用 rekordbox 5、6、7 的隨身碟", "e": "rekordbox 5, 6 and 7 sticks as they are" },
           { "s": "通过 Pro DJ Link 连接 CDJ、XDJ-AZ 与电脑上的 rekordbox", "t": "透過 Pro DJ Link 連接 CDJ、XDJ-AZ 與電腦上的 rekordbox", "e": "Pro DJ Link with CDJs, XDJ-AZ and rekordbox on a computer" },
-          { "s": "导入 Traktor 写在 MP3 里的 Cue、Loop、网格与调性", "t": "匯入 Traktor 寫在 MP3 裡的 Cue、Loop、網格與調性", "e": "Cues, loops, grid and key that Traktor saved in MP3 files" },
+          {
+            "s": "导入 Traktor 写在 MP3 里的 Cue、Loop、网格与调性，以及 Serato 的 Hot Cue 和 Loop",
+            "t": "匯入 Traktor 寫在 MP3 裡的 Cue、Loop、網格與調性，以及 Serato 的 Hot Cue 和 Loop",
+            "e": "Cues, loops, grid and key that Traktor saved in MP3 files, hot cues and loops from Serato"
+          },
           { "s": "只读媒体：插入时询问、始终只读或始终正常", "t": "唯讀媒體：插入時詢問、始終唯讀或始終正常", "e": "Read-only media: ask, always or never" },
           { "s": "FAT32、exFAT、NTFS、Mac HFS+；APFS 只读（PRIME 4 G2 与 SYSTEM ONE 需先开启）", "t": "FAT32、exFAT、NTFS、Mac HFS+；APFS 唯讀（PRIME 4 G2 與 SYSTEM ONE 需先開啟）", "e": "FAT32, exFAT, NTFS, Mac HFS+; APFS read-only (a switch on PRIME 4 G2 and SYSTEM ONE)" },
           { "s": "曲目列表显示波形，点击波形即可试听", "t": "曲目清單顯示波形，點擊波形即可試聽", "e": "Waveforms in the track list, tap one to preview" },
@@ -573,14 +577,14 @@ window.ENGINEX_INTRO = {
         "e": "**SYNC follows a CDJ-3000**: when the CDJ is MASTER, press SYNC on your unit, and your deck takes its tempo and beat."
       },
       {
+        "s": "**Serato 的 Hot Cue 和 Loop**：网页控制台读取 Serato 写在 MP3 文件里的 Hot Cue（连同名称和颜色）与已存 Loop。",
+        "t": "**Serato 的 Hot Cue 和 Loop**：網頁主控台讀取 Serato 寫在 MP3 檔案裡的 Hot Cue（連同名稱和顏色）與已存 Loop。",
+        "e": "**Hot cues and loops from Serato**: the Web Console reads the hot cues, with names and colours, and the saved loops that Serato wrote into your MP3 files."
+      },
+      {
         "s": "**DVS 会说明原因**：碟轨不跟随唱片时，屏幕用一句话告诉你要检查什么。",
         "t": "**DVS 會說明原因**：碟軌不跟隨唱片時，螢幕用一句話告訴你要檢查什麼。",
         "e": "**DVS says why**: when a deck doesn't follow its record, one sentence on the screen tells you what to look at."
-      },
-      {
-        "s": "**自动混音会提醒推子**：下一首歌要用的推子没有推起时，屏幕会及时说明。",
-        "t": "**自動混音會提醒推桿**：下一首歌要用的推桿沒有推起時，螢幕會及時說明。",
-        "e": "**Auto Mix tells you about the fader**: when the fader for the next song is still down, the screen says so in time."
       }
     ],
     "before": {

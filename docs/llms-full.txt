@@ -155,7 +155,7 @@ Open a borrowed stick read-only: it plays as usual and nothing is written to it.
 
 - rekordbox 5, 6 and 7 sticks as they are
 - Pro DJ Link with CDJs, XDJ-AZ and rekordbox on a computer
-- Cues, loops, grid and key that Traktor saved in MP3 files
+- Cues, loops, grid and key that Traktor saved in MP3 files, hot cues and loops from Serato
 - Read-only media: ask, always or never
 - FAT32, exFAT, NTFS, Mac HFS+; APFS read-only (a switch on PRIME 4 G2 and SYSTEM ONE)
 - Waveforms in the track list, tap one to preview
