@@ -172,8 +172,8 @@ function run(stemmed, path) {
     modelData: {trackId: 7, song: 'S', uri: 'streaming://TIDAL/Track/7', stems: 0}};
   const leftActions = [{display: {label: 'Deck 1', commitMessage: 'Deck 1', color: 'g'}, trigger: () => calls.push('load')}];
   const rightActions = leftActions;
+  const scServiceStems = lines.scServiceStems ? eval(lines.scServiceStems) : undefined; // the left side has none
   const scStem = eval(lines.scStem), scStemsRow = eval(lines.scStemsRow);
-  const scServiceStems = lines.scServiceStems ? eval(lines.scServiceStems) : undefined;
   const scStemLabel = eval(lines.scStemLabel);
   const labels = eval(lines.actionLabels), messages = eval(lines.actionCommitMessages), colors = eval(lines.actionColors);
   const actionCommitMessages = messages, actionIndex = labels.length - 1;
