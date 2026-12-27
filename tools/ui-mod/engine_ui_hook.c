@@ -11644,7 +11644,10 @@ static void install_sync_phase(uintptr_t base, size_t page) {
  * calls its slot 9 for the curve: ours is there instead. Five slots of the outer one are watched: a start, its first samples, the stretch
  * Engine asks for, the place it is told, and the end. While the choice is `stock` the library's curve plays, bit for bit, and ours only keeps up with it, so the choice counts at
  * once and nothing is heard of the change: the same places go on, read in the other way. The memory comes from the settings thread, with that of
- * hook_song_frame, a second or two after the first deck with key lock was started. */
+ * hook_song_frame, a second or two after the first deck with key lock was started.
+ * The key (#464): the library makes exactly the length it is asked for, and Engine asks in a way that keeps the time and cuts that length down to a whole number. So a sixth slot is watched,
+ * the one that says how many frames the next block needs: there the block that comes takes its turn (keylock_turns.h, keylock_turn), and our places go through it at the step of the key.
+ * With `stock`, without memory, when the time guard has stepped all the way back and next to a tempo of 0 there are no turns. */
 enum { KEYLOCK_GONE = 1, KEYLOCK_FRONT = 4, KEYLOCK_GIVE = 5, KEYLOCK_CURVE = 9, KEYLOCK_FIRST = 10, KEYLOCK_NEED = 11, KEYLOCK_STRETCH = 14, KEYLOCK_START = 15, KEYLOCK_PLACE = 16 };
 enum { KEYLOCK_TEMPO = 3, KEYLOCK_READ = 5, KEYLOCK_BEGIN = 9, KEYLOCK_ANEW = 11 }; // slots of the reader, and one of its resampler
 #if defined(__aarch64__)
@@ -11692,7 +11695,10 @@ static int hook_keylock_curve(int kind, float step, void *core, float *const *in
     double ahead = 0;
     const double stretch = k->grid.reader ? SONG_FIELD(k->grid.reader, READER_STRETCH, double) : 0;
     const struct sr_tables *const filter = on && t && !k->front && guard < SONG_GUARD_LAST ? guard ? t->less : t->song : NULL;
-    const double own = filter && k->turns.length == n ? (double)k->key : 0; // the block took its turn: read at the very step of the key
+    // The block took its turn: read at the very step of the key. Only when the library went through it that way. Further down or up than it can go (a key two octaves down, #464) it
+    // makes the length and steps otherwise, and ours would run away from it by the difference at every sample.
+    const double apart = (double)step * k->turns.was - (double)k->key * n;
+    const double own = filter && k->turns.length == n && apart < 0.02 * k->key * n && apart > -0.02 * k->key * n ? (double)k->key : 0;
     if (k->grid.reader && !k->front && sc_grid_made(&k->grid, n, step, k->stretch) == 1 && sc_grid_rests(&k->grid, stretch)) { // the next sample: where Engine has it, and what it is
         const char *sound = SONG_FIELD(k->grid.reader, READER_NOW, const char *);
         // It counts whole samples from the label's whole one; the part between two is that of the sample it gave last, which the label only learns at a step.
@@ -11801,7 +11807,8 @@ static int hook_keylock_front(void *self, float *const *in, int n, float *const 
     return ret + before;
 }
 
-/* A tempo that is as good as none (#464). Out of every 512 frames the library makes a whole number of samples, always the smaller one: +0.0005 % asks for 511.9975, it makes 511 and
+/* A tempo that is as good as none (#464), where there are no turns (keylock_turns.h leaves the song as it is there, and has none of it before it has its place on the grid and its memory,
+ * or after the time guard has stepped all the way back). Out of every 512 frames the library makes a whole number of samples, always the smaller one: +0.0005 % asks for 511.9975, it makes 511 and
  * spreads those. So from the first hair above 0 on it takes the song apart and puts it together again for nothing, and what comes is 0.195 % flat, 3.4 cents, less and less up to
  * +0.2 %. A hair below 0 it takes all 512, changes nothing in them and gives them out that much slower. This makes the other side the same: with a key asked for that is higher by the
  * tempo itself, 512 is what comes out. Up to +0.1 %, where both ways are as far beside the key. For every deck, also one that plays its Stems: both have to sound alike. */

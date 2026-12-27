@@ -7,8 +7,12 @@
  * do this. A shifted key goes through the same curve, in longer steps.
  *
  * The library calls that curve through a table of its own. This is what stands there instead: the same places, one after the other, computed the same way
- * (they agree to the last bit), read by the 64-tap filter of song_reader.h. Everything else is the library's: how it stretches, how long, where it is. Two
- * decks with the same song are as alike as before, a kick is where it was.
+ * (they agree to the last bit), read by the 64-tap filter of song_reader.h. How the library stretches and where it is stays its own. Two decks with the
+ * same song are as alike as before, a kick is where it was.
+ *
+ * The lengths are another matter since #464: cut down to a whole number each, they leave the song flat. They take turns now (keylock_turns.h), and a
+ * block that took its turn is read at the very step the key asks for (`own`), so its places are not the library's but lie a little further with each
+ * sample; `aside` holds what has added up, at most 48 samples either way.
  *
  * The filter needs 32 samples behind a place, the curve 2, so 30 of those the library thinks it gave are still to come at any time. Engine compares the
  * place in the song that the library tells with the number of samples it has got; sc_curve_place makes that right. Nothing is moved in time: the same
@@ -149,6 +153,7 @@ static inline int sc_curve_run(struct sc_curve *k, float step, double own, int n
             k->last++;
             at += (double)step;
             aside += go;
+            aside = aside > 48 ? 48 : aside < -48 ? -48 : aside; /* never further than what is kept of the song reaches */
             ahead += go;
             places++;
         }

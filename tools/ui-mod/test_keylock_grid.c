@@ -572,6 +572,21 @@ static void in_tune(const char *name, int clean) {
     if (!clean) assert(worst > 3 && least > 0.2);
 }
 
+/* The sound in front of the grid never reads in front of what it was given. A deck that starts before its song through a resampler can have begun behind the place that was asked for:
+ * `part` is then below 0, by more than a sample for a song of 8 kHz. */
+static void gap_at_its_edge(void) {
+    float held[2][64], out[2][64], *const in[2] = {held[0] + 16, held[1] + 16}, *const to[2] = {out[0], out[1]};
+    for (unsigned c = 0; c < 2; c++)
+        for (int i = 0; i < 64; i++) held[c][i] = i < 16 ? 1e9f : 0.25f;
+    for (unsigned k = 0; k < 24; k++) {
+        const struct sc_grid g = {.part = -0.25f * (float)k};
+        const int gap = 2 + (int)(k % 5) * 3, n = sc_grid_gap(&g, gap, k & 1 ? 1.02f : 0.94f, in, to);
+        assert(n > 0 && n < 64);
+        for (int i = 0; i < n; i++) assert(fabsf(out[0][i] - 0.25f) < 1e-6f && fabsf(out[1][i] - 0.25f) < 1e-6f);
+    }
+    puts("the gap in front of the grid: OK");
+}
+
 /* The turns by themselves: every block one of the two whole lengths beside the exact one, never more than 2.5 samples owed, and the same for every deck. */
 static void turns_alone(void) {
     unsigned seed = 3;
@@ -600,6 +615,32 @@ static void turns_alone(void) {
     for (int b = 0; b < 100; b++) assert(sc_turns_next(&whole, 512, b, 0) == 512); /* a whole length stays */
     assert(sc_turns_near(1.0005, 1) && !sc_turns_near(1.0006, 1) && !sc_turns_near(1, 1.0594631f));
     puts("the turns by themselves: OK");
+}
+
+/* Keys that are further away than the stretcher goes, with a tempo that moves all the time: it makes the length that the turn asks for and steps through it in its own way. What is added to
+ * its places must not grow by the difference, or the samples that are read lie further back than what is kept of the song (194 of 192 at a key of 2.6 before this was looked at). */
+static void beyond_the_key(const char *name) {
+    static struct deck d;
+    double most = 0;
+    song_rate = 44100;
+    song_of_noise();
+    for (unsigned k = 0; k < 12; k++) {
+        const float key = (const float[]){0.25f, 0.45f, 2.6f, 4}[k / 3];
+        sfx_ticks += 1000;
+        make(&d, (const double[]){44100, 48000, 96000}[k % 3], key);
+        tempo(&d, 0.3);
+        begin(&d, 20000.25); /* and then somewhere else altogether with the tempo */
+        const struct sc_curve *c = keylock_of(keylock_core(SET(d.reader, READER_STRETCHER, void *)));
+        assert(c);
+        for (int i = 0; i < 44100 * 3; i++) {
+            if (i % 7 == 0) tempo(&d, 10.7 + 1.5 * sin(i * 0.002));
+            const float v = next(&d);
+            assert(isfinite(v) && fabsf(v) < 4);
+            if (i % 16 == 0) most = fmax(most, fabs(c->aside));
+            assert(fabs(c->aside) <= 48);
+        }
+    }
+    printf("%s, keys from 0.25 to 4 while the tempo moves: what is added to the library's places stays within %.2f samples\n", name, most);
 }
 
 /* Right below 0 the official stretcher takes every block whole, too: nothing for two decks to be strangers in (hook_keylock_stretch). */
@@ -663,7 +704,7 @@ static void check(const char *path) {
             song_sound_poll();
             assert(song_plays && keylock_rooms);
         }
-        if (stage == 1) all_rates(b->name), to_and_fro();
+        if (stage == 1) all_rates(b->name), to_and_fro(), beyond_the_key(b->name);
         if (stage < 2) minutes(stage, b->name);
         for (unsigned i = 0; i < PLANS && !getenv("RATES_ONLY"); i++) {
             const struct plan *p = &plans[i];
@@ -746,6 +787,7 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     assert(dlopen("libgcc_s.so.1", RTLD_NOW | RTLD_GLOBAL) && dlopen("libstdc++.so.6", RTLD_NOW | RTLD_GLOBAL)); // what the stretcher takes from them
     turns_alone();
+    gap_at_its_edge();
     swr_find();
     printf("the resampler of these runs: %s\n", swr_new ? "libswresample" : "a curve, no libswresample here");
     for (int i = 1; i < argc; i++) check(argv[i]);
