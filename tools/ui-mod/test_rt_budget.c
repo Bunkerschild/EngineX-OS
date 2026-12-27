@@ -266,7 +266,8 @@ static unsigned auto_mix_blocks(void)
 }
 
 /* #544: the end of the time stretcher of four decks with key lock in the same block. Each has 512 samples of its song at a time, so this comes once in
- * two to five blocks, and not for all four at once; and as many again with a key that is shifted up. */
+ * two to five blocks, and not for all four at once; and as many again with a key that is shifted up. #464: and with everything that is reckoned where the
+ * lengths take turns (keylock_turns.h), at +2 %, as it is and with the key shifted up. */
 static unsigned keylock_blocks(void)
 {
     static struct sc_curve curves[4];
@@ -274,33 +275,57 @@ static unsigned keylock_blocks(void)
     static _Alignas(16) unsigned char room[1 << 20];
     static float out[2][4096];
     struct sr_tables *t = (struct sr_tables *)room;
-    static const float steps[] = {0.998086f, 1.059463f};
+    static const float steps[] = {0.998086f, 1.059463f}, keys[] = {1.0f, 1.059463f};
     unsigned missed = 0;
     sr_tables_make(t, 64);
     resident(curves, sizeof curves);
     resident(rooms, sizeof rooms);
     resident(out, sizeof out);
-    for (unsigned s = 0; s < 2; ++s) {
+    for (unsigned s = 0; s < 4; ++s) {
         const uint64_t budget = (uint64_t)225 * 1000000000u / 96000u;
+        const int turns = s >= 2;
+        const double stretch = 1 / 1.02;
         uint64_t best[BLOCKS], maximum = 0;
-        unsigned misses = 0;
+        unsigned misses = 0, lengths = 0;
         for (unsigned block = 0; block < BLOCKS; ++block) best[block] = UINT64_MAX;
         for (unsigned pass = 0; pass < PASSES; ++pass) {
             double at[4] = {0, 0, 0, 0};
+            struct sc_grid grid[4];
+            memset(grid, 0, sizeof grid);
             for (unsigned d = 0; d < 4; ++d) {
                 curves[d].room = &rooms[d];
                 sc_curve_start(&curves[d]);
+                sc_grid_begin(&grid[d], 0, 512, 3 * 512 + 1);
+                grid[d].fed = 4 * 512;
             }
             for (unsigned block = 0; block < BLOCKS; ++block) {
                 uint64_t start = now_ns();
                 for (unsigned d = 0; d < 4; ++d) {
-                    int theirs = 0;
-                    for (; (int)at[d] < 501; at[d] += (double)steps[s]) theirs++;
-                    at[d] -= 501;
-                    sc_curve_take_in(&curves[d], (const float *const[2]){dry[0], dry[1]}, 501);
-                    const int given = sc_curve_run(&curves[d], steps[s], 501, (float *const[2]){out[0], out[1]}, theirs, t, 0);
+                    struct sc_curve *k = &curves[d];
+                    int length = 501, theirs = 0;
+                    float step = steps[s & 1];
+                    double own = 0, ahead = 0;
+                    if (turns) {
+                        const double x = 512 * stretch * (double)keys[s & 1];
+                        length = sc_turns_next(&k->turns, x, sc_turns_round(grid[d].fed / 512), 0);
+                        step = (float)(length / (512 * stretch));
+                        own = keys[s & 1];
+                        lengths |= 1u << (length - (int)x);
+                    }
+                    for (; (int)at[d] < length; at[d] += (double)step) theirs++;
+                    at[d] -= length;
+                    sc_curve_take_in(k, (const float *const[2]){dry[0], dry[1]}, length);
+                    if (turns) {
+                        grid[d].fed += 512;
+                        if (sc_grid_made(&grid[d], length, step, (float)stretch) == 1 && sc_grid_rests(&grid[d], stretch)) {
+                            const double x = k->turns.was, end = (grid[d].begun + grid[d].fed) / 512, made = sc_turns_made(k->turns.number + 1, x);
+                            ahead = own * sc_grid_frame(&grid[d], -sc_curve_next(k, length)) * stretch - made - (end - k->turns.number - 1) * x + grid[d].tail * x / 512 + 4 * 512 + 1 - sc_curve_next(k, length);
+                            k->turns.rest = k->aside + ahead - sc_turns_wander(k->turns.number, x);
+                        }
+                    }
+                    const int given = sc_curve_run(k, step, own, length, (float *const[2]){out[0], out[1]}, theirs, t, ahead);
                     observed = out[0][given / 2];
-                    assert(curves[d].known);
+                    assert(k->known);
                 }
                 uint64_t elapsed = now_ns() - start;
                 if (elapsed < best[block]) best[block] = elapsed;
@@ -310,7 +335,8 @@ static unsigned keylock_blocks(void)
             if (best[block] > maximum) maximum = best[block];
             misses += best[block] > budget;
         }
-        report("key-lock-4-decks", 225, (unsigned)(steps[s] * 100), budget, maximum, misses);
+        assert(!turns || lengths == 3); /* the shorter and the longer one */
+        report(turns ? "key-lock-turns-4-decks" : "key-lock-4-decks", 225, (unsigned)(steps[s & 1] * 100), budget, maximum, misses);
         missed += misses;
     }
     return missed;
