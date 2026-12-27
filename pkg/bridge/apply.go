@@ -595,7 +595,7 @@ func (w *window) count() {
 		}
 		switch {
 		case t != nil && (t.Native || t.Perf == rbstate.PerfMissing):
-		case t == nil || t.EngineID == 0 || t.Row != vt.Hash:
+		case t == nil || t.EngineID == 0 || rowBehind(t, vt):
 			p.Rows++
 		case !w.o.OnDemand && t.Perf == rbstate.PerfNone:
 			p.Perf++

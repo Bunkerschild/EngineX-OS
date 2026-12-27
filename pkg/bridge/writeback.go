@@ -112,6 +112,9 @@ type noted struct {
 	hotColors  []byte
 	loopColors []byte
 	cuesOwed   bool // its cues have not been compared: the snapshot notes that they are owed, and the tags
+	rated      bool // the DJ's number of stars, stars, is in every library that holds the track
+	stars      int
+	starsOnly  bool // note the stars alone: nothing else of the row was looked at
 }
 
 type recordUpdate struct {
@@ -647,6 +650,12 @@ func noteWriteBackCtx(ctx context.Context, mount string, written map[string][]rb
 		}
 	}
 	for key, n := range rows {
+		if t, ok := snap.Tracks[key]; ok && n.rated {
+			t.Rating = n.stars
+		}
+		if n.starsOnly {
+			continue
+		}
 		if t, ok := snap.Tracks[key]; ok && n.cuesOwed {
 			t.CuesOwed, t.CuesKept = true, false
 			snap.Header.CuesOwed = true // the next insert looks at the rows
@@ -871,6 +880,9 @@ type dbCandidate struct {
 	filledActiveLoops    int64
 	now                  noted // the row as this pass read it
 	cuesOwed             bool  // its cues and grid are left alone, both ways (cues_owed.go)
+	starsEdit            bool  // the DJ gave the song another number of stars, stars (stars.go)
+	stars                int
+	starsAlone           bool // nothing but the stars is compared: the row is in sync otherwise
 }
 
 type trackChange struct {
@@ -890,6 +902,7 @@ type trackChange struct {
 	repairVariant [3]bool
 	gridDiff      bool
 	metadata      map[rbstate.LibraryKind]bool
+	stars         map[rbstate.LibraryKind]bool // the libraries whose stars are not the row's
 	diff          WriteBackTrackDiff
 }
 
@@ -1105,7 +1118,8 @@ func (p *pass) run(ctx context.Context, mountPath string) (skip string, err erro
 	for _, row := range cs.rows {
 		if matched[row.key] {
 			n := row.now
-			if len(row.beatData) > 0 && len(row.quickCues) > 0 && len(row.loops) > 0 && len(row.writtenDigest) > 0 {
+			n.rated, n.stars = row.starsEdit, row.stars
+			if !row.starsAlone && len(row.beatData) > 0 && len(row.quickCues) > 0 && len(row.loops) > 0 && len(row.writtenDigest) > 0 {
 				n.written = row.writtenDigest
 			}
 			cs.insync[row.key] = n
@@ -1609,7 +1623,7 @@ func appendCandidateRow(c dbCandidate, filled map[string]filledStageRow, out *ca
 		if !c.track.CuesOwed {
 			out.insync[c.key], out.needSaveSynced = noted{edit: c.now.edit, cuesOwed: true}, true
 		}
-		if !hasDeckCues(c) {
+		if !hasDeckCues(c) && !c.starsEdit {
 			return // nothing of it to compare
 		}
 	}
@@ -1628,7 +1642,7 @@ func appendCandidateRow(c dbCandidate, filled map[string]filledStageRow, out *ca
 		return
 	}
 	if c.track.Synced != nil && bytes.Equal(c.track.Synced, c.now.digest) && !needsGridRead(c) {
-		out.insync[c.key] = c.now
+		out.settled(c)
 		return
 	}
 	noBase := len(c.track.Written) == 0 && len(c.filledWritten) == 0 && len(c.filledWrittenNoMain) == 0 && len(c.trackData) > 0 && !c.track.CuesKept
@@ -1642,10 +1656,20 @@ func appendCandidateRow(c dbCandidate, filled map[string]filledStageRow, out *ca
 				c.now.hotColors, c.now.loopColors = extractSettledCueColors(c, deck, true)
 			}
 		}
-		out.insync[c.key] = c.now
+		out.settled(c)
 		return
 	}
 	out.rows = append(out.rows, c)
+}
+
+// settled takes a row whose cues, grid and tags are as the export has them. With other stars it is compared for those alone.
+func (s *candidateSet) settled(c dbCandidate) {
+	if c.starsEdit {
+		c.starsAlone = true
+		s.rows = append(s.rows, c)
+		return
+	}
+	s.insync[c.key] = c.now
 }
 
 const (
@@ -1863,7 +1887,7 @@ func readCandidates(ctx context.Context, db *sql.DB, dbDir string, snap *rbstate
 		for i, c := range chunk {
 			args[i] = c.engineID
 		}
-		q := `SELECT t.id, COALESCE(t.lastEditTime,0), COALESCE(t.path,''), COALESCE(t.genre,''), COALESCE(t.comment,''), COALESCE(t.label,''), p.beatData, p.trackData, p.quickCues, p.loops, COALESCE(p.activeOnLoadLoops,0)
+		q := `SELECT t.id, COALESCE(t.lastEditTime,0), COALESCE(t.path,''), COALESCE(t.genre,''), COALESCE(t.comment,''), COALESCE(t.label,''), p.beatData, p.trackData, p.quickCues, p.loops, COALESCE(p.activeOnLoadLoops,0), COALESCE(t.rating,0)
 			FROM Track t LEFT JOIN PerformanceData p ON p.trackId=t.id WHERE t.id IN (` + placeholders + `) ORDER BY t.id`
 		qrows, err := db.QueryContext(ctx, q, args...)
 		if err != nil {
@@ -1873,7 +1897,8 @@ func readCandidates(ctx context.Context, db *sql.DB, dbDir string, snap *rbstate
 			var id, edit int64
 			var tpath string
 			var c dbCandidate
-			if err = qrows.Scan(&id, &edit, &tpath, &c.metadata.Genre, &c.metadata.Comment, &c.metadata.Label, &c.beatData, &c.trackData, &c.quickCues, &c.loops, &c.activeLoops); err != nil {
+			var rating int
+			if err = qrows.Scan(&id, &edit, &tpath, &c.metadata.Genre, &c.metadata.Comment, &c.metadata.Label, &c.beatData, &c.trackData, &c.quickCues, &c.loops, &c.activeLoops, &rating); err != nil {
 				_ = qrows.Close()
 				return out, err
 			}
@@ -1886,6 +1911,7 @@ func readCandidates(ctx context.Context, db *sql.DB, dbDir string, snap *rbstate
 			}
 			c.engineID, c.key, c.track = base.engineID, base.key, base.track
 			c.now = noted{edit: edit}
+			c.stars, c.starsEdit = deckStars(rating, c.track.Rating)
 			// Engine stored the row without rekordbox's cues: what is missing was never there, so nothing is deleted from
 			// rekordbox's files. The next insert puts the row right (cues_owed.go). Its tags go out as ever.
 			c.cuesOwed = owed[id] || c.track.CuesOwed && !c.track.CuesKept
@@ -1895,6 +1921,11 @@ func readCandidates(ctx context.Context, db *sql.DB, dbDir string, snap *rbstate
 			// unresolved MP3/AAC. Never read headers on a clean load.
 			if !c.cuesOwed && snap.Mode == rbstate.ModeOnDemand && c.track.Built.Rules == 0 && len(c.track.Written) != 16 && len(c.trackData) > 0 && filled[c.key].id != id {
 				if !sameCueOffset(ctx, dbDir, c.track.Rel) {
+					// Its positions are left for a later insert. Stars have none: they go out, and the row is not noted as seen.
+					if c.starsEdit {
+						c.starsAlone, c.now.starsOnly = true, true
+						out.rows = append(out.rows, c)
+					}
 					continue
 				}
 			}
@@ -2117,7 +2148,15 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 		if !hasRef {
 			continue
 		}
-		change := trackChange{candidate: row, refs: refs, metadata: map[rbstate.LibraryKind]bool{}}
+		change := trackChange{candidate: row, refs: refs, metadata: map[rbstate.LibraryKind]bool{}, stars: starChanges(row, refs)}
+		if row.starsAlone {
+			matched[row.key] = pending == 0
+			if len(change.stars) > 0 {
+				change.diff = describeTrackDiff(row, change, primary, [3][]rekordbox.Cue{}, nil, false, false)
+				changes = append(changes, change)
+			}
+			continue
+		}
 		// A retry of cues or grids must not reconcile independent export
 		// tags. If the DJ undid a partially published tag edit, restore only
 		// the record that received it (already ID/path/hash checked above).
@@ -2367,7 +2406,7 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 			}
 		}
 		rows[i].now.hotColors, rows[i].now.loopColors = extractSettledCueColors(row, parsedDeck, parsedDeckOK)
-		if change.cuesDiff || change.gridDiff || metaDiff {
+		if change.cuesDiff || change.gridDiff || metaDiff || len(change.stars) > 0 {
 			change.diff = describeTrackDiff(row, change, primary, anlzOrig, origBeats, anlzDiff, oneDiff)
 			changes = append(changes, change)
 		}
@@ -2430,6 +2469,9 @@ func describeTrackDiff(row dbCandidate, change trackChange, primary rekordbox.Tr
 	if change.gridDiff {
 		moved, at := gridMoved(origBeats, change.beats)
 		fields = append(fields, fmt.Sprintf("grid:anlz(orig=%d deck=%d bpm=%.2f moved=%+.2fms@%d)", len(origBeats), len(change.beats), change.bpm, moved, at))
+	}
+	if len(change.stars) > 0 {
+		fields = append(fields, fmt.Sprintf("stars(deck=%d was=%d)", row.stars, row.track.Rating))
 	}
 	return WriteBackTrackDiff{
 		EngineID: row.engineID,

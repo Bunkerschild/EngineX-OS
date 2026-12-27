@@ -490,7 +490,7 @@ func pendingRowsForView(view *View, snap *rbstate.Snapshot) int {
 		t := snap.Tracks[vt.Key]
 		switch {
 		case t != nil && (t.Native || t.Perf == rbstate.PerfMissing):
-		case t == nil || t.EngineID == 0 || t.Row != vt.Hash:
+		case t == nil || t.EngineID == 0 || rowBehind(t, &vt):
 			pending++
 		}
 	}
