@@ -890,6 +890,15 @@ for (const ms of [600, 1200, 2500]) for (const when of [0, 40, 3000]) {
 const v = make({list}); v.begin(1, 0); v.until(s => s.root.scAm.phase === "armed" && s.deck[1].pos > s.root.scAm.plan.fromMs - 300); v.stall(1800)
 v.until(s => s.root.scAm.phase === "mix" && s.root.scAm.last.plays); v.run(1000)
 { const bars = (v.beat(1) - v.beat(2)) / 4; assert.ok(Math.abs(bars - Math.round(bars)) < 0.07, "bars " + bars) }
+// it stands still when SYNC has just been pressed: the deck has taken it, and the first look after it cannot see that yet (a unit with a stream to load)
+for (const lit of [false, true]) for (const ms of [600, 1100, 1400, 2000, 3000]) for (const after of [0, 20, 60, 400]) {
+  const w = make({list}), what = ms + " ms, " + after + " ms after SYNC" + (lit ? ", lit before" : "")
+  w.begin(1, 0); w.until(s => s.root.scAm.phase === "ready" && s.root.scAm.next); if (lit) w.deck[2].sync = "BeatOrBarSync"
+  w.until(s => s.said("press Sync").length > 0); w.run(after); w.stall(ms)
+  w.until(s => s.root.scAm.phase === "mix"); assert.deepEqual([w.root.scAm.inTime, w.root.scAm.unfit], [true, ""], what)
+  w.until(s => s.root.scAm.last.plays); w.run(1000)
+  const bars = (w.beat(1) - w.beat(2)) / 4; assert.ok(Math.abs(bars - Math.round(bars)) < 0.07, what + ": bars " + bars)
+}
 // a jump that a hand makes stays, and is seen within three tenths
 const u = make({list}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "mix"); u.run(3000)
 u.deck[1].pos -= 2000; u.run(280); assert.equal(u.root.scAm.phase, "wait"); assert.equal(u.root.scAm.why, "a jump on the old deck")

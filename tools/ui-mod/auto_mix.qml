@@ -617,12 +617,12 @@
 	function scAmArmed(a, b, now) {
 		if (!scAmStands(a, b)) return
 		if (scAm.heard[scAm.into].touched > scAm.chosen && (scAm.theirs || !scAm.ours[scAm.into])) { scAmBack("the DJ is at the next song"); return }
-		if (scAm.set && scAm.sought >= 0 && now - scAm.soughtAt > 300 && Math.abs(b.pos - scAm.sought) > 700) { scAm.heard[scAm.into].touched = now; scAm.heard[scAm.into].moved = true; delete scAm.ours[scAm.into]; scAmBack("the DJ is at the next song"); return }
+		if (scAm.set && scAm.sought >= 0 && now - scAm.soughtAt > 300 && scAm.looks > scAmSureLooks && Math.abs(b.pos - scAm.sought) > 700) { scAm.heard[scAm.into].touched = now; scAm.heard[scAm.into].moved = true; delete scAm.ours[scAm.into]; scAmBack("the DJ is at the next song"); return }
 		scAm.looks++
 		if (now - scAm.at > (scAm.taken ? 8000 : 1000) && scAm.looks > 10) { if (scAm.taken) scAmBack("a jump on the old deck"); else scAmLeave("the hook does not answer"); return }
 		if (!scAm.taken) return
 		if (!scAm.set) {
-			scAm.set = true; scAm.at = now
+			scAm.set = true; scAm.at = now; scAm.looks = 0 // from here on: a screen that stood still sees the deck as it was before, and times alone say nothing
 			scAm.glide = null // the tempo stands during a transition
 			scAmPitchBack(scAm.into)
 			const n = scAm.next
@@ -639,8 +639,8 @@
 			return
 		}
 		if (scAm.relight) {
-			if (b.sync !== "Off" && now - scAm.at < 1000) return
-			scAm.relight = false; scAm.at = now
+			if (b.sync !== "Off" && (now - scAm.at < 1000 || scAm.looks <= 10)) return
+			scAm.relight = false; scAm.at = now; scAm.looks = 0
 			scAmSyncOn(scAm.into)
 			delete scAmPitch[scAm.into] // its tempo was the other song's, not the deck's own
 			return
@@ -648,9 +648,10 @@
 		if (scAm.inTime) {
 			const held = b.sync === "BeatOrBarSync"
 			// The deck has not taken it: two songs beside each other are no transition in time.
-			if (!held && now - scAm.at > 1000) { scAm.inTime = false; scAm.unfit = "not-taken"; scAmSyncBack(); if (scAm.unsync) { scAm.unsync = false; scAmUnSync(scAm.into) } }
+			if (!held && now - scAm.at > 1000 && scAm.looks > 10) { scAm.inTime = false; scAm.unfit = "not-taken"; scAmSyncBack(); if (scAm.unsync) { scAm.unsync = false; scAmUnSync(scAm.into) } }
 		}
 		if ((scAm.plan.fromMs - a.pos) / a.rate > 25) return
+		if (scAm.inTime && b.sync !== "BeatOrBarSync" && scAm.looks <= 10) return // half a second at the most, and the new song comes in so many beats later
 		// The new song is silent when it starts and SYNC puts it on the beat of the old one, so a look that comes some hundredths late is not heard.
 		const ms = Math.round(Math.max(scAmShortestMs / 2, (scAm.plan.toMs - a.pos) / a.rate))
 		if (scAm.inTime && b.sync !== "BeatOrBarSync") { scAm.inTime = false; scAm.unfit = "not-taken"; scAmSyncBack() }
@@ -658,8 +659,10 @@
 		scAm.hands[1] = scAmHand(scAm.out); scAm.hands[2] = scAmHand(scAm.into)
 		scAm.last = {a: {at: now, pos: a.pos, odd: 0}, b: {at: now, pos: b.pos, odd: 0}, plays: false, syncA: a.sync, syncB: b.sync}
 		scAm.looks = 0
-		const beats = scAm.inTime ? Math.round((a.pos - scAm.plan.fromMs) * a.own / 60000) : 0 // the screen stood still: it comes in so many beats later
-		if (beats > 0) scAmSeek(scAm.into, scAm.next.inMs + beats * 60000 / b.own, b.len)
+		// The screen stood still: it comes in so many beats later, to the fraction. SYNC goes to the nearest beat, and from a whole one that can be the wrong one.
+		// A look in time is less than a tenth of a beat late, and nothing is moved then.
+		const beats = scAm.inTime ? (a.pos - scAm.plan.fromMs) * a.own / 60000 : 0
+		if (beats >= 0.25) scAmSeek(scAm.into, scAm.next.inMs + beats * 60000 / b.own, b.len)
 		scAmPlay(scAm.into, true)
 		const eq = scAmEqPlaces()
 		scAmFade("d" + scAm.out + "=out:" + ms + ":8000" + eq[0] + "&d" + scAm.into + "=in:" + ms + (eq[1] ? ":0" + eq[1] : "") + (scAm.inTime ? "" : "&apart=1&why=" + scAm.unfit) + "&bpm=" + a.bpm.toFixed(1) + ":" + b.own.toFixed(1), ok => { root.scAm.taken = ok; if (!ok) root.scAmLetGo("the hook does not answer") })

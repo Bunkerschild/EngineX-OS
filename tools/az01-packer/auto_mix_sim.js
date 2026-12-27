@@ -81,7 +81,7 @@ function unit(source, opts) {
         case "OriginalBPM": return {unnormalized: s ? s.bpm : 0}
         case "CurrentBPM": return {unnormalized: bpm(d)}
         case "BeatNumber": return {unnormalized: beatOf(d)}
-        case "SyncMode": return {string: x.sync}
+        case "SyncMode": return {string: sim.stale ? sim.stale[d].sync : x.sync}
         case "SpeedRange": return {get string() { return String(x.range) }, entries: RANGES.map(String), get index() { return RANGES.indexOf(x.range) },
             set index(i) { // as the real Engine: the tempo stays and the fader's value is said anew; a range the tempo does not fit into is not taken
                 const far = Math.abs(x.speed - 0.5) * 2 * x.range, r = RANGES[i] >= far - 1e-9 ? RANGES[i] : RANGES.find(e => e >= far - 1e-9), k = x.range / r
@@ -208,7 +208,7 @@ function unit(source, opts) {
     }
     // The screen stands still for so long. When it goes on, its first look sees what stood there before: what has changed comes behind it.
     sim.stall = ms => {
-        sim.stale = D.map(x => x && {pos: x.pos, plays: x.plays})
+        sim.stale = D.map(x => x && {pos: x.pos, plays: x.plays, sync: x.sync})
         const held = sim.later.splice(0)
         sim.frozen = true; sim.run(ms); sim.frozen = false
         next = sim.now; sim.run(20); sim.stale = null; sim.later.push(...held)
