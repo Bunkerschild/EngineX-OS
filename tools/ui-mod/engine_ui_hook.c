@@ -11645,7 +11645,7 @@ static void install_sync_phase(uintptr_t base, size_t page) {
  * Engine asks for, the place it is told, and the end. While the choice is `stock` the library's curve plays, bit for bit, and ours only keeps up with it, so the choice counts at
  * once and nothing is heard of the change: the same places go on, read in the other way. The memory comes from the settings thread, with that of
  * hook_song_frame, a second or two after the first deck with key lock was started. */
-enum { KEYLOCK_GONE = 1, KEYLOCK_FRONT = 4, KEYLOCK_GIVE = 5, KEYLOCK_CURVE = 9, KEYLOCK_FIRST = 10, KEYLOCK_STRETCH = 14, KEYLOCK_START = 15, KEYLOCK_PLACE = 16 };
+enum { KEYLOCK_GONE = 1, KEYLOCK_FRONT = 4, KEYLOCK_GIVE = 5, KEYLOCK_CURVE = 9, KEYLOCK_FIRST = 10, KEYLOCK_NEED = 11, KEYLOCK_STRETCH = 14, KEYLOCK_START = 15, KEYLOCK_PLACE = 16 };
 enum { KEYLOCK_TEMPO = 3, KEYLOCK_READ = 5, KEYLOCK_BEGIN = 9, KEYLOCK_ANEW = 11 }; // slots of the reader, and one of its resampler
 #if defined(__aarch64__)
 enum { READER_STRETCHER = 24, READER_ROOM = 32, READER_LAST = 48, READER_NOW = 72, READER_OTHER = 80, READER_STRETCH = 88, READER_SOURCE = 120, READER_START = 128, READER_RATE = 256, READER_BEFORE = 276, READER_POSITION = 280, READER_RESAMPLER = 288,
@@ -11662,7 +11662,7 @@ static int (*keylock_curve[KEYLOCK_KINDS])(float step, void *core, float *const 
 static int (*keylock_start)(void *self), (*keylock_front)(void *self, float *const *in, int n, float *const *out, int how);
 static int (*keylock_stretch)(float stretch, void *self, float *pitch, int sync);
 static int64_t (*keylock_place)(void *self);
-static int (*keylock_give)(void *self, float *const *in, int n), (*keylock_first)(void *self);
+static int (*keylock_give)(void *self, float *const *in, int n), (*keylock_first)(void *self), (*keylock_need)(void *self);
 static void (*keylock_begin)(void *reader), (*keylock_tempo)(double speed, void *reader), (*keylock_anew)(void *resampler);
 static void (*keylock_read)(double at, void *reader, int channels, float *out);
 static int (*swr_give)(void *context, void *const *out, int most, const void *const *in, int frames); // libswresample's, which Engine has loaded
@@ -11691,14 +11691,21 @@ static int hook_keylock_curve(int kind, float step, void *core, float *const *in
     if (on && t && !__atomic_load_n(&song_used, __ATOMIC_RELAXED)) __atomic_store_n(&song_used, 1, __ATOMIC_RELAXED);
     double ahead = 0;
     const double stretch = k->grid.reader ? SONG_FIELD(k->grid.reader, READER_STRETCH, double) : 0;
+    const struct sr_tables *const filter = on && t && !k->front && guard < SONG_GUARD_LAST ? guard ? t->less : t->song : NULL;
+    const double own = filter && k->turns.length == n ? (double)k->key : 0; // the block took its turn: read at the very step of the key
     if (k->grid.reader && !k->front && sc_grid_made(&k->grid, n, step, k->stretch) == 1 && sc_grid_rests(&k->grid, stretch)) { // the next sample: where Engine has it, and what it is
         const char *sound = SONG_FIELD(k->grid.reader, READER_NOW, const char *);
         // It counts whole samples from the label's whole one; the part between two is that of the sample it gave last, which the label only learns at a step.
         const double label = SONG_FIELD(sound, SOUND_LABEL, double), last = SONG_FIELD(k->grid.reader, READER_LAST, double);
         const double place = (double)(int64_t)label + (last - (double)(int64_t)last) + SONG_FIELD(sound, SOUND_COUNT, int) - SONG_FIELD(sound, SOUND_SKIP, int);
-        ahead = (place - sc_grid_frame(&k->grid, -sc_curve_next(k, n)) * stretch) * (double)step;
+        if (own == 0) ahead = (place - sc_grid_frame(&k->grid, -sc_curve_next(k, n)) * stretch) * (double)step;
+        else { // what was made stands at whole samples from the song's beginning on, and the places go through it in one straight line, the same one for every deck
+            const double x = k->turns.was, block = k->grid.block, end = (k->grid.begun + k->grid.fed) / block, made = sc_turns_made(k->turns.number + 1, x);
+            ahead = own * place - made - (end - k->turns.number - 1) * x + k->grid.tail * x / block + 4 * block + 1 - sc_curve_next(k, n);
+            k->turns.rest = k->aside + ahead - sc_turns_wander(k->turns.number, x);
+        }
     }
-    return sc_curve_run(k, step, n, (float *const[2]){out[0], out[1]}, theirs, on && t && !k->front && guard < SONG_GUARD_LAST ? guard ? t->less : t->song : NULL, ahead);
+    return sc_curve_run(k, step, own, n, (float *const[2]){out[0], out[1]}, theirs, filter, ahead);
 }
 static int hook_keylock_curve_efficient(float step, void *core, float *const *in, int n, float *const *out) { return hook_keylock_curve(KEYLOCK_EFFICIENT, step, core, in, n, out); }
 static int hook_keylock_curve_pro(float step, void *core, float *const *in, int n, float *const *out) { return hook_keylock_curve(KEYLOCK_PRO, step, core, in, n, out); }
@@ -11802,16 +11809,54 @@ static float keylock_key(float stretch, float key) {
 
 static int hook_keylock_stretch(float stretch, void *self, float *pitch, int sync) {
     struct sc_curve *k = keylock_of(keylock_core(self));
-    if (k) k->stretch = stretch;
+    if (k) {
+        k->stretch = stretch;
+        k->key = *pitch;
+        k->sync = sync;
+        k->turns.length = 0; // the library makes the shorter one now, until keylock_turn
+    }
     // With `stock` Engine's own words, but for a stretch that it was made to name (hook_keylock_tempo): it would have stayed at 1, where the library changes nothing.
     if (__atomic_load_n(&song_on, __ATOMIC_RELAXED) || (k && k->named == stretch)) *pitch = keylock_key(stretch, *pitch);
     return keylock_stretch(stretch, self, pitch, sync);
 }
 
 static int64_t hook_keylock_place(void *self) {
-    const int64_t says = keylock_place(self);
+    int64_t says = keylock_place(self);
     const struct sc_curve *k = keylock_of(keylock_core(self));
-    return k ? sc_curve_place(k, says) : says;
+    if (!k) return says;
+    const struct sc_grid *g = &k->grid;
+    if (k->turns.length && g->reader && g->blocks >= SC_GRID_FIRST && g->fed == (double)(g->blocks + 4) * g->block) {
+        // The library reckons what it still holds by the length of its last block, up to four frames beside with every turn, and from five samples on Engine corrects. Here by the length of each.
+        const double held = g->fed + g->begun - sc_grid_frame(g, 0), off = g->fed - held - (double)says;
+        if (off > -16 && off < 16) says = (int64_t)g->fed - (int64_t)held;
+    }
+    return sc_curve_place(k, says);
+}
+
+/* The block that comes takes its turn (keylock_turns.h): the library is asked for the key that makes just so many samples of it. Only on the grid, and only while our filter reads what it
+ * makes; else, and next to a tempo of 0, Engine's own words count. */
+static void keylock_turn(struct sc_curve *k, void *self) {
+    const struct sc_grid *g = &k->grid;
+    int length = 0;
+    if (__atomic_load_n(&song_on, __ATOMIC_RELAXED) && k->known && k->room && k->past == SC_CURVE_PAST && g->reader && g->block > 0 && k->key > 0.2f && k->key < 5 &&
+        __atomic_load_n(&song_plays, __ATOMIC_ACQUIRE) && __atomic_load_n(&song_step, __ATOMIC_RELAXED) < SONG_GUARD_LAST) {
+        double stretch = SONG_FIELD(g->reader, READER_STRETCH, double);
+        if ((float)stretch != k->stretch) stretch = k->stretch; // Engine makes good where it is
+        else if (stretch == k->beside) stretch = k->beside_of; // two decks at one tempo have to be at the very same one
+        else if (stretch == k->under) stretch = k->under_of;
+        if (stretch > 0.4 && stretch < 2.5 && !sc_turns_near(stretch, k->key))
+            length = sc_turns_next(&k->turns, g->block * stretch * (double)k->key, sc_turns_round((g->begun + g->fed) / g->block), k->aside - k->turns.rest);
+    }
+    if (length == k->turns.length) return;
+    k->turns.length = length;
+    float key = length ? (float)((length + 0.25) / (g->block * (double)k->stretch)) : keylock_key(k->stretch, k->key); // it rounds down
+    keylock_stretch(k->stretch, self, &key, k->sync);
+}
+
+static int hook_keylock_need(void *self) {
+    struct sc_curve *k = keylock_of(keylock_core(self));
+    if (k) keylock_turn(k, self);
+    return keylock_need(self);
 }
 
 static int hook_keylock_give(void *self, float *const *in, int n) {
@@ -11883,7 +11928,7 @@ static void hook_keylock_begin(void *reader) {
     }
     if (on && start >= -2 && stretch != 1 && stretch != k->beside) { // the reader starts two frames before the deck's place: is that on the edge between two?
         const double at = (start + 2) * stretch, part = at - (double)(int64_t)at, hair = part < 1e-6 || 1 - part < at * 4e-9 ? 5e-9 : part > 1 - 1e-6 ? -5e-9 : 0;
-        if (hair != 0) *(double *)((char *)reader + READER_STRETCH + sizeof(double)) = k->beside = stretch * (1 + hair);
+        if (hair != 0) *(double *)((char *)reader + READER_STRETCH + sizeof(double)) = k->beside = stretch * (1 + hair), k->beside_of = stretch;
     }
     k->grid.start = start;
     k->grid.reader = reader;
@@ -11957,7 +12002,7 @@ static void hook_keylock_tempo(double speed, void *reader) {
     const double at = SONG_FIELD(reader, READER_LAST, double) / *asked / speed, part = at - (double)(int64_t)at, hair = at > 1000 && (part < 1e-6 || part > 1 - 1e-6) ? 5e-9 : 0;
     *asked *= 1 + 4e-5;
     keylock_tell(speed * (1 + hair), reader);
-    if (hair != 0) k->under = *asked;
+    if (hair != 0) k->under = *asked, k->under_of = 1 / speed;
     k->named = (float)*asked;
 }
 
@@ -12005,10 +12050,12 @@ static void install_keylock(uintptr_t base, size_t page) {
     patch_pointer(HF_SONG_SOUND, slots + KEYLOCK_PLACE, (uintptr_t)hook_keylock_place, page);
     keylock_give = (int (*)(void *, float *const *, int))slots[KEYLOCK_GIVE];
     keylock_first = (int (*)(void *))slots[KEYLOCK_FIRST];
+    keylock_need = (int (*)(void *))slots[KEYLOCK_NEED];
     keylock_begin = (void (*)(void *))reader[KEYLOCK_BEGIN];
     keylock_tempo = (void (*)(double, void *))reader[KEYLOCK_TEMPO];
     patch_pointer(HF_SONG_SOUND, slots + KEYLOCK_GIVE, (uintptr_t)hook_keylock_give, page);
     patch_pointer(HF_SONG_SOUND, slots + KEYLOCK_FIRST, (uintptr_t)hook_keylock_first, page);
+    patch_pointer(HF_SONG_SOUND, slots + KEYLOCK_NEED, (uintptr_t)hook_keylock_need, page);
     patch_pointer(HF_SONG_SOUND, reader + KEYLOCK_BEGIN, (uintptr_t)hook_keylock_begin, page);
     patch_pointer(HF_SONG_SOUND, reader + KEYLOCK_TEMPO, (uintptr_t)hook_keylock_tempo, page);
     if (hf_on(HF_DVS) && build->keylock_read_fn && (reader[KEYLOCK_READ] & ~(uintptr_t)1) == base + build->keylock_read_fn) {
