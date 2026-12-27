@@ -85,6 +85,9 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#506: a known record is not called "not recognised" for a moment without a place** | `pkg/webui/index.html`, `pkg/webui/console_dvs_status_test.go` | 1449 | f2cd94936 | ArthurEschner (PRIME 4) |
 | **The log line about a gap in the sound says at which clock the processor ran** | `tools/ui-mod/sound_gap.h`, `tools/ui-mod/engine_ui_hook.c` | 1450 | 63ecd5cd3 | the next log of a unit with a gap |
 | **A slow rekordbox stick in the other player: its rows have as long as those of a stick in this player** | `pkg/webui/rekordbox_link_ondemand.go`, `tools/ui-mod/rekordbox_stage.h` | 1451 | 4d8796f51 | the maintainer's two linked SC5000 |
+| **#470: the corrected beat grid stays on the copy with Stems at its first load (Engine's loader could read the copy before it was filled)** | `tools/ui-mod/engine_ui_hook.c` (`rbx_bind_text`), `tools/ui-mod/stems_carry.h` | 1452 | 0e7050b9f | the reporter's PRIME GO+ |
+| **#470: what the DJ sets on the copy with Stems is on the streamed song again after Delete Stems, and follows it again** | `pkg/webui/stems_carry_pairs.go`, `stems_carry.go`, `stems_manager.go`, `tools/ui-mod/stems_carry.h` | 1453 | cb1b1d03f, 102b30288, 9e0a282eb | the reporter's PRIME GO+ with real TIDAL |
+| **Linked players: the shadow deck's large waveform is the one of the player that plays the song (the maintainer's two SC5000; only some songs)** | `pkg/webui/shadow_wave.go`, `shadow_engine_wave.go`, `shadow_analysis.go`, `shadow.go`, `pkg/enginedb/peaks_guess.go`, `tools/ui-mod/engine_ui_hook.c` (`wf_fill_copy`), `wave_share.h` | 1454 | d3616d671, 6702ba470, e42bd71c2 | the maintainer's two SC5000 with the songs of 27 December |
 
 ## 1b. Deferred to the next update
 
