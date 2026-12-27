@@ -37,6 +37,12 @@ func starChanges(row dbCandidate, refs map[rbstate.LibraryKind]rekordbox.Track) 
 	return out
 }
 
+// rowBehind reports a row that does not have the export's fields. The stars are compared by themselves: write-back changes them in the export and
+// not the row's hash, so when rekordbox then writes its old number again the hash is the one of before, and the stars are not.
+func rowBehind(t *rbstate.Track, vt *ViewTrack) bool {
+	return t.Row != vt.Hash || t.Rating != vt.Track.Rating
+}
+
 // showStars gives the songs of an earlier import their stars (discussion 567). Until 5.4.0.5 r9 the import wrote rekordbox's number of stars,
 // 1 to 5, and Engine counts 20 for each (enginedb.EngineRating), so it showed none. Engine keeps such a number as it is, through loads and
 // plays (tried in the real 5.4.0 Engine), and writes multiples of 20 itself: 1 to 5 is never the DJ's, and a 0 always is. The rows keep the time

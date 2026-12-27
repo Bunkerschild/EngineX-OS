@@ -528,3 +528,32 @@ func TestStarsChangedOnBothSides_567(t *testing.T) {
 		t.Errorf("export.pdb %v, exportLibrary.db %v, want %v", pdb, one, want)
 	}
 }
+
+// The stars went back to the stick, and rekordbox then exports the song with its own old number again: the stick says that number, and so does the
+// unit. The row's contents are those of the first import again, which must not count as nothing to do (found with the real Engine).
+func TestStarsRekordboxExportsItsOldNumberAgain_567(t *testing.T) {
+	for _, onDemand := range []bool{true, false} {
+		t.Run(fmt.Sprintf("onDemand=%v", onDemand), func(t *testing.T) {
+			o := MountOptions{OnDemand: onDemand}
+			mount := bothLibraries(t, [5]byte{3, 5, 0, 4, 2})
+			writeBack(t, mount)
+			onUnit(t, mount, 1, 100)
+			onUnit(t, mount, 2, 0)
+			writeBack(t, mount)
+			if got := pdbStarsOf(t, mount); got[0] != 5 || got[1] != 0 {
+				t.Fatalf("written back: %v", got)
+			}
+			starsExport(t, mount, [5]byte{3, 5, 0, 4, 2}, time.Hour)
+			starsOneLibrary(t, mount, [5]byte{3, 5, 0, 4, 2}, time.Hour)
+			mountNow(t, mount, o)
+			if got := unitRatings(t, mount); !reflect.DeepEqual(sorted(got), sorted([]string{"60", "100", "0", "80", "40"})) {
+				t.Errorf("the unit has %v, the stick rekordbox's numbers again", got)
+			}
+			files := stickFiles(t, mount)
+			writeBack(t, mount)
+			if got := differingFiles(files, stickFiles(t, mount)); len(got) != 0 {
+				t.Errorf("written over rekordbox's: %v", got)
+			}
+		})
+	}
+}
