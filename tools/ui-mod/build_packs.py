@@ -56,7 +56,7 @@ WAITING = (
     ("consolesend",),  # held until a player or console asks
     ("stems/source",),  # the whole download of a track, up to eight at once
     ("stems/official",),  # asks TIDAL
-    ("stems/local", "stems/streamed"),  # a deck's load and a held streamed song: look for the stemmed file
+    ("stems/local",),  # a deck's load: looks for the stemmed file
     ("stems/track-id",),  # the library, which Engine may hold
     ("stems/requests/next", "stems/requests/player", "stems/requests/verify", "stems/sources"),  # read the drives
     ("decks", "clock"),  # look at the file on the deck
@@ -72,6 +72,7 @@ WAITING = (
     ("track-metadata", "hotcues"),  # write to the drive's library
     ("settings-copy", "deck-share"),  # another player, a USB stick
     ("art",),  # covers, from the service's own server
+    ("stems/streamed",),  # a held streamed song: the library, which Engine may hold
 )
 AT_ONCE = ("analyzer/deck-state", "art/gen", "automix/fade", "bluetooth", "boot", "boot/ready", "console-qr", "debug/shadow", "decks/alive", "dvs/status",
            "load-row", "login/qr", "media/prompt/reply", "media/read-only", "mic-fx/tempo", "rekordbox/list", "rekordbox/nav", "remote-load", "shadow/display",
