@@ -1100,7 +1100,7 @@
             "沒有空閒的碟軌時，就和連續播放一樣。",
             "Without a free deck it does what Continue does."),
         ] },
-        { k: "h", id: "next", x: L("下一首是哪首，从哪里进", "下一首是哪首，從哪裡進", "Which song comes next, and from where") },
+        { k: "h", id: "next-song", x: L("下一首是哪首，从哪里进", "下一首是哪首，從哪裡進", "Which song comes next, and from where") },
         { k: "ul", x: [
           L("你装到空闲碟轨上、还没播过的歌就是下一首。用转盘、热点或节拍跳跃挪到哪里，就从哪里进；没挪过就从 Cue 点进，没有 Cue 点则从第一个有声音的小节进。",
             "你載入到空閒碟軌、還沒播過的歌就是下一首。用轉盤、熱點或節拍跳躍移到哪裡，就從哪裡進；沒移動過就從 Cue 點進，沒有 Cue 點則從第一個有聲音的小節進。",
