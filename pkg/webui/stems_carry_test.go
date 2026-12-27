@@ -137,13 +137,14 @@ var carryLoop = map[int][2]float64{1: {100001, 144101}, 3: {200003, 288211}}
 func newCarryDeck(t *testing.T, copySound []int16) *carryDeck {
 	t.Helper()
 	data, media, run := t.TempDir(), t.TempDir(), t.TempDir()
-	was := []string{shadowDataRoot, shadowMediaRoot, stemsCarryDir, stemsCarriedDir}
+	was := []string{shadowDataRoot, shadowMediaRoot, stemsCarryDir, stemsCarriedDir, stemsPairsDir}
 	shadowDataRoot, shadowMediaRoot = data, media
-	stemsCarryDir, stemsCarriedDir = filepath.Join(run, "carry"), filepath.Join(run, "carried")
+	// A note of another test's pair would decide what is new here: every unit has a folder of its own.
+	stemsCarryDir, stemsCarriedDir, stemsPairsDir = filepath.Join(run, "carry"), filepath.Join(run, "carried"), filepath.Join(run, "pairs")
 	answer := stemsCarryAnswer
 	stemsCarryAnswer = time.Minute // a slow build host must not turn a comparison into "later"
 	t.Cleanup(func() {
-		shadowDataRoot, shadowMediaRoot, stemsCarryDir, stemsCarriedDir = was[0], was[1], was[2], was[3]
+		shadowDataRoot, shadowMediaRoot, stemsCarryDir, stemsCarriedDir, stemsPairsDir = was[0], was[1], was[2], was[3], was[4]
 		stemsCarryAnswer = answer
 	})
 	d := &carryDeck{
