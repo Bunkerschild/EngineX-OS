@@ -758,14 +758,15 @@ def scan_long(pct, minutes):
     go_to(SCAN_AT["long"] + 1)
     play()
     time.sleep(1.5)
-    begin, count, piece = frames(), int(minutes * 60 * RATE), 20 * RATE
-    until(frames, lambda n: n >= begin + count, minutes * 90 + 60, 2)
+    begin, count, piece, edge = frames(), int(minutes * 60 * RATE), 20 * RATE, RATE // 10  # each piece is read with a tenth of a second on both sides: a click can lie on its edge
+    until(frames, lambda n: n >= begin + count + edge, minutes * 90 + 60, 2)
     win, hop = int(0.04 * RATE), RATE // 100
     w, turns, times, done = np.hanning(win), [], [], 0
     mark, top, missed = chirp(RATE), 0.0, 0
+    step, reach = SCAN_BEAT / speed, int(0.02 * RATE)
     while done + piece <= count:
-        x = pcm(begin + done, piece + RATE // 10)[:, 0]
-        carried = np.exp(-2j * np.pi * 1000 * (np.arange(piece + win) + done) / RATE) * x[:piece + win]
+        x = pcm(begin + done - edge, piece + 2 * edge)[:, 0]
+        carried = np.exp(-2j * np.pi * 1000 * (np.arange(piece + win) + done) / RATE) * x[edge:edge + piece + win]
         turns.append(np.angle(np.array([np.dot(carried[i:i + win], w) for i in range(0, piece, hop)])))
         size = 1 << int(np.ceil(np.log2(len(x) + len(mark))))
         f = np.fft.fft(x, size) * np.conj(np.fft.fft(mark, size))
@@ -774,19 +775,19 @@ def scan_long(pct, minutes):
         f[1:size // 2] *= 2
         e = np.abs(np.fft.ifft(f))[:len(x)]
         if not times:
-            top = e[:2 * RATE].max()
-            times.append((int(np.argmax(e > top / 2)) + int(np.argmax(e[int(np.argmax(e > top / 2)):][:int(0.02 * RATE)]))) / RATE)
-        step, reach = SCAN_BEAT / speed, int(0.02 * RATE)
+            first = int(np.argmax(e[edge:edge + 2 * RATE] > e[edge:edge + 2 * RATE].max() / 2)) + edge
+            times.append((first + int(np.argmax(e[first:first + reach])) - edge) / RATE)
+            top = float(e[edge:edge + 2 * RATE].max())
         while True:  # each one where it is due after the one before
-            due = int(round((times[-1] + step) * RATE)) - done
-            if due >= piece:
+            due = int(round((times[-1] + step) * RATE)) - done + edge
+            if due >= edge + piece:
                 break
             k_ = due - reach + int(np.argmax(e[due - reach:due + reach]))
             u, v, z = e[k_ - 1:k_ + 2]
             if v > top / 5:
-                times.append((done + k_ + 0.5 * (u - z) / (u - 2 * v + z)) / RATE)
+                times.append((done + k_ - edge + 0.5 * (u - z) / (u - 2 * v + z)) / RATE)
             else:
-                times.append((done + due) / RATE)
+                times.append(times[-1] + step)
                 missed += 1
         done += piece
     turn = np.unwrap(np.concatenate(turns))
