@@ -87,17 +87,34 @@ mkdir -p "$STAGE/usr/share/enginex" "$STAGE/usr/sbin"
 xz -T0 --check=crc32 --lzma2=preset=9e,dict=8MiB,lc=0,lp=2,pb=2 -c "$WORK/enginex-suite" > "$STAGE/usr/share/enginex/enginex-suite.xz"
 # Gen-1 models are all 1280x800 landscape; strip unused 800x1280 portrait splash/video
 # assets from Gen-1 ui-packs.tar.xz to preserve rootfs.ext2 headroom above GEN1_MIN_FREE_KIB.
+# Their film is the start film (enginex-start-film.service), which must be there before /data has the packs: it lies beside them,
+# and there is no room for the other clip as well.
 python3 - "$WORK/packs.tar.gz" <<'PY' | xz -T0 --check=crc32 --lzma2=preset=9e,dict=8MiB -c > "$STAGE/usr/share/enginex/ui-packs.tar.xz"
 import sys, tarfile
 src_path = sys.argv[1]
 drop_prefixes = ('icons/splash/800x1280', 'icons/splash/clips')
-drop_exact = {'packs/shared/Skins/Embedded/img/SplashScreen_portrait.png'}
+drop_exact = {'packs/shared/Skins/Embedded/img/SplashScreen_portrait.png', 'icons/splash/1280x800/intro.mp4'}
 with tarfile.open(src_path, 'r:gz') as src, tarfile.open(fileobj=sys.stdout.buffer, mode='w|', format=tarfile.PAX_FORMAT) as dst:
     for m in src.getmembers():
         n = m.name.lstrip('./')
         if n in drop_exact or any(n == p or n.startswith(p + '/') for p in drop_prefixes):
             continue
         dst.addfile(m, src.extractfile(m) if m.isfile() else None)
+PY
+python3 - "$WORK/packs.tar.gz" "$STAGE/usr/share/enginex/start-film" <<'PY'
+import importlib.util, sys, tarfile
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('build_data_bundle', 'tools/az01-packer/build-data-bundle.py')
+bundle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bundle)
+with tarfile.open(sys.argv[1]) as packs:
+    film = bundle.start_film_files(packs, packs.getmembers(), False)
+if not film:
+    sys.exit('no start film: its clip or the version pictures are missing')
+out = Path(sys.argv[2])
+out.mkdir(parents=True)
+for name, data in film.items():
+    (out / Path(name).name).write_bytes(data)
 PY
 install -m 0755 "$FSCK" "$STAGE/usr/sbin/fsck.hfsplus"
 # The live stream's SHOUTcast mode: a ~10 KB front end over the AAC encoder of the stock libavcodec
@@ -145,7 +162,7 @@ readelf -h "$APFS_FUSE_PATH" | grep -q 'Machine:.*ARM' || { echo "expected 32-bi
 if readelf -l "$APFS_FUSE_PATH" | grep -q INTERP; then echo "apfs-fuse must be static: $APFS_FUSE_PATH" >&2; exit 2; fi
 mkdir -p "$STAGE/usr/bin"
 install -m 0755 "$APFS_FUSE_PATH" "$STAGE/usr/bin/apfs-fuse"
-chmod 0644 "$STAGE/usr/share/enginex/"*
+find "$STAGE/usr/share/enginex" -type f -exec chmod 0644 {} +
 
 # 1b. Second generation: /data bundles. 6 armhf models share the 32-bit suite and hooks, AZ04 (PRIME 4 G2, SYSTEM ONE) needs arm64 ones.
 # A single-group Gen-1 test build stops before these artifacts, which keeps the deck-test loop fast.

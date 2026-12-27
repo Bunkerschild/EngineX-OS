@@ -73,6 +73,7 @@ var logEventUnits = []string{
 	"engine-guardian.service", "enginex-deemixd.service", "enginex-power-profile.service",
 	"enginex-perf-tune.service", "enginex-debloat.service", "enginex-data-grow.service",
 	"enginex-sd-highspeed.service", "enginex-rkb.service", "enginex-sc6000-touch.service",
+	"enginex-start-film.service",
 }
 
 var (
