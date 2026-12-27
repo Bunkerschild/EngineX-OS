@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -1439,6 +1440,9 @@ func (s *Server) stemsDeckVerify(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]any{"ok": true})
 }
 
+// stemsEngineWords is what the deck may say about Engine's jobs: Engine's own job names and numbers, no path and no file name.
+var stemsEngineWords = regexp.MustCompile(`^[A-Za-z0-9 =_(),?-]{1,200}$`)
+
 // stemsDeckResult records the deck's answer: done, failed or skipped.
 func (s *Server) stemsDeckResult(w http.ResponseWriter, r *http.Request) {
 	if rejectCrossOrigin(w, r) {
@@ -1448,6 +1452,7 @@ func (s *Server) stemsDeckResult(w http.ResponseWriter, r *http.Request) {
 		ID     string `json:"id"`
 		Status string `json:"status"`
 		Reason string `json:"reason"`
+		Detail string `json:"detail"` // what Engine was doing with its jobs when a removal never came (#593)
 	}
 	if !inputBounded(w, r, &body, 4<<10) {
 		return
@@ -1472,7 +1477,11 @@ func (s *Server) stemsDeckResult(w http.ResponseWriter, r *http.Request) {
 			if body.Status == "done" {
 				st.reqs[i].Detail = ""
 			} else {
-				log.Printf("EngineX stems %s request=%s track=%d status=%s reason=%s", st.reqs[i].Action, body.ID, st.reqs[i].TrackID, body.Status, st.reqs[i].Reason)
+				if !stemsEngineWords.MatchString(body.Detail) {
+					body.Detail = ""
+				}
+				log.Printf("EngineX stems %s request=%s track=%d status=%s reason=%s %s", st.reqs[i].Action, body.ID, st.reqs[i].TrackID, body.Status, st.reqs[i].Reason, body.Detail)
+				st.reqs[i].Detail = strings.Trim(st.reqs[i].Detail+"; "+body.Detail, "; ")
 			}
 			back = st.endAgain(body.ID, body.Status == "done", time.Now())
 			st.reqs[i].askAgain(body.Status, body.Reason, time.Now())

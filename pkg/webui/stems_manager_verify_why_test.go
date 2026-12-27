@@ -96,3 +96,33 @@ func TestStemsManagerRemovalCheckSaysWhereItStopped(t *testing.T) {
 		})
 	}
 }
+
+// #593: the deck says what Engine was doing with its jobs when a removal never came. It is kept on the request and logged; anything
+// that could name a song or a path is dropped.
+func TestStemsManagerKeepsWhatEngineWasDoing(t *testing.T) {
+	for _, tc := range []struct{ said, kept string }{
+		{"suspended=true running=0 jobs=1(Remove Stems)", "suspended=true running=0 jobs=1(Remove Stems)"},
+		{"/media/STICK/Somebody - A Song.mp3", ""},
+	} {
+		g := newSMRig(t)
+		var said bytes.Buffer
+		log.SetOutput(&said)
+		defer log.SetOutput(os.Stderr)
+		g.postPinned(t, "recalculate", 2)
+		req := g.nextPinned(t)
+		if req == nil {
+			t.Fatal("not handed out")
+		}
+		g.do(smReq("POST", "/v1/enginex/stems/requests/result", fmt.Sprintf(`{"id":%q,"status":"failed","reason":"no_answer","detail":%q}`, req.ID, tc.said), ""))
+		var l struct {
+			Requests []struct{ ID, Status, Detail string } `json:"requests"`
+		}
+		w := g.do(smReq("GET", "/api/stems/requests", "", ""))
+		if err := json.Unmarshal(w.Body.Bytes(), &l); err != nil || len(l.Requests) != 1 || l.Requests[0].Detail != tc.kept {
+			t.Fatalf("%q: listed %s, want detail %q", tc.said, w.Body.String(), tc.kept)
+		}
+		if line := "status=failed reason=no_answer " + tc.kept; !strings.Contains(said.String(), line) || tc.kept == "" && strings.Contains(said.String(), "Somebody") {
+			t.Fatalf("%q: the log says %s", tc.said, said.String())
+		}
+	}
+}

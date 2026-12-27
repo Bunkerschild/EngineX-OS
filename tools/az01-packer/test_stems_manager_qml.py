@@ -16,7 +16,7 @@ FUNCS = ["scRePrepare", "scReUri", "scReNorm", "scReParse", "scStemOriginOf", "s
          "scReChanged", "scReOccupancy", "scReNotice", "scReCheck", "scReConfirm", "scReBegin", "scReRemoved",
          "scReRenderFailed", "scReQueued", "scReRenderConfirmed", "scReRenderLate", "scStemOriginFetch", "scReWarning",
          "scMgrIs", "scMgrPinOf", "scMgrPinned", "scMgrMaps", "scMgrStart", "scMgrReport", "scMgrPoll",
-         "scReStartRender", "scReVerified", "scMgrVerify", "scStemSlot", "scMgrCheckRemoved", "scReFinishRemoval"]
+         "scReStartRender", "scReVerified", "scReJobState", "scReResumeJobs", "scMgrVerify", "scStemSlot", "scMgrCheckRemoved", "scReFinishRemoval"]
 
 EXTRA = r"""
 const sent = [];            // answers the deck POSTed: {id, status, reason}
@@ -335,6 +335,58 @@ assert.equal(verifies[0], 'r7');
 assert.deepEqual(log, [['remove', '42'], ['render', '42']]);
 scReRemoved([42]);                                               // a late signal of either removal renders nothing more
 assert.deepEqual(log, [['remove', '42'], ['render', '42']]);
+""".replace("BODY", body))
+
+    # #593: Engine's jobs as the screen reads them: /Jobs/AllJobs and /Jobs/RunningJobs hold ids, /Jobs/<id>/Name Engine's words.
+    JOBS = r"""
+const said = []; console.warn = (...a) => said.push(a.join(' '));
+const jobController = {suspended: false}; Planck.librarianController.jobController = jobController;
+let allJobs = [], runningJobs = [], jobNames = {};
+const realGet = Planck.getProperty.bind(Planck);
+Planck.getProperty = path => {
+  if (path === '/Jobs/AllJobs') return {translator: {entries: allJobs}};
+  if (path === '/Jobs/RunningJobs') return {translator: {entries: runningJobs}};
+  const m = /^\/Jobs\/(.+)\/Name$/.exec(path);
+  return m ? {translator: {string: jobNames[m[1]] || ''}} : realGet(path);
+};
+"""
+
+    def test_593_suspended_jobs_are_resumed_before_a_removal(self):
+        # Seen on the real Engine: with jobController.suspended the removal is taken and never run, nothing is logged, and the request
+        # ends unanswered with the old Stems in place.
+        self.js(self.JOBS + r"""
+jobController.suspended = true; allJobs = ['Job_1']; jobNames = {Job_1: 'Remove Stems'};
+const seen = [], remove = root.scStemQueue.removeStemsFromDrive.bind(root.scStemQueue);
+root.scStemQueue.removeStemsFromDrive = id => { seen.push(jobController.suspended); remove(id); };
+scMgrStart(recalc());
+assert.deepEqual(seen, [false]);                                 // resumed before the removal is asked for
+assert.equal(said.length, 1, said.join('\n'));
+assert.equal(said[0], 'EngineX stems jobs were suspended, resumed: suspended=true running=0 jobs=1(Remove Stems)');
+""")
+
+    def test_593_a_turn_off_under_way_and_a_running_controller_are_left_alone(self):
+        self.js(self.JOBS + r"""
+jobController.suspended = true; root.isQuitting = true;
+scMgrStart(recalc());
+assert.equal(jobController.suspended, true);                     // Engine is quitting: its jobs stay as it left them
+root.isQuitting = false; jobController.suspended = false; scReFlow = null; log.length = 0;
+scMgrStart(recalc());
+assert.deepEqual(said, []);
+assert.deepEqual(log, [['remove', '42']]);
+""")
+
+    def test_593_the_line_and_the_request_say_what_engine_was_doing(self):
+        body = timer_body(bp.SERVICES_MAIN)
+        self.js(self.JOBS + r"""
+scMgrStart(recalc());
+allJobs = ['Job_7', 'Job_8', 'Job_9', 'Job_10']; runningJobs = ['Job_8'];
+jobNames = {Job_7: 'Remove Stems', Job_8: 'Reading Playlists', Job_9: 'Reading Playlists', Job_10: '/media/STICK/Somebody - A Song.mp3'};
+const bridge = {get scReFlow() { return scReFlow; }, set scReFlow(v) { scReFlow = v; }, scReNotice, scMgrReport};
+(function() { const root = bridge; BODY })();
+const state = 'suspended=false running=1(Reading Playlists) jobs=4(Remove Stems, Reading Playlists x2, other)';
+assert.ok(said.some(x => x.startsWith('EngineX stems remove request=r1 removed=no reason=no_answer')), said.join('\n'));
+assert.ok(said.includes('EngineX stems engine: ' + state), said.join('\n'));
+assert.deepEqual(sent, [{id: 'r1', status: 'failed', reason: 'no_answer', detail: state}]);
 """.replace("BODY", body))
 
     def test_593_the_unit_says_that_engine_left_the_old_stems(self):
