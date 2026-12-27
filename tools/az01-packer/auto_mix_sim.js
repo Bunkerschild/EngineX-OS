@@ -66,8 +66,10 @@ function unit(source, opts) {
         switch (n) {
         case "Track/SampleRate": return {value: s ? rate : 0}
         case "Track/TrackLength": return {unnormalized: s ? s.len / 1000 * rate : 0}
-        case "Track/TrackPosition": return {unnormalized: (sim.stale ? sim.stale[d].pos : x.pos) / 1000 * rate}
+        // A song that has just been loaded: its place is still the last song's for a moment (recorded in the real Engine).
+        case "Track/TrackPosition": return {unnormalized: (sim.stale ? sim.stale[d].pos : x.lastUntil > sim.now ? Math.min(x.lastPos, s ? s.len : 0) : x.pos) / 1000 * rate}
         case "Track/SongLoaded": return {state: !!s && !none}
+        case "Track/SongAnalyzed": return {state: !!s && !(x.freshUntil > sim.now)}
         case "Track/SongLoading": return {state: !!x.coming}
         case "Track/TrackUri": return {string: x.name || ""}
         case "Track/TrackId": return {string: s ? String(s.id) : ""}
@@ -78,10 +80,10 @@ function unit(source, opts) {
             if (!v) sim.later.push([sim.now + 40, () => { x.plays = false }]); else x.plays = !!s // a stop takes a moment
             if (v && x.adrift) sim.beside.push(d)
             if (v && x.sync !== "Off") { const m = D.findIndex((y, i) => y && i !== d && y.master && y.plays); if (m > 0) x.speed = Math.max(0, Math.min(1, 0.5 + (bpm(m) / s.bpm - 1) * 50 / x.range)) } }}
-        case "OriginalBPM": return {unnormalized: s ? s.bpm : 0}
+        case "OriginalBPM": return {unnormalized: !s ? 0 : x.freshUntil > sim.now ? 120 : s.bpm}
         case "CurrentBPM": return {unnormalized: bpm(d)}
         case "BeatNumber": return {unnormalized: beatOf(d)}
-        case "SyncMode": return {string: x.sync}
+        case "SyncMode": return {string: sim.stale ? sim.stale[d].sync : x.sync}
         case "SpeedRange": return {get string() { return String(x.range) }, entries: RANGES.map(String), get index() { return RANGES.indexOf(x.range) },
             set index(i) { // as the real Engine: the tempo stays and the fader's value is said anew; a range the tempo does not fit into is not taken
                 const far = Math.abs(x.speed - 0.5) * 2 * x.range, r = RANGES[i] >= far - 1e-9 ? RANGES[i] : RANGES.find(e => e >= far - 1e-9), k = x.range / r
@@ -122,7 +124,9 @@ function unit(source, opts) {
             sim.log.push([sim.now, "press " + m[2] + " " + d])
             if (m[2] === "Track/NextTrack") sim.load(d, sim.advance(d), !!D[d].latch)
             if (m[2] === "RequestMaster") for (let i = 1; i <= 4; i++) D[i].master = i === d
-            if (m[2] === "Sync" && !o.syncDead) { const mode = sim.syncMode.string; sim.later.push([sim.now + 30, () => { D[d].sync = mode === "Tempo" ? "TempoSync" : "BeatOrBarSync" }]) }
+            if (m[2] === "Sync" && !o.syncDead) { const mode = sim.syncMode.string; sim.later.push([sim.now + 30, () => { const x = D[d], lead = D.findIndex((y, i) => y && i !== d && y.master && y.plays)
+                x.sync = mode === "Tempo" ? "TempoSync" : "BeatOrBarSync"
+                if (lead > 0 && x.song) x.speed = x.hand = Math.max(0, Math.min(1, 0.5 + (bpm(lead) / x.song.bpm - 1) * 50 / x.range)) }]) } // its tempo at once, and what the fader is said to stand at with it
             if (m[2] === "UnSync") { D[d].sync = "Off"; D[d].adrift = false }
             if (m[2] === "Unload") { D[d].latch = D[d].plays && !!D[d].song; D[d].song = null } // emptied while it plays: PLAY stays lit, and the next song starts by itself
         },
@@ -143,7 +147,7 @@ function unit(source, opts) {
                 } else {
                     const s = o.list.concat(o.others || []).find(x => String(x.id) === q.get("trackId"))
                     if (q.has("at")) sim.asked = (sim.asked || []).concat([[s && s.id, Number(q.get("at"))]])
-                    answer(!s || s.unknown || (s.knownAt && sim.now < s.knownAt) ? {known: false} : sim.plan(s, Number(q.get("bars")), q.has("at") ? Number(q.get("at")) : -1))
+                    answer(!s || s.unknown || s.fresh || (s.knownAt && sim.now < s.knownAt) ? {known: false} : sim.plan(s, Number(q.get("bars")), q.has("at") ? Number(q.get("at")) : -1))
                 }
             }}
         },
@@ -179,17 +183,28 @@ function unit(source, opts) {
                 else if (x.fade.kind === "in") { x.gain = x.fade.from + (1 - x.fade.from) * f(k); if (k >= 1) x.fade = null }
                 else { x.gain = x.fade.from * f(1 - k); if (t > x.fade.ms + x.fade.keep) x.fade = {kind: "free", at: sim.now, from: x.gain} }
             }
-            if (x.coming && sim.now >= x.loadingUntil) { x.song = x.coming; x.coming = null; x.pos = x.song.cue || 0; x.plays = !!x.playAfter; if (x.plays) { x.was = true; sim.starts.push([sim.now, d, x.song.id, x.latch ? "by itself" : "continue"]) } }
+            if (x.coming && sim.now >= x.loadingUntil) {
+                const s = x.song = x.coming
+                x.lastPos = x.lastEnd ? s.len : x.pos; x.lastUntil = sim.now + 30; x.lastEnd = false
+                x.coming = null; x.pos = s.cue || 0; x.freshUntil = s.fresh ? sim.now + s.fresh : 0
+                // Recorded in the real Engine every 5 ms: 50 ms after the analysis of a new song has ended it stands on its first beat, if it still stood at its beginning.
+                if (s.fresh) sim.later.push([sim.now + s.fresh + 50, () => { s.fresh = 0; if (x.song === s && !x.plays && x.pos === 0) x.pos = s.first }])
+                x.plays = !!x.playAfter
+                if (x.plays) { x.was = true; sim.starts.push([sim.now, d, s.id, x.latch ? "by itself" : "continue"]) }
+            }
             if (x.latch && x.plays && x.song && x.gain > 0.02) sim.blip = (sim.blip || 0) + ms // heard, and nobody has pressed PLAY
             if (x.plays && x.song) {
                 if (!x.was) sim.starts.push([sim.now, d, x.song.id, "mix"])
                 if (!(x.loop && !x.loopRuns)) x.pos += ms * (1 + pct(d) / 100)
-                if (x.pos >= x.song.len) { x.pos = x.song.len; x.plays = false; sim.log.push([sim.now, "end " + d]); if (sim.cont) sim.load(d, sim.advance(d), true) }
+                if (x.pos >= x.song.len) { x.pos = x.song.len; x.lastEnd = true; x.plays = false; sim.log.push([sim.now, "end " + d]); if (sim.cont) sim.load(d, sim.advance(d), true) }
             }
             x.was = x.plays
             // Engine tells the page of a PLAY, a stop and a load (its Connections), also while Auto Mix is off
             const told = x.plays + "|" + !!props(d, "Track/SongLoaded").state
-            if (told !== x.told) { x.told = told; if (root.scAmBeforeTold) root.scAmBeforeTold(d, sim.now) }
+            if (told !== x.told) {
+                x.told = told
+                if (root.scAmBeforeTold) { root.scAmBeforeTold(d, sim.now); if (props(d, "Track/SongLoaded").state) root.scAmBeforeTold(d, sim.now) } // of a load it tells more than once
+            }
         }
         const heard = [1, 2, 3, 4].filter(d => D[d].plays && D[d].gain > 0.02)
         if (heard.length > 1) sim.over += ms
@@ -208,7 +223,7 @@ function unit(source, opts) {
     }
     // The screen stands still for so long. When it goes on, its first look sees what stood there before: what has changed comes behind it.
     sim.stall = ms => {
-        sim.stale = D.map(x => x && {pos: x.pos, plays: x.plays})
+        sim.stale = D.map(x => x && {pos: x.pos, plays: x.plays, sync: x.sync})
         const held = sim.later.splice(0)
         sim.frozen = true; sim.run(ms); sim.frozen = false
         next = sim.now; sim.run(20); sim.stale = null; sim.later.push(...held)
