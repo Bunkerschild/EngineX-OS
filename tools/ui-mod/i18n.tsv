@@ -652,6 +652,8 @@ Auto Mix Length	自动混音长度	自動混音長度	Duración de Auto Mix
 Auto Mix Style	自动混音方式	自動混音方式	Estilo de Auto Mix
 Fade	淡入淡出	淡入淡出	Fundido
 EQ Light	轻量 EQ	輕量 EQ	EQ ligero
+Auto Mix Range	自动混音变速范围	自動混音變速範圍	Rango de Auto Mix
+As the Deck	同碟机	同碟機	Como el deck
 Auto Mix: raise the fader of Deck %1	自动混音：推高碟轨 %1 的推子	自動混音：推高碟軌 %1 的推桿	Auto Mix: sube el fader del Deck %1
 Auto Mix: move the crossfader toward Deck %1	自动混音：将交叉推子移向碟轨 %1	自動混音：將交叉推桿移向碟軌 %1	Auto Mix: mueve el crossfader hacia el Deck %1
 Back to Own BPM	恢复原 BPM	恢復原 BPM	Volver a su BPM

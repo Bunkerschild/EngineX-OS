@@ -9247,6 +9247,7 @@ SERVICES_MAIN = """
 			else if (key === "autoMix") scAutoMix = on
 			else if (key === "autoMixSync") scAutoMixSync = on
 			else if (key === "autoMixStyle") scAutoMixStyle = val === "eq" || val === "light" ? val : "fade"
+			else if (key === "autoMixRange") scAutoMixRange = val === "20" || val === "50" ? parseInt(val) : 0
 			else if (key === "autoMixBars") scAutoMixBars = [2, 4, 8, 16].indexOf(parseInt(val)) >= 0 ? parseInt(val) : 4
 			else if (key === "autoMixReturn") scAutoMixReturn = on
 			else if (key === "autoMixReturnBars") scAutoMixReturnBars = scAmBackBars(val)
@@ -9859,6 +9860,7 @@ SERVICES_MAIN = """
 		scAutoMixMod = !!v.autoMixMod
 		scAutoMixSync = v.autoMixSync !== false
 		scAutoMixStyle = v.autoMixStyle === "eq" || v.autoMixStyle === "light" ? v.autoMixStyle : "fade"
+		scAutoMixRange = v.autoMixRange === "20" || v.autoMixRange === "50" ? parseInt(v.autoMixRange) : 0
 		scAutoMixBars = [2, 4, 8, 16].indexOf(Number(v.autoMixBars)) >= 0 ? Number(v.autoMixBars) : 4
 		scAutoMixReturn = v.autoMixReturn !== false
 		scAutoMixReturnBars = scAmBackBars(v.autoMixReturnBars)
@@ -10158,7 +10160,7 @@ SERVICES_MAIN = """
 		root.scBeatJumpPads = false // off unless beat_jump_pads=1, on the four players too (they have physical Beat Jump buttons)
 		root.scDeckBarAction = "slip"
 		root.scTrackGain = "off"
-		root.scAutoMix = false; root.scAutoMixSync = true; root.scAutoMixBars = 4; root.scAutoMixReturn = true; root.scAutoMixReturnBars = 16; root.scAutoMixStyle = "fade"
+		root.scAutoMix = false; root.scAutoMixSync = true; root.scAutoMixBars = 4; root.scAutoMixReturn = true; root.scAutoMixReturnBars = 16; root.scAutoMixStyle = "fade"; root.scAutoMixRange = 0
 		root.scRollHideTriplets = false
 		root.scBeatFxHidden = []
 		root.scPadModeSlots = ["Default", "Default", "Default", "Default"]
@@ -10237,6 +10239,7 @@ SERVICES_MAIN = """
 			else if (key === "auto_mix") root.scAutoMix = val === "1"
 			else if (key === "auto_mix_sync") root.scAutoMixSync = val !== "0"
 			else if (key === "auto_mix_style") root.scAutoMixStyle = val === "eq" || val === "light" ? val : "fade"
+			else if (key === "auto_mix_range") root.scAutoMixRange = val === "20" || val === "50" ? parseInt(val) : 0
 			else if (key === "auto_mix_bars") root.scAutoMixBars = ["2", "4", "8", "16"].indexOf(val) >= 0 ? parseInt(val) : 4
 			else if (key === "auto_mix_return") root.scAutoMixReturn = val !== "0"
 			else if (key === "auto_mix_return_bars") root.scAutoMixReturnBars = root.scAmBackBars(val)
@@ -16107,6 +16110,14 @@ AUTO_MIX_ENTRIES = """
 			values: ["Fade", "EQ Light", "EQ"]
 			currentValue: values[Math.max(0, ids.indexOf(root.scAutoMixStyle))]
 			onSelected: function(index) { root.scCall("autoMixStyle=" + ids[index]) }
+		},
+		EntryBase.ListEntry {
+			text: "Auto Mix Range"
+			visible: root.scContinueMode === 2 && root.scAutoMixSync
+			readonly property var ids: ["deck", "20", "50"]
+			values: ["As the Deck", "±20 %", "±50 %"]
+			currentValue: values[Math.max(0, ids.indexOf(String(root.scAutoMixRange || "deck")))]
+			onSelected: function(index) { root.scCall("autoMixRange=" + ids[index]) }
 		},
 		EntryBase.ListEntry {
 			text: "Back to Own BPM"

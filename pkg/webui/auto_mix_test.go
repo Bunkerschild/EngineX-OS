@@ -66,7 +66,15 @@ func TestAutoMixSettings_578(t *testing.T) {
 			t.Errorf("%s: %d, file changed %v", bad, code, conf() != before)
 		}
 	}
-	if code, _ := uiPost(t, srv.URL, "autoMix=0&autoMixSync=1&autoMixBars=4&autoMixReturn=1&autoMixReturnBars=16&autoMixStyle=fade"); code != 200 || strings.Contains(conf(), "auto_mix") {
+	if code, v := uiPost(t, srv.URL, "autoMixRange=50"); code != 200 || v.AutoMixRange != "50" || !strings.Contains(conf(), "\nauto_mix_range=50\n") {
+		t.Errorf("the range: %d %+v", code, v)
+	}
+	for _, bad := range []string{"autoMixRange=", "autoMixRange=8", "autoMixRange=100", "autoMixRange=Deck"} {
+		if code, _ := uiPost(t, srv.URL, bad); code != 400 {
+			t.Errorf("%s: %d", bad, code)
+		}
+	}
+	if code, _ := uiPost(t, srv.URL, "autoMix=0&autoMixSync=1&autoMixBars=4&autoMixReturn=1&autoMixReturnBars=16&autoMixStyle=fade&autoMixRange=deck"); code != 200 || strings.Contains(conf(), "auto_mix") {
 		t.Fatalf("taken back: %q", conf())
 	}
 	var v uiSettings
@@ -137,6 +145,13 @@ func TestAutoMixCopy_578(t *testing.T) {
 	on.AutoMixBars, on.AutoMixReturn, on.AutoMixReturnBars, on.AutoMixStyle = "16", true, "auto", "eq"
 	if got, _, err = copyUIMerge(v, copyUIForOthers(on), "SC6000"); err != nil || got.AutoMixBars != "16" || !got.AutoMixReturn || got.AutoMixReturnBars != "auto" || got.AutoMixStyle != "eq" {
 		t.Fatalf("the new choices: %v %+v", err, got)
+	}
+	on.AutoMixRange = "50"
+	if got, _, err = copyUIMerge(v, copyUIForOthers(on), "SC6000"); err != nil || got.AutoMixRange != "50" {
+		t.Fatalf("the range: %v %+v", err, got)
+	}
+	if got, _, err = copyUIMerge(got, copyUIForOthers(v), "SC6000"); err != nil || got.AutoMixRange != "deck" {
+		t.Fatalf("a copy without the range: %v %+v", err, got)
 	}
 	if _, _, err := copyUIMerge(v, map[string]json.RawMessage{"autoMixBars": json.RawMessage(`"32"`)}, "SC6000"); err == nil {
 		t.Error("a length that is not offered is accepted")
@@ -439,18 +454,18 @@ func TestConsoleAutoMix_578(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`id="autoMix"`, `id="autoMixSync"`, `id="autoMixBars"`, `id="autoMixReturn"`, `id="autoMixStyle"`} {
+	for _, want := range []string{`id="autoMix"`, `id="autoMixSync"`, `id="autoMixBars"`, `id="autoMixReturn"`, `id="autoMixStyle"`, `id="autoMixRange"`} {
 		if strings.Count(string(page), want) != 1 {
 			t.Errorf("%s: %d times in the page", want, strings.Count(string(page), want))
 		}
 	}
-	for _, key := range []string{"autoMix", "autoMixHint", "autoMixSync", "autoMixBars", "autoMixReturn", "autoMixBackAuto", "autoMixBack2", "autoMixStyle", "autoMixStyleHint", "autoMixFade", "autoMixBack4", "autoMixBack8", "autoMixBack16", "autoMixMod"} {
+	for _, key := range []string{"autoMix", "autoMixHint", "autoMixSync", "autoMixBars", "autoMixReturn", "autoMixBackAuto", "autoMixBack2", "autoMixStyle", "autoMixStyleHint", "autoMixFade", "autoMixRange", "autoMixRangeHint", "autoMixRangeDeck", "autoMixBack4", "autoMixBack8", "autoMixBack16", "autoMixMod"} {
 		if !regexp.MustCompile(`(?m)^` + key + `:\['(?:[^'\\]|\\.)+','(?:[^'\\]|\\.)+','(?:[^'\\]|\\.)+','(?:[^'\\]|\\.)+'\],$`).Match(page) {
 			t.Errorf("%s is not there in four languages", key)
 		}
 	}
 	// A hidden row that is nobody's kid is named under "This unit does not have": the three below the first one are not missing, they only stand under it.
-	if !strings.Contains(string(page), `['sync','bars','style','back'].includes(r.dataset.automix))r.classList.add('kid')`) || strings.Count(string(page), "data-automix=\"") != 5 {
+	if !strings.Contains(string(page), `['sync','bars','style','range','back'].includes(r.dataset.automix))r.classList.add('kid')`) || strings.Count(string(page), "data-automix=\"") != 6 {
 		t.Error("a row of Auto Mix would be named as missing")
 	}
 	node, err := exec.LookPath("node")
@@ -461,19 +476,20 @@ func TestConsoleAutoMix_578(t *testing.T) {
 	if block == nil {
 		t.Fatal("no block for it in the page")
 	}
-	script := `const v=JSON.parse(process.argv[1]),off=JSON.parse(process.argv[2]),set={},rows=['main','sync','bars','style','back'].map(k=>({dataset:{automix:k},hidden:false}));
+	script := `const v=JSON.parse(process.argv[1]),off=JSON.parse(process.argv[2]),set={},rows=['main','sync','bars','style','range','back'].map(k=>({dataset:{automix:k},hidden:false}));
 const sub={dataset:{}},box={},t=k=>k,$=()=>box,document={querySelectorAll:s=>s==='[data-automix]'?rows:[],querySelector:s=>s==='[data-automix=main] .sub'?sub:null},setVal=(k,x)=>set[k]=x;
 ` + string(block) + `
 process.stdout.write(rows.filter(r=>!r.hidden).map(r=>r.dataset.automix).join(' ')+' | '+JSON.stringify(set)+(sub.textContent==='autoMixMod'&&box.disabled?' the Mod is on':''))`
 	for _, c := range []struct{ v, off, want string }{
-		{`{"autoMix":false,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true}`, `[]`, `main | {"autoMix":"0","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":"16"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true,"autoMixReturnBars":"8"}`, `[]`, `main sync bars style back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":"8"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"8","autoMixReturn":false,"autoMixReturnBars":"8"}`, `[]`, `main sync bars style back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"8","autoMixStyle":"fade","autoMixReturn":"0"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"16","autoMixReturn":true,"autoMixReturnBars":"auto"}`, `[]`, `main sync bars style back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"16","autoMixStyle":"fade","autoMixReturn":"auto"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixReturn":true,"autoMixStyle":"eq"}`, `[]`, `main sync bars style back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"eq","autoMixReturn":"16"}`},
-		{`{"autoMix":true,"autoMixSync":false,"autoMixBars":"2","autoMixReturn":true}`, `[]`, `main sync bars | {"autoMix":"1","autoMixSync":"0","autoMixBars":"2","autoMixStyle":"fade","autoMixReturn":"16"}`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true,"autoMixMod":true}`, `[]`, `main | {"autoMix":"0","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":"16"} the Mod is on`},
-		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true}`, `["stems"]`, ` | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":"16"}`},
+		{`{"autoMix":false,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true}`, `[]`, `main | {"autoMix":"0","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"16"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true,"autoMixReturnBars":"8"}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"8"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"8","autoMixReturn":false,"autoMixReturnBars":"8"}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"8","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"0"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"16","autoMixReturn":true,"autoMixReturnBars":"auto"}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"16","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"auto"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixReturn":true,"autoMixStyle":"eq"}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"eq","autoMixRange":"deck","autoMixReturn":"16"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"light","autoMixRange":"50","autoMixReturn":true}`, `[]`, `main sync bars style range back | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"light","autoMixRange":"50","autoMixReturn":"16"}`},
+		{`{"autoMix":true,"autoMixSync":false,"autoMixBars":"2","autoMixReturn":true}`, `[]`, `main sync bars | {"autoMix":"1","autoMixSync":"0","autoMixBars":"2","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"16"}`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true,"autoMixMod":true}`, `[]`, `main | {"autoMix":"0","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"16"} the Mod is on`},
+		{`{"autoMix":true,"autoMixSync":true,"autoMixBars":"4","autoMixStyle":"fade","autoMixReturn":true}`, `["stems"]`, ` | {"autoMix":"1","autoMixSync":"1","autoMixBars":"4","autoMixStyle":"fade","autoMixRange":"deck","autoMixReturn":"16"}`},
 	} {
 		if out, err := exec.Command(node, "-e", script, c.v, c.off).CombinedOutput(); err != nil || string(out) != c.want {
 			t.Errorf("%s %s:\n got %s (%v)\nwant %s", c.v, c.off, out, err, c.want)

@@ -35,6 +35,8 @@ var (
 	// goes on with its 16.
 	uiAutoMixReturnBars = []string{"auto", "2", "4", "8", "16"}
 	uiAutoMixStyles     = []string{"fade", "light", "eq"} // "eq", "light": for two songs on the same beat, the hook's shelves (tools/ui-mod/auto_mix_eq.h)
+	// Auto Mix Range (#590): "deck", as wide as the pitch range of the deck that comes in; "20", "50": that deck gets so wide a range for the mix.
+	uiAutoMixRanges = []string{"deck", "20", "50"}
 )
 
 // autoMixText is its part of settings.conf: only what differs from the defaults (off; in time, 4 bars, back to the song's own BPM over 16, fade).
@@ -58,6 +60,9 @@ func (v uiSettings) autoMixText() string {
 	if v.AutoMixStyle != "fade" && slices.Contains(uiAutoMixStyles, v.AutoMixStyle) {
 		text += "auto_mix_style=" + v.AutoMixStyle + "\n"
 	}
+	if v.AutoMixRange != "deck" && slices.Contains(uiAutoMixRanges, v.AutoMixRange) {
+		text += "auto_mix_range=" + v.AutoMixRange + "\n"
+	}
 	return text
 }
 
@@ -75,6 +80,10 @@ func (v *uiSettings) loadAutoMix(key, val string) {
 	case key == "auto_mix_style":
 		if slices.Contains(uiAutoMixStyles, val) {
 			v.AutoMixStyle = val
+		}
+	case key == "auto_mix_range":
+		if slices.Contains(uiAutoMixRanges, val) {
+			v.AutoMixRange = val
 		}
 	case val != "0" && val != "1":
 	case key == "auto_mix":
@@ -104,6 +113,11 @@ func (v *uiSettings) updateAutoMix(q url.Values) error {
 	}
 	if q.Has("autoMixReturnBars") {
 		if next.AutoMixReturnBars = q.Get("autoMixReturnBars"); !slices.Contains(uiAutoMixReturnBars, next.AutoMixReturnBars) {
+			return errors.New("invalid setting")
+		}
+	}
+	if q.Has("autoMixRange") {
+		if next.AutoMixRange = q.Get("autoMixRange"); !slices.Contains(uiAutoMixRanges, next.AutoMixRange) {
 			return errors.New("invalid setting")
 		}
 	}

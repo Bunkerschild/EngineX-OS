@@ -323,6 +323,64 @@ u.deck[2].plays = true; u.run(30000); u.deck[2].plays = false; u.run(500); u.dec
 u.until(s => s.starts.some(x => x[3] === "mix")); assert.deepEqual(u.starts.filter(x => x[3] === "mix")[0].slice(1), [2, 50, "mix"]); assert.equal(u.said("press Track/NextTrack").length, 0)
 """)
 
+    # #590 and #578: 100 and 126 BPM never came in on the beat within 8 %. Auto Mix Range gives the deck that comes in a wider one for the mix.
+    FAR = """const list = [song(1, 100, 80000), song(2, 126, 120000), song(3, 122, 90000)]
+const go = (range, more, opts) => { const u = make(Object.assign({decks: 2, list}, opts)); u.root.scAutoMixRange = range; if (more) more(u); u.begin(1, 0); return u }
+const bpm = u => u.bpm(2), jumps = (u, ms) => { let was = bpm(u), most = 0; u.run(ms, s => { if (s.deck[2].plays && was > 0) most = Math.max(most, Math.abs(bpm(s) - was)); was = bpm(s) }); return most }
+"""
+
+    def test_auto_mix_range_brings_in_what_the_decks_own_range_does_not_reach(self):
+        self.sim(self.FAR + """
+// As the Deck: as it was, a plain fade
+let u = go(0); u.until(s => s.starts.length === 1); assert.ok(u.fades.filter(f => f[2] === "in").every(f => f[4] && f[5] === "range")); assert.equal(u.deck[2].range, 8)
+// ±20 % is not enough for these two either: 100 is 20.6 % under 126
+u = go(20); u.until(s => s.starts.length === 1); assert.ok(u.fades.filter(f => f[2] === "in").every(f => f[4])); assert.equal(u.deck[2].range, 8)
+// ±50 %: on the beat, at the old song's tempo; the way back without a jump, and the deck has its own range again at its end
+u = go(50); u.until(s => s.starts.length === 1); assert.ok(u.fades.filter(f => f[2] === "in").every(f => !f[4])); assert.equal(u.deck[2].range, 50)
+assert.ok(Math.abs(bpm(u) - 100) < 0.2, "" + bpm(u))
+u.until(s => !s.root.scAm.glide && s.root.scAm.phase === "wait" && s.deck[2].speed === 0.5); u.run(1000)
+assert.equal(u.deck[2].range, 8); assert.ok(Math.abs(bpm(u) - 126) < 0.01); assert.equal(u.deck[2].hand, 0.5)
+assert.deepEqual(u.ranges.map(r => r[2]), [50, 8])
+u = go(50); u.until(s => s.starts.length === 1); assert.ok(jumps(u, 50000) < 0.5, "a jump"); assert.equal(u.deck[2].range, 8)
+// two tempos within the deck's own range: its range is not touched
+u = make({decks: 2, list: [song(1, 120, 80000), song(2, 124, 75000)]}); u.root.scAutoMixRange = 50; u.begin(1, 0); u.until(s => s.starts.length === 1)
+assert.equal(u.ranges, undefined)
+// 20 is enough for 120 and 132
+u = make({decks: 2, list: [song(1, 120, 80000), song(2, 132, 75000)]}); u.root.scAutoMixRange = 20; u.begin(1, 0); u.until(s => s.starts.length === 1)
+assert.equal(u.deck[2].range, 20); assert.ok(u.fades.filter(f => f[2] === "in").every(f => !f[4]))
+""")
+
+    def test_the_djs_own_range_is_back_whatever_happens(self):
+        self.sim(self.FAR + """
+// the DJ's pitch fader is not in its middle on the deck that comes in: 3 % up, and there again when its song is over
+const up = u => { u.deck[2].speed = u.deck[2].hand = 0.5 + 3 / 16 }
+let u = go(50, up); u.until(s => s.root.scAm.phase === "mix"); assert.equal(u.deck[2].range, 50)
+// Back to Own BPM off: as wide as needed until the song is over, then the DJ's range and their 3 %
+u = go(50, u => { up(u); u.root.scAutoMixReturn = false }); u.until(s => s.starts.length === 1); u.run(30000)
+assert.equal(u.deck[2].range, 50); assert.ok(Math.abs(bpm(u) - 100) < 0.2)
+u.deck[2].plays = false; u.run(500); u.deck[2].song = null; u.run(2000)
+assert.equal(u.deck[2].range, 8); assert.ok(Math.abs(u.deck[2].speed - (0.5 + 3 / 16)) < 1e-6, "" + u.deck[2].speed)
+// taken over in the middle: far outside their range it stays until the song is over
+u = go(50); u.until(s => s.root.scAm.phase === "mix"); u.run(2000); u.deck[2].touch = true; u.run(2000); assert.equal(u.root.scAm.phase, "wait")
+assert.equal(u.deck[2].range, 50); assert.ok(Math.abs(bpm(u) - 100) < 0.2, "no jump")
+u.deck[2].plays = false; u.run(500); u.deck[2].song = null; u.run(2000); assert.equal(u.deck[2].range, 8); assert.equal(u.deck[2].speed, 0.5)
+// taken over, and the tempo is within their range: at once, and the tempo stays
+u = make({decks: 2, list: [song(1, 115, 80000), song(2, 126, 75000)]}); u.root.scAutoMixRange = 20; u.begin(1, 0); u.until(s => s.root.scAm.phase === "mix")
+assert.equal(u.deck[2].range, 20); u.deck[2].speed = u.deck[2].hand = 0.5 - 7 / 40; u.run(1000); assert.equal(u.deck[2].range, 8)
+assert.ok(Math.abs(bpm(u) - 126 * 0.93) < 0.01)
+// the DJ sets a range themselves: it is theirs
+u = go(50); u.until(s => s.root.scAm.phase === "mix"); u.run(500); u.deck[2].range = 100; u.deck[2].speed = 0.5 + (u.deck[2].speed - 0.5) / 2
+u.until(s => s.starts.length === 1); u.run(60000); assert.equal(u.deck[2].range, 100)
+// Auto Mix switched off while the tempo is on its way back
+u = go(50); u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(3000); u.root.scAutoMixOn = false; u.root.scAmSwitched(); u.run(1000)
+assert.equal(u.deck[2].range, 50, "the tempo is still far out"); u.deck[2].plays = false; u.run(500); u.deck[2].song = null; u.run(2000); assert.equal(u.deck[2].range, 8)
+// the unit is switched off: Engine writes its settings down with the DJ's range
+u = go(50); u.until(s => s.root.scAm.phase === "mix"); u.root.scAmRangesNow(); assert.ok(u.deck[2].range <= 50); u.deck[2].plays = false
+// emptied during the way back
+u = go(50); u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(3000); u.deck[2].plays = false; u.run(300); u.deck[2].song = null; u.run(2000)
+assert.equal(u.deck[2].range, 8); assert.equal(u.deck[2].speed, 0.5)
+""")
+
     def test_a_song_played_before_auto_mix_was_chosen_is_over(self):
         # #590, a unit with two decks: "it works, but no automatic sync is applied", and it worked once the free deck was empty before Auto Mix was chosen.
         self.sim(self.LIST + """

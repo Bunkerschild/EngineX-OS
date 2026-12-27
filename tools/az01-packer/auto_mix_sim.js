@@ -30,13 +30,14 @@ function unit(source, opts) {
     const o = Object.assign({board: "JP24", decks: 4, list: [], range: 8, hook: true, syncJump: 0.03, loadMs: 1500, player: false}, opts)
     const sim = {now: 1e6, log: [], fades: [], cont: true, row: -1, mixer: {}, requests: []}
     const deck = () => ({song: null, plays: false, pos: 0, speed: 0.5, hand: 0.5, sync: "Off", master: false, loadingUntil: 0, coming: null, touch: false, key: false, loop: false,
-        line: false, stems: true, gain: 1, fade: null, pressed: 0})
+        line: false, stems: true, gain: 1, fade: null, pressed: 0, range: o.range})
     sim.later = []
     sim.deck = [null, deck(), deck(), deck(), deck()]
     const D = sim.deck
     sim.touchMixer = (ch, name, v) => { sim.mixer[ch + name] = v }
     const mix = (ch, name) => sim.mixer[ch + name] === undefined ? 0.5 : sim.mixer[ch + name]
-    const pct = d => (D[d].speed - 0.5) * 2 * o.range
+    const pct = d => (D[d].speed - 0.5) * 2 * D[d].range
+    const RANGES = [4, 8, 10, 20, 50, 100]
     const bpm = d => D[d].song ? D[d].song.bpm * (1 + pct(d) / 100) : 0
     const uri = s => s ? "streaming://x?databaseUuid=u-1&trackId=" + s.id : ""
     const onDeck = s => D.some(x => x && (x.song === s || x.coming === s))
@@ -76,12 +77,16 @@ function unit(source, opts) {
         case "Play": return {get state() { return x.plays }, set state(v) { sim.log.push([sim.now, (v ? "play " : "stop ") + d]); if (s && !v) x.latch = false
             if (!v) sim.later.push([sim.now + 40, () => { x.plays = false }]); else x.plays = !!s // a stop takes a moment
             if (v && x.adrift) sim.beside.push(d)
-            if (v && x.sync !== "Off") { const m = D.findIndex((y, i) => y && i !== d && y.master && y.plays); if (m > 0) x.speed = Math.max(0, Math.min(1, 0.5 + (bpm(m) / s.bpm - 1) * 50 / o.range)) } }}
+            if (v && x.sync !== "Off") { const m = D.findIndex((y, i) => y && i !== d && y.master && y.plays); if (m > 0) x.speed = Math.max(0, Math.min(1, 0.5 + (bpm(m) / s.bpm - 1) * 50 / x.range)) } }}
         case "OriginalBPM": return {unnormalized: s ? s.bpm : 0}
         case "CurrentBPM": return {unnormalized: bpm(d)}
         case "BeatNumber": return {unnormalized: beatOf(d)}
         case "SyncMode": return {string: x.sync}
-        case "SpeedRange": return {string: String(o.range)}
+        case "SpeedRange": return {get string() { return String(x.range) }, entries: RANGES.map(String), get index() { return RANGES.indexOf(x.range) },
+            set index(i) { // as the real Engine: the tempo stays and the fader's value is said anew; a range the tempo does not fit into is not taken
+                const far = Math.abs(x.speed - 0.5) * 2 * x.range, r = RANGES[i] >= far - 1e-9 ? RANGES[i] : RANGES.find(e => e >= far - 1e-9), k = x.range / r
+                if (x.song) { x.speed = 0.5 + (x.speed - 0.5) * k; x.hand = 0.5 + (x.hand - 0.5) * k } // an empty deck keeps the value's number as it is
+                x.range = r; sim.ranges = (sim.ranges || []).concat([[sim.now, d, r]]) }}
         case "DeckIsMaster": return {state: x.master}
         case "Speed": return {get value() { return x.speed }, set value(v) { x.speed = x.hand = v; sim.speeds = sim.speeds || []; sim.speeds.push([sim.now, d, v]) }, get softValue() { return x.hand }}
         case "ExternalScratchWheelTouch": return {state: x.touch}
