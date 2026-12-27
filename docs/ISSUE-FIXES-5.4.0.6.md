@@ -61,6 +61,8 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#593: a Stems removal that does not count says why (reason on the request, `detail`, one line in each log) instead of "the deck did not answer"; why the reporter's removal does not count is not known** | `pkg/webui/stems_manager.go` (`stemsVerifyProblem`, `stemsNoteCheck`), `tools/ui-mod/build_packs.py` (`scMgrVerify`, `scReTimeout`, `scMgrReport`), `pkg/webui/index.html`, `tools/ui-mod/i18n.tsv` | 1422 | e853a984d | a PRIME 4+ with an SD card library and an internal drive |
 | **#593: a second try within a minute of a failed Recalculate or Delete asks again whether the files are gone** | `tools/ui-mod/build_packs.py` (`scMgrCheckRemoved`) | 1423 | 2017a068b | found on the bench; not the reporter's five tries (155 s or more apart) |
 | **#505, #591: the import page's drive menu stood on `NAS` although a drive was plugged in** | `pkg/webui/index.html` (`renderDrives`) | 1424 | 44e37f5a4 | - |
+| **#589: Mic FX (reverb, echo on the beat) on the three Mixstreams** | `tools/ui-mod/engine_ui_hook.c` (`mic_fx_site`, `mic_fx_process`), `tools/ui-mod/build_packs.py` (`scHasMicFx`), `pkg/webui/ui_settings.go` (`MicFX`) | 1425 | 2643f88f5 | a real Mixstream Pro Go (the reporter's): by ear, and that the microphone is where Engine reads it |
+| **#589: no second effect where the mixer has no second microphone** | `tools/ui-mod/engine_ui_hook.c` (`mic_fx_process`) | 1426 | 6c764fc10 | - |
 
 ## 1b. Deferred to the next update
 
