@@ -1,0 +1,163 @@
+#ifndef SC_STEMS_CARRY_H
+#define SC_STEMS_CARRY_H
+
+/* #470: what the DJ prepared on a streamed song comes to its copy with Stems.
+ *
+ * The copy is a row of its own, empty until Engine analyses it. Right before a deck loads it, stream-sync leaves in
+ * sc_stems_carry_dir the statements that fill that row (pkg/webui/stems_carry.go), under a name the row's path gives.
+ * When Engine reads the row, they run here, on Engine's own connection, "@ID" being the row. Each statement holds in its
+ * WHERE what stream-sync read, so a row the DJ has touched since is left alone. A row that was filled is noted in
+ * sc_stems_carried_dir: it is not filled again. */
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include "rekordbox_analysis.h" /* struct sc_rbx_sqlite */
+
+/* Variables for the tests. */
+static const char *sc_stems_carry_dir = "/run/enginex/stems-carry";
+static const char *sc_stems_carried_dir = "/data/enginex/state/stems-carried";
+static const long sc_stems_carry_ttl = 600; /* seconds: a load that never came */
+
+/* Whether any statement waits: the only thing done at a read while none does. "any" older than the statements may be is removed,
+ * so a load that never came does not cost a query at every read from then on. */
+static int sc_stems_carry_waits(void) {
+    char any[256];
+    struct stat st;
+    snprintf(any, sizeof any, "%s/any", sc_stems_carry_dir);
+    if (stat(any, &st)) return 0;
+    if (time(NULL) - st.st_mtime <= sc_stems_carry_ttl) return 1;
+    unlink(any);
+    return 0;
+}
+
+/* The name a row's path gives: FNV-1a of its last two parts, "<song>/<file>". */
+static void sc_stems_carry_key(const char *path, char out[17]) {
+    const char *p = path + strlen(path);
+    for (int slashes = 0; p > path && (p[-1] != '/' || ++slashes < 2);) p--;
+    uint64_t h = 14695981039346656037ULL;
+    for (; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ULL;
+    snprintf(out, 17, "%016llx", (unsigned long long)h);
+}
+
+struct sc_stems_carry_row {
+    char path[1024], uuid[64];
+    long long changes[2];
+    int rows;
+};
+
+static int sc_stems_carry_path(void *arg, int n, char **v, char **names) {
+    struct sc_stems_carry_row *row = arg;
+    (void)names;
+    if (n == 2 && v[0] && strlen(v[0]) < sizeof row->path) {
+        snprintf(row->path, sizeof row->path, "%s", v[0]);
+        snprintf(row->uuid, sizeof row->uuid, "%s", v[1] ? v[1] : "");
+        row->rows = 1;
+    }
+    return 0;
+}
+
+/* total_changes() before and after. */
+static int sc_stems_carry_count(void *arg, int n, char **v, char **names) {
+    struct sc_stems_carry_row *row = arg;
+    (void)names;
+    if (n == 1 && v[0] && row->rows < 2) row->changes[row->rows++] = atoll(v[0]);
+    return 0;
+}
+
+/* The statements in file with the row's number for every "@ID", between the two counts; NULL when there is no such file. */
+static char *sc_stems_carry_sql(const char *file, long long track) {
+    static const char head[] = "SAVEPOINT sc_stems_carry; SELECT total_changes();\n";
+    static const char tail[] = "SELECT total_changes(); RELEASE sc_stems_carry";
+    char *raw = NULL, *sql = NULL;
+    struct stat st;
+    int fd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return NULL;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size < (4 << 20) &&
+        time(NULL) - st.st_mtime <= sc_stems_carry_ttl && (raw = malloc((size_t)st.st_size + 1)) &&
+        read(fd, raw, (size_t)st.st_size) == (ssize_t)st.st_size) {
+        raw[st.st_size] = 0;
+        char number[24];
+        const size_t digits = (size_t)snprintf(number, sizeof number, "%lld", track);
+        size_t marks = 0;
+        for (const char *p = raw; (p = strstr(p, "@ID")); p += 3) marks++;
+        sql = malloc(sizeof head + sizeof tail + (size_t)st.st_size + marks * digits);
+        if (sql) {
+            char *out = sql + sprintf(sql, "%s", head);
+            const char *from = raw, *mark;
+            while ((mark = strstr(from, "@ID"))) {
+                memcpy(out, from, (size_t)(mark - from));
+                out += mark - from;
+                memcpy(out, number, digits);
+                out += digits;
+                from = mark + 3;
+            }
+            out += sprintf(out, "%s", from);
+            sprintf(out, "%s", tail);
+        }
+    }
+    free(raw);
+    close(fd);
+    return sql;
+}
+
+/* Removes "any" when nothing else is left. */
+static void sc_stems_carry_tidy(void) {
+    DIR *dir = opendir(sc_stems_carry_dir);
+    if (!dir) return;
+    int left = 0;
+    for (const struct dirent *e; !left && (e = readdir(dir));) left = e->d_name[0] != '.' && strcmp(e->d_name, "any");
+    closedir(dir);
+    if (!left) {
+        char any[256];
+        snprintf(any, sizeof any, "%s/any", sc_stems_carry_dir);
+        unlink(any);
+    }
+}
+
+/* Before Engine reads row track on db. Returns what was done, NULL when this row has nothing waiting. */
+static const char *sc_stems_carry_fill(const struct sc_rbx_sqlite *q, void *db, long long track) {
+    if (track <= 0 || !sc_stems_carry_waits()) return NULL;
+    struct sc_stems_carry_row row = {.rows = 0};
+    char query[128], key[17], file[256];
+    snprintf(query, sizeof query, "SELECT coalesce(path,''), (SELECT uuid FROM Information) FROM Track WHERE id=%lld", track);
+    if (q->exec(db, query, sc_stems_carry_path, &row, NULL) || !row.rows) return NULL;
+    sc_stems_carry_key(row.path, key);
+    snprintf(file, sizeof file, "%s/%s", sc_stems_carry_dir, key);
+    char *sql = sc_stems_carry_sql(file, track);
+    if (!sql) return NULL;
+    int rc;
+    /* Another connection of Engine's may be writing: wait a moment, as the other fills do. */
+    for (int tries = 0;; tries++) {
+        row.rows = 0;
+        rc = q->exec(db, sql, sc_stems_carry_count, &row, NULL);
+        if (!rc) break;
+        q->exec(db, "ROLLBACK TO sc_stems_carry; RELEASE sc_stems_carry", NULL, NULL, NULL);
+        if ((rc & 0xff) != 5 /* SQLITE_BUSY */ || tries >= 40) break;
+        const struct timespec pause = {0, 5 * 1000 * 1000};
+        nanosleep(&pause, NULL);
+    }
+    free(sql);
+    if (rc) return "failed";
+    if (row.rows != 2 || row.changes[1] == row.changes[0]) return "left alone (the row has changed)";
+    mkdir(sc_stems_carried_dir, 0755);
+    char note[256], text[96];
+    snprintf(note, sizeof note, "%s/%s", sc_stems_carried_dir, key);
+    const int n = snprintf(text, sizeof text, "%s %lld\n", row.uuid, track);
+    const int fd = open(note, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (fd >= 0) {
+        if (write(fd, text, (size_t)n) != n) unlink(note);
+        close(fd);
+    }
+    unlink(file);
+    sc_stems_carry_tidy();
+    return "filled";
+}
+
+#endif
