@@ -76,6 +76,9 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#578: a deck emptied or reloaded on its way back keeps no in-between tempo (since r8)** | `tools/ui-mod/auto_mix.qml` (`scAmWaysLeft`, `scAmWayBack`) | 1440 | 5e87d52cd | found by the real-Engine cases `back` after `tempo`; the base does the same |
 | **#595: Sync Guard Tolerance let half and double time pairs through, which Engine plays at +100 % or -50 %** | `tools/ui-mod/build_packs.py` (`scSyncGuardBlocks`, `scMainSyncGuardBlocks`, `scSyncGuardBlocksLoad`) | 1441 | 90fa7462b | found by @djkavika (PRIME GO); official and ours measured side by side on JP11 and JP21 |
 | **#470: a streamed song keeps its hot cues, cue point, loops and grid when it is loaded with its Stems** | `pkg/webui/stems_carry.go`, `stems_carry_sound.go`, `stems_lists.go`; `tools/ui-mod/stems_carry.h`, `engine_ui_hook.c` | 1442 | f4d34fa27, 6e8c89e88, cee3bcd38 | the reporter's PRIME GO+ with real TIDAL |
+| **#578: the song that is ready on a free deck is the next one, from where the DJ left it** | `tools/ui-mod/auto_mix.qml` (`scAmTheirs`, `scAmPrepared`), `pkg/webui/auto_mix.go` (`planFrom`) | 1443 | 7233ba045 | maintainer's decision 2026-12-27 |
+| **#578: Auto Mix Style `EQ Light`** | `tools/ui-mod/auto_mix_eq.h` (`sc_am_bass_of`), `tools/ui-mod/auto_mix.h`, `pkg/webui/auto_mix.go` | 1444 | ea9335b4a | maintainer's decision 2026-12-27 |
+| **#590, #578: Auto Mix Range** | `tools/ui-mod/auto_mix.qml` (`scAmWiden`, `scAmRangesBack`), `pkg/webui/auto_mix.go`, `tools/ui-mod/build_packs.py` | 1445 | bbd9a54d4 | maintainer's decision 2026-12-27 |
 
 ## 1b. Deferred to the next update
 
