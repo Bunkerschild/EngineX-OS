@@ -29696,23 +29696,26 @@ scParseSettingsConf("sync_guard_pct=10\\n");
 assert.equal(scSyncGuardBlocks("/Engine/Deck1/"), true);
 assert.equal(scMainSyncGuardBlocks("/Engine/Deck1/"), true);
 
-// 11. Half/double-tempo ratios [1, 0.5, 2, 0.25, 4] (Smart Sync parity)
+// 11. #595: Engine's SYNC plays a song at the master's own tempo, never at half or double of it (measured in the real Engine),
+// so a half or double match is as far apart as any other: it would run at +100 % or -50 %.
 props["/Engine/Deck2/DeckIsMaster"].state = false;
-props["/Engine/Deck1/CurrentBPM"].unnormalized = 70;
-props["/Engine/Master/MasterTempo"].unnormalized = 140;
-scParseSettingsConf("sync_guard_pct=10\\n");
-assert.equal(scSyncGuardBlocks("/Engine/Deck1/"), false, "70 vs 140 BPM (2x) must not be blocked at 10%");
-assert.equal(scMainSyncGuardBlocks("/Engine/Deck1/"), false, "main.qml: 70 vs 140 BPM (2x) must not be blocked");
-props["/Engine/Deck1/CurrentBPM"].unnormalized = 140;
-props["/Engine/Master/MasterTempo"].unnormalized = 70;
-assert.equal(scSyncGuardBlocks("/Engine/Deck1/"), false, "140 vs 70 BPM (0.5x) must not be blocked at 10%");
-assert.equal(scMainSyncGuardBlocks("/Engine/Deck1/"), false, "main.qml: 140 vs 70 BPM (0.5x) must not be blocked");
-props["/Engine/Deck1/CurrentBPM"].unnormalized = 70;
-props["/Engine/Master/MasterTempo"].unnormalized = 120;
-assert.equal(scSyncGuardBlocks("/Engine/Deck1/"), true, "70 vs 120 BPM (min 14.3%) must be blocked at 10%");
-assert.equal(scMainSyncGuardBlocks("/Engine/Deck1/"), true, "main.qml: 70 vs 120 BPM must be blocked at 10%");
-scParseSettingsConf("sync_guard_pct=15\\n");
-assert.equal(scSyncGuardBlocks("/Engine/Deck1/"), false, "70 vs 120 BPM (min 14.3%) must be allowed at 15%");
+for (const [own, master] of [[70, 140], [140, 70], [65, 130], [130, 65], [87, 174]]) {{
+    props["/Engine/Deck1/CurrentBPM"].unnormalized = own;
+    props["/Engine/Master/MasterTempo"].unnormalized = master;
+    for (const pct of [10, 15, 20]) {{
+        scParseSettingsConf("sync_guard_pct=" + pct + "\\n");
+        assert.equal(scSyncGuardBlocks("/Engine/Deck1/"), true, `${{own}} beside ${{master}} must be blocked at ${{pct}}%`);
+        assert.equal(scMainSyncGuardBlocks("/Engine/Deck1/"), true, `main.qml: ${{own}} beside ${{master}} must be blocked at ${{pct}}%`);
+    }}
+}}
+// the limit itself is still the tempo the song would run at
+props["/Engine/Deck1/CurrentBPM"].unnormalized = 120;
+for (const [master, pct, blocked] of [[132, 10, false], [134, 10, true], [134, 15, false], [108, 10, false], [106, 10, true], [106, 15, false]]) {{
+    props["/Engine/Master/MasterTempo"].unnormalized = master;
+    scParseSettingsConf("sync_guard_pct=" + pct + "\\n");
+    assert.equal(scSyncGuardBlocks("/Engine/Deck1/"), blocked, `120 beside ${{master}} at ${{pct}}%`);
+    assert.equal(scMainSyncGuardBlocks("/Engine/Deck1/"), blocked, `main.qml: 120 beside ${{master}} at ${{pct}}%`);
+}}
 console.log("OK");
 """
             node_proc = subprocess.run(["node", "-e", js], capture_output=True, text=True)
@@ -29944,7 +29947,7 @@ assert.equal(props["/Engine/Deck2/SpeedRange"].index, 0, "must NOT widen SpeedRa
 d2.setSyncMode("Off");
 assert.equal(props["/Engine/Deck2/Speed"].value, 0.5, "Speed resets to 0.5 on subsequent blocked load");
 
-// 3. Half/double-time harmonic match (64 BPM vs 128 BPM Master -> 0% diff -> allowed)
+// 3. #595: half time is no match for Engine (64 BPM beside 128 would play at +100 %): blocked like any other
 d2.setLoading(true);
 d2.setFile("t64.wav");
 d2.setLoaded(false);
@@ -29954,14 +29957,28 @@ d2.setLoading(false);
 d2.setOrigBpm(64);
 d2.setAnalyzed(true);
 d2.setSyncMode("BeatOrBarSync");
-assert.equal(props["/Engine/Deck2/UnSync"].writes, 2, "64 BPM vs 128 BPM (2x) must be allowed");
+d2.fireUnSync();
+assert.equal(props["/Engine/Deck2/UnSync"].writes, 3, "64 BPM beside 128 BPM must be blocked: Engine would play it at +100 %");
+d2.setSyncMode("Off");
+
+// 3b. A song at the master's tempo stays synced
+d2.setLoading(true);
+d2.setFile("t128.wav");
+d2.setLoaded(false);
+d2.setAnalyzed(false);
+d2.setLoaded(true);
+d2.setLoading(false);
+d2.setOrigBpm(128);
+d2.setAnalyzed(true);
+d2.setSyncMode("BeatOrBarSync");
+assert.equal(props["/Engine/Deck2/UnSync"].writes, 3, "128 BPM beside 128 BPM must stay synced");
 
 // 4. Mid-mix MasterTempo drift >10% AFTER sgLoadPending settles must NOT unsync
 d2.fireSettle();
 assert.equal(d2.state().sgLoadPending, false);
 props["/Engine/Deck2/SyncMode"].string = "BeatOrBarSync";
 d2.setMasterTempo(150);
-assert.equal(props["/Engine/Deck2/UnSync"].writes, 2, "settled deck must never UnSync on mid-mix Master drift");
+assert.equal(props["/Engine/Deck2/UnSync"].writes, 3, "settled deck must never UnSync on mid-mix Master drift");
 
 // 5. scSyncGuardPct === 0 (Off) never blocks
 d2.setMasterTempo(128);

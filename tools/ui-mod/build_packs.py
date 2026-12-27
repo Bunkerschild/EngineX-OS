@@ -15694,7 +15694,8 @@ SMART_SYNC_MAIN = """
 		if (!(origBpm > 0)) return false
 		const masterBpm = root.scSyncGuardMasterBpm(deckIdx)
 		if (!(masterBpm > 0)) return false
-		return root.scHarmonicSyncNeed(masterBpm, origBpm) > (pct + 1e-6)
+		// Engine's SYNC plays it at the master's own tempo, never at half or double of it (#595).
+		return Math.abs(masterBpm - origBpm) / origBpm * 100 > (pct + 1e-6)
 	}
 	Instantiator {
 		model: root.scDeckList()
@@ -23074,14 +23075,8 @@ def edits(dev: bool):
         '            }\n'
         '        }\n'
         '        if (!(masterBpm > 0)) return false\n'
-        '        const mults = [1.0, 0.5, 2.0, 0.25, 4.0]\n'
-        '        let minDiff = 1e9\n'
-        '        for (let i = 0; i < mults.length; i++) {\n'
-        '            const ref = deckBpm * mults[i]\n'
-        '            const d = Math.abs(masterBpm - ref) / ref * 100\n'
-        '            if (d < minDiff) minDiff = d\n'
-        '        }\n'
-        '        return minDiff > (pct + 1e-6)\n'
+        # Engine's SYNC plays a song at the master's own tempo, never at half or double of it (#595).
+        '        return Math.abs(masterBpm - deckBpm) / deckBpm * 100 > (pct + 1e-6)\n'
         '    }\n'
         '    function scSyncPadBrightnessFromState() {\n'
         '        if (!scGlobalConfig.pPadBrightness || !scGlobalConfig.pPadBrightness.translator)\n'
@@ -26050,10 +26045,7 @@ def edits(dev: bool):
             '            }\n'
             '        }\n'
             '        if (!(masterBpm > 0)) return false\n'
-            '        const mults = [1.0, 0.5, 2.0, 0.25, 4.0]\n'
-            '        let minDiff = 1e9\n'
-            '        for (let i = 0; i < mults.length; i++) { const ref = deckBpm * mults[i]; const d = Math.abs(masterBpm - ref) / ref * 100; if (d < minDiff) minDiff = d }\n'
-            '        return minDiff > (pct + 1e-6)\n'
+            '        return Math.abs(masterBpm - deckBpm) / deckBpm * 100 > (pct + 1e-6)\n'
             '    }\n',
         ),
         (
