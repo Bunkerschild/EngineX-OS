@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -85,8 +86,18 @@ func sameCopy(a, b string) bool {
 // ready" for good. A copy that still has Stems, and one whose library cannot be read just now, stays. Making Stems of the song again adds
 // it back and finds the same copy.
 func (s *Server) forgetStemmed(ctx context.Context, p string) {
-	row, err := libraryRow(ctx, engineLibrary(p, shadowDataRoot, s.mediaRoot()), p)
-	if err != nil || row.TrackID == 0 || row.Stems {
+	lib := engineLibrary(p, shadowDataRoot, s.mediaRoot())
+	row, err := libraryRow(ctx, lib, p)
+	// Engine has just removed the Stems and may still hold its library; nobody asks a second time.
+	for try := 1; err != nil && !errors.Is(err, os.ErrNotExist) && try < 5; try++ {
+		time.Sleep(200 * time.Millisecond)
+		row, err = libraryRow(ctx, lib, p)
+	}
+	if err != nil {
+		log.Printf("webui: deleted Stems stay in their Stems list, the library cannot be read (%T)", err)
+		return
+	}
+	if row.TrackID == 0 || row.Stems {
 		return
 	}
 	s.stemsMu.Lock()
