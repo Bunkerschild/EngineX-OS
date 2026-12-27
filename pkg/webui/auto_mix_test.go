@@ -81,8 +81,22 @@ func TestAutoMixSettings_578(t *testing.T) {
 // Back to Own BPM got Auto and 2 Bars, Auto Mix Length 16 Bars. What an older version reads of them is its usual 16 bars and 4 bars: the way back is
 // never switched off by a word it does not know.
 func TestAutoMixNewChoicesForAnOlderVersion_578(t *testing.T) {
-	bars, back := uiAutoMixBars, uiAutoMixReturnBars
-	defer func() { uiAutoMixBars, uiAutoMixReturnBars = bars, back }()
+	bars, back, styles := uiAutoMixBars, uiAutoMixReturnBars, uiAutoMixStyles
+	defer func() { uiAutoMixBars, uiAutoMixReturnBars, uiAutoMixStyles = bars, back, styles }()
+	{ // EQ Light, for a version that knows Fade and EQ only: Fade
+		dir := t.TempDir()
+		srv := httptest.NewServer(New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil))
+		code, v := uiPost(t, srv.URL, "autoMix=1&autoMixStyle=light")
+		srv.Close()
+		if code != 200 || v.AutoMixStyle != "light" {
+			t.Fatalf("light: %d %+v", code, v)
+		}
+		uiAutoMixStyles = []string{"fade", "eq"}
+		if v := New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil).loadUI(); !v.AutoMix || v.AutoMixStyle != "fade" {
+			t.Errorf("light read by an older version: %+v", v)
+		}
+		uiAutoMixStyles = styles
+	}
 	for _, c := range [][2]string{{"16", "auto"}, {"16", "2"}} {
 		uiAutoMixBars, uiAutoMixReturnBars = bars, back
 		dir := t.TempDir()
@@ -286,7 +300,7 @@ func TestAutoMixFeed_578(t *testing.T) {
 		return w.Code, v.Taken
 	}
 	for _, bad := range []string{"", "d1=loud", "d1=in:x", "d1=in:200000", "d5=in:100", "d1=in:1:2:3", "d1=in:-5", "d1=in:5&apart=2",
-		"d1=in:1:0:5:100", "d1=in:1:0:x:44100", "d1=free:1:0:5:44100", "d1=silent:1:0:5:44100", "d1=in:1:0:5:44100:1"} {
+		"d1=in:1:0:5:100", "d1=in:1:0:x:44100", "d1=free:1:0:5:44100", "d1=silent:1:0:5:44100", "d1=in:1:0:5:44100:2", "d1=in:1:0:5:44100:1:1", "d1=free:1:0:5:44100:1"} {
 		if code, _ := post(bad); code != 400 {
 			t.Errorf("%q: %d", bad, code)
 		}
@@ -346,6 +360,14 @@ func TestAutoMixFeed_578(t *testing.T) {
 	if u32(b, 192) != u32(b, 4) || u32(b, 196) != 44100 || u32(b, 200) != 3175200 || u32(b, 208) != u32(b, 36) || u32(b, 212) != 48000 || u32(b, 216) != 352800 || u32(b, 12) != 7500 || u32(b, 16) != 8000 {
 		t.Errorf("the EQ record: % x", b[:64])
 	}
+	post("d1=out:7500:8000:3175200:44100:1&d2=in:7500:0:352800:48000:1") // EQ Light
+	if b = read(); u32(b, 196) != 44100 || u32(b, 204) != 1 || u32(b, 220) != 1 || u32(b, 216) != 352800 {
+		t.Errorf("the EQ Light record: % x", b[192:])
+	}
+	post("d1=out:7500:8000:3175200:44100&d2=in:7500:0:352800:48000")
+	if b = read(); u32(b, 204)|u32(b, 220) != 0 {
+		t.Errorf("EQ after it: % x", b[192:])
+	}
 	post("d1=out:7500:8000&d2=in:7500")
 	if b = read(); u32(b, 196) != 0 || u32(b, 212) != 0 || u32(b, 192) != u32(b, 4) {
 		t.Errorf("a plain fade after it: % x", b[192:])
@@ -354,7 +376,7 @@ func TestAutoMixFeed_578(t *testing.T) {
 	if b = read(); u32(b, 52) != 0 {
 		t.Error("the curve of the last one stays")
 	}
-	if u32(b, 36) != 6 || u32(b, 40) != 0 {
+	if u32(b, 36) != 8 || u32(b, 40) != 0 {
 		t.Errorf("after a restart: % x", b[32:64])
 	}
 	if h, err := os.ReadFile("../../tools/ui-mod/auto_mix.h"); err != nil || !strings.Contains(string(h), "enum { SC_AM_FREE, SC_AM_SILENT, SC_AM_IN, SC_AM_OUT, SC_AM_KINDS };") ||

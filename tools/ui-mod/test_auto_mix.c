@@ -26,13 +26,14 @@ static uint64_t now = 5000 * MS;
 static const uint64_t epoch = 4000 * MS;
 
 static uint32_t apart; /* the curve that is asked for */
-static uint32_t eq_rate, eq_swap; /* EQ style: what goes with the next "in" or "out" */
+static uint32_t eq_rate, eq_swap, eq_light; /* EQ style: what goes with the next "in" or "out" */
+static int eq_plain; /* gain_at without the shelves */
 static void ask(unsigned d, uint32_t kind, uint32_t ms, uint32_t keep)
 {
     struct sc_am_want *w = &feed.want[d];
     w->seq |= 1u;
     w->serial++, w->kind = kind, w->ms = ms, w->keep_ms = keep, w->apart = apart, w->posted_ns = now;
-    feed.eq[d] = (struct sc_am_eq_want){.serial = w->serial, .rate = eq_rate, .swap = eq_swap};
+    feed.eq[d] = (struct sc_am_eq_want){.serial = w->serial, .rate = eq_rate, .swap = eq_swap, .light = eq_light};
     w->seq++;
 }
 static float told(unsigned d) { float g; memcpy(&g, &feed.told[d].gain_bits, sizeof g); return g; }
@@ -256,7 +257,7 @@ static float gain_at(float hz, uint32_t rate, uint32_t kind, uint32_t ms, uint32
 {
     anew();
     struct play p = {.d = 0, .rate = rate};
-    eq_rate = rate, eq_swap = swap;
+    eq_rate = eq_plain ? 0 : rate, eq_swap = swap;
     float in[EQ_BLOCK], out[EQ_BLOCK];
     if (kind == SC_AM_IN) ask(0, SC_AM_SILENT, 1, 60000);
     for (int i = 0; i < 40; i++) next_block(), on(rate);
@@ -302,6 +303,13 @@ static void test_eq_rest(void)
             ask(1, SC_AM_FREE, 0, 0);
             for (int b = 0; b < (int)(0.09 * rate / EQ_BLOCK) + 2; b++) on(rate), next_block(), play_block(&p, in, out, EQ_BLOCK);
             assert(!memcmp(in, out, sizeof in) && !deck[1].engaged);
+            /* EQ Light begins the same way: a song with its bass, at the start of its fade, is the input. */
+            eq_rate = rate, eq_light = 1, eq_swap = 0x7fffffff;
+            ask(1, SC_AM_OUT, 8000, 8000);
+            next_block();
+            play_block(&p, in, out, EQ_BLOCK);
+            eq_rate = 0, eq_light = 0;
+            assert(!memcmp(in, out, sizeof in) && deck[1].engaged);
         }
     puts("auto mix EQ: at rest the input, to the last bit: PASS");
 }
@@ -482,7 +490,9 @@ static float most_in(const float *x, long at, long n)
     return m;
 }
 
-static void test_eq_level(void)
+/* Two songs through 2 to 16 bars, in one style (0 EQ, 1 EQ Light, 2 the plain fade): a bar beside one alone, lowest and highest, and the loudest
+ * sample beside the louder song. */
+static void level_of(int style, double *low_, double *high_, double *loud_)
 {
     static float a[LEVEL_FRAMES], b[LEVEL_FRAMES], mix[LEVEL_FRAMES];
     level_song(a, 0), level_song(b, 1);
@@ -503,12 +513,13 @@ static void test_eq_level(void)
             for (long f = 0; f < end; f += EQ_BLOCK) {
                 const unsigned n = end - f < EQ_BLOCK ? (unsigned)(end - f) : EQ_BLOCK;
                 if (f <= from && from < f + EQ_BLOCK) {
-                    eq_rate = 44100;
+                    eq_rate = style < 2 ? 44100 : 0;
+                    eq_light = style == 1;
                     eq_swap = (uint32_t)(from + (bars * 2 + late) * BEAT);
                     ask(0, SC_AM_OUT, ms, 8000);
                     eq_swap = (uint32_t)((bars * 2 + late) * BEAT);
                     ask(1, SC_AM_IN, ms, 0);
-                    eq_rate = 0;
+                    eq_rate = 0, eq_light = 0;
                 }
                 next_block();
                 play_block(&was, a + f, out, n);
@@ -530,8 +541,46 @@ static void test_eq_level(void)
                 if (over > loudest) loudest = over;
             }
         }
+    *low_ = lowest, *high_ = highest, *loud_ = loudest;
+}
+
+static void test_eq_level(void)
+{
+    double lowest, highest, loudest;
+    level_of(0, &lowest, &highest, &loudest);
     printf("auto mix EQ: two songs through 2 to 16 bars, a bar %+.2f to %+.2f dB beside one alone, the loudest sample %+.2f dB: ", lowest, highest, loudest);
     assert(lowest > -1.0 && highest < 1.0 && loudest < 1.0);
+    puts("PASS");
+}
+
+/* EQ Light: beside a fade of equal power at the same moment, only the bass of the side that does not have it is down, and by 6 dB; so the two basses
+ * do not add up, and a bar is within a decibel of a song alone. */
+static float gain_of(int plain, float hz, uint32_t rate, uint32_t kind, uint32_t swap)
+{
+    eq_plain = plain, eq_light = !plain, apart = plain; /* the volume of EQ Light is the curve of equal power */
+    const float g = gain_at(hz, rate, kind, 8000, swap, 4000);
+    eq_plain = 0, eq_light = 0, apart = 0;
+    return g;
+}
+static void test_light(void)
+{
+    static const uint32_t at_rate[] = {44100, 48000, 96000};
+    for (unsigned k = 0; k < sizeof at_rate / sizeof *at_rate; k++) {
+        const uint32_t rate = at_rate[k], never = 1000 * rate;
+        for (int k2 = 0; k2 < 2; k2++) {
+            const uint32_t kind = k2 ? SC_AM_OUT : SC_AM_IN, has = k2 ? never : 0, not = k2 ? 0 : never;
+            const float down = gain_of(0, 60, rate, kind, not) - gain_of(1, 60, rate, kind, not), own = gain_of(0, 60, rate, kind, has) - gain_of(1, 60, rate, kind, has);
+            const float mids = gain_of(0, 1000, rate, kind, not) - gain_of(1, 1000, rate, kind, not), highs = gain_of(0, 8000, rate, kind, not) - gain_of(1, 8000, rate, kind, not);
+            printf("auto mix EQ Light at %6u Hz, %s: 60 Hz %+.2f dB beside the plain fade without the bass, %+.2f dB with it; 1 kHz %+.2f dB, 8 kHz %+.2f dB\n",
+                   (unsigned)rate, k2 ? "going " : "coming", down, own, mids, highs);
+            assert(down > -6.6f && down < -5.4f && fabsf(own) < 0.2f && fabsf(mids) < 0.6f && fabsf(highs) < 0.2f);
+        }
+    }
+    double low, high, loud, fade_low, fade_high, fade_loud;
+    level_of(1, &low, &high, &loud);
+    level_of(2, &fade_low, &fade_high, &fade_loud);
+    printf("auto mix EQ Light: a bar %+.2f to %+.2f dB beside one alone (the plain fade %+.2f to %+.2f), the loudest sample %+.2f dB (%+.2f)\n", low, high, fade_low, fade_high, loud, fade_loud);
+    assert(low > -1.6 && high < 1.0 && loud < 1.0); /* lowest where the change comes late and the new song has bass all the same */
     puts("PASS");
 }
 
@@ -550,5 +599,6 @@ int main(void)
     test_eq_let_go();
     test_eq_bad_places();
     test_eq_level();
+    test_light();
     return 0;
 }

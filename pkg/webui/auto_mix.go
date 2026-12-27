@@ -34,7 +34,7 @@ var (
 	// "auto": 4 bars for each BPM that the song has to go back, 8 to 64 (scAmBackBars in auto_mix.qml). An older version does not know the word and
 	// goes on with its 16.
 	uiAutoMixReturnBars = []string{"auto", "2", "4", "8", "16"}
-	uiAutoMixStyles     = []string{"fade", "eq"} // "eq": for two songs on the same beat the hook mixes by shelves (tools/ui-mod/auto_mix_eq.h)
+	uiAutoMixStyles     = []string{"fade", "light", "eq"} // "eq", "light": for two songs on the same beat, the hook's shelves (tools/ui-mod/auto_mix_eq.h)
 )
 
 // autoMixText is its part of settings.conf: only what differs from the defaults (off; in time, 4 bars, back to the song's own BPM over 16, fade).
@@ -446,10 +446,12 @@ type autoMixWant struct {
 	apart    uint32 // 1: the two songs are not on the same beat (equal power then)
 	swap     uint32 // EQ style: the frame of this deck's song at which the basses have changed hands,
 	rate     uint32 // and the frames a second of that song; 0: the plain fade
+	light    uint32 // 1: "EQ Light", the plain fade with the low shelf alone
 }
 
 // parseAutoMixWants reads d1=in:7500:0&d2=out:7500:4000, in the order of the decks, and apart=1 for two songs that are not on the same beat. An "in"
-// or an "out" of the EQ style has two more numbers, the frame at which the basses change hands and the song's frames a second: d1=in:7500:0:352800:44100.
+// or an "out" of the EQ style has two more numbers, the frame at which the basses change hands and the song's frames a second: d1=in:7500:0:352800:44100,
+// and of "EQ Light" a 1 behind them.
 func parseAutoMixWants(q url.Values) ([]autoMixWant, error) {
 	var wants []autoMixWant
 	var apart uint32
@@ -468,7 +470,7 @@ func parseAutoMixWants(q url.Values) ([]autoMixWant, error) {
 		part := strings.Split(v, ":")
 		w := autoMixWant{deck: deck, apart: apart}
 		kind := slices.Index(autoMixKinds, part[0])
-		if kind < 0 || len(part) > 5 || len(part) == 4 {
+		if kind < 0 || len(part) > 6 || len(part) == 4 || len(part) == 6 && part[5] != "1" {
 			return nil, errors.New("invalid deck")
 		}
 		w.kind = uint32(kind)
@@ -481,13 +483,16 @@ func parseAutoMixWants(q url.Values) ([]autoMixWant, error) {
 				*to = uint32(n)
 			}
 		}
-		if len(part) == 5 {
+		if len(part) >= 5 {
 			swap, err1 := strconv.ParseUint(part[3], 10, 32)
 			rate, err2 := strconv.ParseUint(part[4], 10, 32)
 			if err1 != nil || err2 != nil || rate < 8000 || rate > 192000 || (autoMixKinds[kind] != "in" && autoMixKinds[kind] != "out") {
 				return nil, errors.New("invalid place")
 			}
 			w.swap, w.rate = uint32(swap), uint32(rate)
+			if len(part) == 6 {
+				w.light = 1
+			}
 		}
 		wants = append(wants, w)
 	}
@@ -554,6 +559,7 @@ func autoMixPostLocked(f *os.File, wants []autoMixWant) (map[int]uint32, error) 
 		binary.LittleEndian.PutUint32(eq[0:], serial)
 		binary.LittleEndian.PutUint32(eq[4:], w.rate)
 		binary.LittleEndian.PutUint32(eq[8:], w.swap)
+		binary.LittleEndian.PutUint32(eq[12:], w.light)
 		if _, err := f.WriteAt(eq[:], autoMixEqAt+int64(w.deck-1)*autoMixEqSize); err != nil {
 			return nil, err
 		}
@@ -643,6 +649,9 @@ func autoMixLine(q url.Values, wants []autoMixWant, taken bool) string {
 	how := "on the beat"
 	if in.rate != 0 && out.rate != 0 {
 		how += ", EQ"
+		if in.light != 0 {
+			how += " Light"
+		}
 	}
 	if in.apart != 0 {
 		if how = autoMixApart[q.Get("why")]; how == "" {

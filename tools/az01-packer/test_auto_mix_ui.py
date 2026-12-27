@@ -588,6 +588,9 @@ assert.deepEqual(out, [at(74200 + 4 * 500), 44100]); assert.deepEqual(into, [at(
 { const u = make({list: [song(1, 120, 80000), next(0), song(3, 118, 90000)]}); u.root.scAutoMixStyle = "eq"; u.begin(1, 0)
   u.until(s => s.root.scAm.phase === "ready" && s.root.scAm.next); u.root.scAutoMixBars = 8; u.until(s => s.fades.some(f => f[2] === "in"))
   assert.deepEqual([u.fades.find(f => f[2] === "out")[7], u.fades.find(f => f[2] === "in")[7]], [[at(74200), 44100], [at(200 + 8 * 60000 / 124), 44100]]) }
+// EQ Light: the same places, and a 1 behind them
+;[out, into] = places({list: [song(1, 120, 80000), next(0), song(3, 118, 90000)]}, u => { u.root.scAutoMixStyle = "light" })
+assert.deepEqual(out, [at(74200), 44100, 1]); assert.deepEqual(into, [at(200 + 8 * 60000 / 124), 44100, 1])
 // Fade, a song that cannot be in time, in time off: no places, the plain fade
 for (const [opts, more] of [[{}, u => { u.root.scAutoMixStyle = "fade" }], [{wild: true}], [{range: 1}], [{}, u => { u.root.scAutoMixSync = false }]]) {
   const u = make({range: opts.range || 8, list: [song(1, 120, 80000), song(2, 124, 75000, {wild: opts.wild}), song(3, 118, 90000)]}); u.root.scAutoMixStyle = "eq"; if (more) more(u); u.begin(1, 0)
