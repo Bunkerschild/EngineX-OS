@@ -11252,7 +11252,11 @@ SERVICES_MAIN = """
 	// Our tracks are imported into the internal library (scStemImport).
 	function scStemQueued(track) {
 		const lib = "/data/AppDataUser/AIR Music Technology/Engine/Engine Library/"
-		const id = track.indexOf(lib) === 0 ? (/^\\d+/.exec(track.slice(lib.length)) || [""])[0] : ""
+		if (typeof scStemJobs !== "undefined") scStemJobs.push(track)
+		// #592: a song handed over for a file of the Folder view can be a drive library's: named after that library's folder and, for an
+		// Engine DJ Desktop export, after its origin.
+		let id = Object.keys(scStemAsked).find(k => scStemAsked[k].pin && scReQueueMatches(scStemAsked[k].pin, track)) || ""
+		if (!id && track.indexOf(lib) === 0) id = (/^\\d+/.exec(track.slice(lib.length)) || [""])[0]
 		if (!(id in scStemAsked)) {
 			// Engine named another track while ours waits for its name. Reporters post these logs, so Engine's own text never goes in (it
 			// holds a folder, and could hold a file name): only the number it named, when the text has the known "<number> <uuid>" form,
@@ -11279,6 +11283,7 @@ SERVICES_MAIN = """
 			scStemMark(Object.keys(scStemRows).filter(id => scStemRows[id] >= 1), "")
 			scStemDone = 0
 			scStemSize = 0
+			if (typeof scStemJobs !== "undefined") scStemJobs.length = 0
 		} else {
 			if (total === scStemSize) scStemFinished(total, left)
 			else if (total - left > scStemDone) scStemSteady.restart()
@@ -11293,6 +11298,8 @@ SERVICES_MAIN = """
 		}
 		console.warn("EngineX stems step=refused track=" + c.id + " queue=" + left + "/" + total)
 		scStemMark(scStemAsked[c.id] || [], "")
+		const asked = scStemAsked[c.id] || {} // #592: a tap in the Folder view shows no other sign of why
+		if (asked.file) scStemSay(scStemJobs.some(name => scReQueueMatches(asked.pin, name)) ? "This song is in the Stems queue already." : "Engine could not read this file, so no Stems can be made for it.")
 		scStemClaim = null
 		scStemSend()
 	}
@@ -11318,12 +11325,13 @@ SERVICES_MAIN = """
 	// Engine serializes getTrackUrisFromUniversalIds lines as QUrl("<file>?databaseUuid=...&trackId=...&uri=<uri>#<encoded(uri)>").
 	function scStemState(uid) {
 		const official = typeof scStemOfficialIds !== "undefined" ? scStemOfficialIds : null // #513: official rows on their way
-		if (!uid || (typeof root !== "undefined" && root && root.scScope === "tidal" && root.scTidalLoggedIn && !(official && official.any))) return ""
+		if (!uid || (typeof root !== "undefined" && root && root.scScope === "tidal" && root.scTidalLoggedIn && !(official && official.any) && String(uid).charAt(0) !== "/")) return ""
 		const rows = scStemRows
 		let any = false
 		for (const k in rows) { any = true; break }
 		if (!any) return ""
 		const total = scStemTotal, done = scStemDone
+		if (String(uid).charAt(0) === "/") return scStemPlace(rows[scStemFileKeys[uid]], total, done) // #592: a file of the Folder view
 		if (official && official.any) {
 			const gid = official[scOfficialUri(uid)]
 			if (gid) return scStemPlace(rows[gid], total, done)
@@ -11377,6 +11385,91 @@ SERVICES_MAIN = """
 			root.scStemSend()
 		}
 	}
+	// #592: a row of the Folder view is a row of Engine's temporary list (fsm.db), no library's: its number is no song's. A job asked for it
+	// names the song's origin and looks for that in the list's folder on the unit, so it finds nothing. Which library song such a row is,
+	// is answered here and only here, by its file: the row of the library of its drive (stems/track-id), brought in first when the file is in
+	// no library. Asked for a row that is touched, never for a row that is scrolled past; its marks go by the file too.
+	property var scStemFileKeys: ({}) // file path -> the key of its marks. Never the path: the marks are written to the journal.
+	property var scStemJobs: [] // the names Engine has given the jobs of the queue as it is: a song asked for twice is refused like a damaged file
+	property int scStemFileSeq: 0
+	// The list shows files of a drive. Also while songs are picked for a playlist: the view's own flag says no then, the list's controller yes.
+	function scFileList(list) { return !!list && !!(list.isFileSystemList || list.collectionController && list.collectionController.isCurrentCollectionFileSystem) }
+	// The file of a row whose path is not at hand (a dropped one): Engine names it in the row's uri.
+	function scFileOfId(uid) {
+		const c = Planck.librarianController.collectionController
+		const m = /^file:\\/\\/(\\/[^?#\\r\\n]*)\\?/.exec(String(c.getTrackUrisFromUniversalIds([uid]) || ""))
+		try { return m ? decodeURIComponent(m[1]) : "" } catch (e) { return "" }
+	}
+	// Returns true when the tap is taken, false when there is no file to go by. A file that is on its way or in the queue is not taken twice.
+	function scStemFile(file) {
+		let path = String(file || "")
+		if (path.indexOf("file://") === 0) try { path = decodeURIComponent(path.slice(7)) } catch (e) { path = path.slice(7) }
+		if (path.charAt(0) !== "/") return false
+		if (root.scPerfBlocksOptional) { root.scReNotice(root.scPausedText(), false); return true }
+		if (!root.scStemFileKeys[path]) root.scStemFileKeys[path] = "file:" + (++root.scStemFileSeq)
+		const key = root.scStemFileKeys[path]
+		if (root.scStemRows[key] && root.scStemRows[key] !== "fail") return true
+		const gen = root.scStemAsk(key)
+		root.scStemMark([key], "wait")
+		const x = new XMLHttpRequest()
+		x.open("GET", "http://127.0.0.1:8080/v1/enginex/stems/track-id?path=" + encodeURIComponent(path))
+		x.onreadystatechange = function() {
+			if (x.readyState !== 4 || !root.scStemAnswered(key, gen)) return
+			let r = null
+			try { r = x.status === 200 ? JSON.parse(x.responseText) : null } catch (e) {}
+			console.warn("EngineX stems step=file-row id=" + key + " status=" + x.status + " track=" + (r ? r.trackId : 0) + (r && r.stems ? " stems=yes" : "") + (r && r.readOnly ? " read-only=yes" : "") + (r && r.full ? " full=yes" : ""))
+			if (!r) return root.scStemFileNo(key, null)
+			if (r.trackId > 0) return root.scStemFileSong(path, key, r)
+			if (r.readOnly || r.full) return root.scStemFileNo(key, r)
+			// In no library: into the library of its drive, as a LOAD from the Folder view brings it, without touching a deck (scStemImport).
+			root.scStemTurn(key, function() {
+				Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck1").translator.url = root.scLineKeepUrl(path) + "#enginex-import-only=" + (++root.scStemImportSeq)
+				const rows = [key]
+				rows.file = path // what makes it a file's import (scStemImport)
+				scStemImport.rows = rows
+				root.scStemMark(scStemImport.rows, "wait")
+				scStemImport.path = path
+				scStemImport.tries = 40
+				scStemImport.answer = 0
+				console.warn("EngineX stems step=import id=" + key)
+				scStemImport.restart()
+			})
+		}
+		x.send()
+		return true
+	}
+	// Engine's id of row tid of the library uuid, with what names its job: {uid, pin}, null when no slot has it. The id is
+	// (library slot << 48) | the library's own number, and a slot changes between starts: the slot is the one where this number is a song
+	// of this library. 31 slots, the last that fits a number of the screen's.
+	function scStemRowId(uuid, tid) {
+		for (let slot = 0; slot < 32; slot++) {
+			const uid = String(slot * 281474976710656 + tid), pin = scReParse(uid)
+			if (pin && pin.tid === tid && pin.uuid === uuid) return {uid: uid, pin: pin}
+		}
+		return null
+	}
+	// The file's library row r: its Stems, as from a playlist.
+	function scStemFileSong(path, key, r) {
+		if (r.readOnly) return root.scStemFileNo(key, r)
+		const found = root.scStemRowId(r.uuid, r.trackId)
+		if (!found) return root.scStemFileNo(key, null)
+		const uid = found.uid, pin = found.pin
+		// A song with its Stems: the question of the Stems list and of a playlist's Re-analyze.
+		if (r.stems) { root.scStemMark([key], ""); root.scReRoute({stemState: 3, modelData: {stems: 3, trackId: uid}}, false); return }
+		const origin = /^(\\d+) (\\S+)$/.exec(r.origin || "") // an Engine DJ Desktop export's song is named by its origin
+		if (origin) pin.origin = {id: parseInt(origin[1]), uuid: origin[2]}
+		const rows = [key]
+		rows.pin = pin // Engine names the job with this library (scStemQueued)
+		rows.file = path
+		root.scStemHand(uid, rows)
+	}
+	// Why nothing can be made of the file: the row stops waiting and one sentence says so. r: the library's answer, null without one.
+	function scStemFileNo(key, r) {
+		root.scStemMark([key], "")
+		root.scStemSay(r && r.readOnly ? "This drive is read-only, so no Stems can be made for this song."
+			: r && r.full ? "The drive is full, so no Stems can be made for this song."
+			: "This file could not be added to the library, so no Stems can be made for it.")
+	}
 	// #513: a track of Engine's own streaming services (TIDAL with the DJ's account, Apple Music, SoundCloud, Amazon Music). Engine makes no
 	// Stems of a streamed track and hands out no file, so stream-sync finds the same recording on a service the DJ is signed in to, as for
 	// Spotify, and that file is rendered by the selected Stems target (this deck, a LAN Computer, a Server). Loading the official track then
@@ -11398,6 +11491,8 @@ SERVICES_MAIN = """
 	}
 	// Rows dropped on the Stems list: an official one goes the same way as its swipe; every other row keeps its path.
 	function scStemDropped(info) {
+		const list = Planck.librarianController.currentCollectionController // #592: folder rows are dropped from here, too
+		if (list && list.isCurrentCollectionFileSystem && scStemFile(scFileOfId(info.uniqueID))) return true
 		const uri = scOfficialUri(info.uniqueID)
 		if (!uri || (/^streaming:\\/\\/tidal\\//i.test(uri) && !(root.scScope === "tidal" && root.scTidalLoggedIn && !root.scTidalSynthetic))) return false
 		const taken = root.scStemOfficial(uri, info.trackName, info.artist, info.trackLength)
@@ -12454,16 +12549,29 @@ SERVICES_MAIN = """
 		property int answer: 0 // HTTP status of the last look-up that answered, 0 for none
 		property var looking: null // {x: request, path: its file}
 		property var trackIds: null
-		property var rows: [] // the gateway ids of the rows this import is for (root.scStemRows)
+		// The gateway ids of the rows this import is for (root.scStemRows). For a row of the Folder view (scStemFile): its mark's key, with
+		// rows.file its file and rows.last the library's last answer about it.
+		property var rows: []
 		interval: 250; repeat: true
 		function render(id) {
 			if (!running) return // a slower reply after the render already started
 			console.warn("EngineX stems step=imported id=" + rows[0] + " track=" + id)
-			root.scStemHand(id, rows)
+			if (rows.file) root.scStemFileSong(rows.file, rows[0], rows.last)
+			else {
+				// A download kept on a card is imported into that card's library: its number there is not Engine's id of the song.
+				if (rows.last && rows.last.drive) {
+					const found = root.scStemRowId(rows.last.uuid, id)
+					if (!found) { console.warn("EngineX stems step=no-row id=" + rows[0] + " track=" + id); root.scStemMark(rows, ""); stop(); return }
+					id = found.uid
+					rows.pin = found.pin
+				}
+				root.scStemHand(id, rows)
+			}
 			stop()
 		}
 		onTriggered: {
 			if (tries <= 0) console.warn("EngineX stems step=import-failed id=" + rows[0] + " lookup=" + answer)
+			if (tries <= 0 && rows.file) { root.scStemFileNo(rows[0], rows.last); stop(); return } // Engine did not take the file
 			if (tries-- <= 0) { root.scStemMark(rows, ""); stop(); return } // Engine did not import the file
 			// One look-up at a time: the library can be busy for longer than a tick, and they would wait in a row for it.
 			if (looking && looking.path === path && looking.x.readyState > 0 && looking.x.readyState < 4) return
@@ -12475,9 +12583,11 @@ SERVICES_MAIN = """
 				answer = x.status
 				if (x.status === 200) {
 					const r = JSON.parse(x.responseText)
+					rows.last = r
 					if (r.trackId > 0) render(r.trackId)
 					return
 				}
+				if (rows.file) return // the scan below reads the list on the screen, not the drive's library
 				if (!trackIds) trackIds = Array.from({ length: 2000 }, (_, i) => i + 1)
 				const lines = (Planck.librarianController.collectionController.getTrackUrisFromUniversalIds(trackIds) || "").split("\\n")
 				const hit = lines.find(l => l.indexOf(encodeURI(path.replace("/data/", "/")).replace(/#/g, "%23").replace(/\\?/g, "%3F") + "?") >= 0)
@@ -21716,7 +21826,8 @@ def edits(dev: bool):
              "            const scStemsAction = scStemsRow && actionIndex >= leftActions.length\n"
              f"            if (scStemsAction && root.scReRoute) root.scReRoute(row, false, {scs_render})\n"
              "            const scOfficial = !scStemsAction && typeof scOfficialRow === \"function\" && scOfficialRow()\n"
-             "            const scStemmed = scStemsAction ? true : scOfficial ? root.scStemOfficial(scRowStreamUri(), row.modelData.song, row.modelData.artist, row.modelData.length) : root.scStemStream(row.modelData.trackId)\n"
+             # #592: a row of the Folder view is no library's row (root.scStemFile).
+             "            const scStemmed = scStemsAction ? true : scOfficial ? root.scStemOfficial(scRowStreamUri(), row.modelData.song, row.modelData.artist, row.modelData.length) : !row.isStreamingTrack && !row.streamingProviderName && !/^streaming:/i.test(String(row.modelData.uri || \"\")) && typeof trackList !== \"undefined\" && root.scFileList && root.scFileList(trackList) && root.scStemFile(row.absolutePath) || root.scStemStream(row.modelData.trackId)\n"
              "            if (scOfficial && !scStemmed) root.scReNotice(root.scT(\"Download failed\"), false)\n"
              "            const scReAsked = !scStemmed && !!root.scReRoute && !!root.scReRoute(row, false)\n"
              "            scStemBusy = scStemmed === \"busy\"\n"
@@ -26095,7 +26206,7 @@ def edits(dev: bool):
     out.setdefault(v + "BrowseView/Components/TrackList.qml", []).extend([(
         "\t\t\t\treadonly property int stemState: modelData.stems || 0\n"
         "\t\t\t\treadonly property real stemsRenderProgress: modelData.stemsRenderProgress || 0.0\n",
-        '\t\t\t\treadonly property string scStem: (typeof root !== "undefined" && root && (root.scStemTotal === undefined || root.scStemTotal > 0 || root.scStemMarked) && root.scStemState) ? root.scStemState(modelData.trackId) : ""\n'
+        '\t\t\t\treadonly property string scStem: (typeof root !== "undefined" && root && (root.scStemTotal === undefined || root.scStemTotal > 0 || root.scStemMarked) && root.scStemState) ? (root.scFileList && root.scFileList(trackList) ? root.scStemState(absolutePath) : root.scStemState(modelData.trackId)) : ""\n'
         '\t\t\t\treadonly property int stemState: scStem === "render" ? 2 : scStem === "wait" ? 1 : (modelData.stems || 0) || (typeof root !== "undefined" && root && root.scStemMade && !isStreamingTrack && root.scStemByComputer(modelData.trackId) ? 3 : 0)\n'
         '\t\t\t\treadonly property real stemsRenderProgress: scStem === "render" ? Math.max(root.scStemOwn, 0.001) : (modelData.stemsRenderProgress || 0.0)\n'
         # #513: a streamed row whose Stems exist shows the icon and what made them. Only that: Engine has no Stems for the row itself, so everything else of it stays.

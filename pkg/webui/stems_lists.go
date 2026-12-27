@@ -454,7 +454,7 @@ func (g *tidalGateway) stemsListTracks(w http.ResponseWriter, r *http.Request, s
 	for i, e := range list {
 		paths[i] = e.Path
 	}
-	pending := stemsPending(r.Context(), paths)
+	pending := g.s.stemsPendingAt(r.Context(), paths)
 	items := []any{}
 	for _, e := range list {
 		if pending[e.Path] {
@@ -514,7 +514,7 @@ func (g *tidalGateway) stemsLocal(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		respond(w, map[string]any{"path": p, "ready": stemsReady(r.Context(), p)})
+		respond(w, map[string]any{"path": p, "ready": g.s.stemsReadyAt(r.Context(), p)})
 		return
 	}
 	if id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64); err == nil {
@@ -533,7 +533,7 @@ func (g *tidalGateway) stemsLocal(w http.ResponseWriter, r *http.Request) {
 			g.pause("stems-local")
 		}
 		if p := g.s.stemmedPathAt(ref.track, ref.gen); p != "" {
-			respond(w, map[string]any{"path": p, "ready": stemsReady(r.Context(), p)})
+			respond(w, map[string]any{"path": p, "ready": g.s.stemsReadyAt(r.Context(), p)})
 		} else {
 			http.NotFound(w, r)
 		}
