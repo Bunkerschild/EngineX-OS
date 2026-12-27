@@ -31,6 +31,10 @@ for t in linux-amd64 macos-amd64 macos-arm64 windows-amd64; do
 	cp tools/stems/worker.py tools/stems/engine_aac.py tools/stems/drive_stems.py tools/stems/official.py tools/stems/run-home-worker.sh tools/stems/run-home-worker.command tools/stems/run-home-worker.ps1 tools/stems/run-home-worker.bat tools/stems/README.md "$d/stems/"
 	chmod 644 "$d/az01_packer.py" "$d/legacy_names.py" "$d/stems/worker.py" "$d/stems/engine_aac.py" "$d/stems/drive_stems.py" "$d/stems/official.py" "$d/stems/run-home-worker.ps1" "$d/stems/run-home-worker.bat" "$d/stems/README.md"
 	chmod 755 "$d/stems/run-home-worker.command"
+	if [ "$os" != windows ]; then # asks for everything that Stems for a drive need (jacekruf, #597); it is a bash script
+		cp tools/stems/start-stems.sh "$d/stems/"
+		chmod 755 "$d/stems/start-stems.sh"
+	fi
 	chmod 755 "$d/$exe" "$d/host-install-userdata.py" "$d/host-install-fastboot.sh" "$d/stems/$stemsd" "$d/stems/run-home-worker.sh"
 	# Every launcher passes its arguments on (--uninstall, --image, --key...: BH-G2-8).
 	case $os in

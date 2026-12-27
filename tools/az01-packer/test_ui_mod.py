@@ -12700,6 +12700,7 @@ setTimeout(dump, 25000);
                         self.assertIn("stems/run-home-worker.command", znames)
                         cmd_mode = (zf.getinfo("stems/run-home-worker.command").external_attr >> 16) & 0o777
                         self.assertEqual(cmd_mode & 0o111, 0o111)
+                    self.assertEqual("stems/start-stems.sh" in znames, "windows" not in zname, zname)  # the launcher that asks (#597)
                     for name in ("LAN", "SD", "REMOTE"):  # one double-click for each way to make Stems, on a Mac only
                         self.assertEqual({f"stems/STEMS-{name}.command", f"stems/icons/STEMS-{name}.png"} <= znames, "macos" in zname, zname)
                         if "macos" in zname:
