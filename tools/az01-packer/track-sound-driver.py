@@ -19,6 +19,9 @@ cases: sound   four tones at 0, +2 and -6 %: the level of each, and the stronges
        odd     files that are not what they say (WAV, MP3, FLAC and M4A broken off at two fifths, --songs makes them with ffmpeg), mono, a twentieth of a second,
                22 to 192 kHz: played up to where they really end, behind it and backwards from there, TRACK_LOCKS='0 1' without and with Key Lock
   and with Key Lock on:
+       scan    #464, the whole range of a tempo fader, TRACK_SCAN='0.1 -0.1 ... 8 -8' %, TRACK_WAYS: a chord and two high tones (how far each is from its key in cents, by its phase,
+               and what is there beside them), kicks (how much of their attack is left) and clicks (how far beside their place); then TRACK_LONG minutes (10) at +2 % with Clean: the key,
+               the place, ticks and blocks that came late. --songs makes scan-44100.wav; scan.jsonl has every number
        keylock two tones at 0, +2, -6 and +7.9 %, backwards as well: the strongest thing beside each. Clean has nothing within 80 dB, Stock has it 14 dB below
        middle  the tempo fader in its middle and as little beside it as a panel can say: the pitch of 1 kHz to a millionth, samples left out or played twice, and
                the strongest thing beside a tone of 7 kHz. TRACK_AT='8192 8193 ...' the fader's 14 bits (or '+0.05' %), TRACK_RANGE (4 %), TRACK_SONGS, TRACK_WAYS
@@ -41,7 +44,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 import numpy as np
 
 TONES = (10000, 15000, 18000, 19000)
-TRACK_CASES = ("sound", "loud", "moves", "loads", "four", "stems", "keylock", "middle", "kmoves", "beat", "same", "lead", "double", "doubles", "first", "look", "odd", "loops", "ends")
+TRACK_CASES = ("sound", "loud", "moves", "loads", "four", "stems", "scan", "keylock", "middle", "kmoves", "beat", "same", "lead", "double", "doubles", "first", "look", "odd", "loops", "ends")
 
 
 def songs(folder):
@@ -117,6 +120,43 @@ def songs(folder):
                 for hz in 110 * 2 ** (rng.choice(24, 4, replace=False) / 12):
                     x[i:i + len(bar)] += sum(0.03 / h * np.sin(2 * np.pi * h * hz * bar[:len(x[i:i + len(bar)])] + rng.uniform(0, 6)) for h in range(1, 12)) * np.minimum(1, bar[:len(x[i:i + len(bar)])] * 50) * np.exp(-0.8 * bar[:len(x[i:i + len(bar)])])
         write("same-%d" % sr, sr, 0.8 * x[:n])
+    write("scan-44100", 44100, scan_song(44100))
+
+
+SCAN_TONES = (220.0, 277.183, 329.628, 7000.0, 11030.0)  # the case `scan`: a chord and two high tones,
+SCAN_AT = {"tones": 20, "hits": 45, "long": 75}            # the seconds where each part of its song begins
+SCAN_BEAT = 60 / 128                                      # 128 BPM: exactly 120 is what Engine shows of a song without a grid
+
+
+def scan_kick(sr):
+    t = np.arange(int(0.1 * sr)) / sr
+    noise = np.random.default_rng(7).standard_normal(len(t)) * np.exp(-t * sr / 500)
+    return (0.25 * noise + 0.5 * np.sin(2 * np.pi * (52 * t + 60 / 28 * (1 - np.exp(-28 * t))))) * np.exp(-14 * t)
+
+
+def scan_song(sr):
+    n = 700 * sr
+    x = np.zeros(n)
+    t = np.arange(int(0.12 * sr)) / sr
+    thump = 0.8 * np.sin(2 * np.pi * 60 * t) * np.exp(-30 * t)
+    beat = SCAN_BEAT * sr
+    for k in range(int((SCAN_AT["tones"] * sr - len(thump)) / beat)):
+        at = int(round(k * beat))
+        x[at:at + len(thump)] += thump
+    a, b = SCAN_AT["tones"] * sr, SCAN_AT["hits"] * sr
+    t = np.arange(b - a) / sr
+    x[a:b] = sum(0.12 * np.sin(2 * np.pi * hz * t + k) for k, hz in enumerate(SCAN_TONES))
+    kick, mark = scan_kick(sr), 0.4 * chirp(sr)
+    for k in range(int((SCAN_AT["long"] * sr - sr - b) / beat)):
+        at, half = b + int(round(k * beat)), b + int(round((k + 0.5) * beat))
+        x[at:at + len(kick)] += kick
+        x[half:half + len(mark)] += mark
+    a = SCAN_AT["long"] * sr
+    x[a:] = 0.2 * np.sin(2 * np.pi * 1000 * np.arange(n - a) / sr)
+    for k in range(int((n - sr - a) / beat)):
+        at = a + int(round((k + 0.5) * beat))
+        x[at:at + len(mark)] += mark
+    return x
 
 
 def chirp(sr):
@@ -603,6 +643,202 @@ def case_stems():
             check(max(got) - min(got) < 1.5, "%s, two decks with one song stay together while a part is out" % name, got)
         for d in (1, 2):
             put("/Engine/Deck%d/Play" % d, "state", False)
+
+
+def pitch_exact(x, hz):
+    """The frequency of a steady tone near hz, to a millionth: the spectrum for a first value, then the phase of two pieces that are further and further apart."""
+    size = 1 << 20
+    s = np.abs(np.fft.rfft(x * np.hanning(len(x)), size))
+    at, reach = int(round(hz * size / RATE)), int(hz * 0.006 * size / RATE) + int(1.5 * size / RATE)
+    k = at - reach + int(np.argmax(s[at - reach:at + reach + 1]))
+    u, v, w = np.log(s[k - 1:k + 2] + 1e-30)
+    hz = (k + 0.5 * (u - w) / (u - 2 * v + w)) * RATE / size
+    for span in (len(x) // 8, len(x) // 4, len(x) // 2):
+        win, t = np.hanning(span), np.arange(2 * span) / RATE
+        turned = x[:2 * span] * np.exp(-2j * np.pi * hz * t)
+        a_, b_ = np.dot(turned[:span], win), np.dot(turned[span:], win)
+        hz += np.angle(b_ * np.conj(a_)) / (2 * np.pi) * RATE / span
+    return hz
+
+
+def beside_of(x, tones):
+    """Each tone's pitch in cents from where it should be; then for the chord and for the two high tones apart: all that is there beside them in dB under them, and the
+    strongest single line of that, in dB under the loudest of them.
+    The frequencies are fitted together with the levels: a thousandth of a hertz beside would already leave 35 dB of one tone."""
+    found = np.array([pitch_exact(x, hz) for hz in tones])
+    t = (np.arange(len(x)) - len(x) / 2) / RATE
+    w = np.sqrt(np.hanning(len(x)))
+    for _ in range(5):
+        basis = np.stack([f(2 * np.pi * hz * t) for hz in found for f in (np.cos, np.sin)], 1)
+        fit = np.linalg.lstsq(basis * w[:, None], x * w, rcond=None)[0]
+        slope = np.stack([2 * np.pi * t * (-fit[2 * i] * basis[:, 2 * i + 1] + fit[2 * i + 1] * basis[:, 2 * i]) for i in range(len(tones))], 1)
+        more = np.linalg.lstsq(np.concatenate([basis, slope], 1) * w[:, None], x * w, rcond=None)[0]
+        found += more[2 * len(tones):]
+    basis = np.stack([f(2 * np.pi * hz * t) for hz in found for f in (np.cos, np.sin)], 1)
+    fit = np.linalg.lstsq(basis * w[:, None], x * w, rcond=None)[0]
+    rest, loud = x - basis @ fit, np.hypot(fit[0::2], fit[1::2])
+    f, left = np.fft.rfftfreq(len(x), 1 / RATE), np.abs(np.fft.rfft(rest * w)) ** 2
+    line = spectrum(rest)
+    bands = []
+    for low_, high_, of in ((30, 2000, range(3)), (2000, 20000, range(3, len(tones)))):  # the chord, and the two high tones
+        here = (f >= low_) & (f < high_)
+        tone = sum(np.sum((basis[:, 2 * i:2 * i + 2] @ fit[2 * i:2 * i + 2] * w) ** 2) for i in of)
+        all_ = 10 * np.log10(2 * left[here].sum() / len(x) / tone + 1e-20)
+        worst = 20 * np.log10(line[int(low_ * len(x) / RATE):int(high_ * len(x) / RATE)].max() / max(loud[i] for i in of) + 1e-12)
+        bands.append((float(all_), float(worst)))
+    return [1200 * np.log2(v / hz) for v, hz in zip(found, tones)], bands[0], bands[1]
+
+
+def on_a_line(times, step):
+    """Clicks that come every `step` seconds: how far the step they really come in is from that, in millionths, and how far beside their even way they are, in samples."""
+    times = np.asarray(times)
+    k = np.round((times - times[0]) / step)
+    a_, b_ = np.polyfit(k, times, 1)
+    return (a_ / step - 1) * 1e6, (times - a_ * k - b_) * RATE
+
+
+def attacks(x, times, speed):
+    """The kicks of the song that stand half a beat in front of these clicks: how much of the energy of their first 60 ms is in the attack, its first 2 ms, against the song's own,
+    in dB, and what is heard of them from 12 to 2 ms before their time, against that attack."""
+    src = scan_kick(44100)
+    as_played = np.interp(np.arange(int(0.06 * RATE)) / RATE, np.arange(len(src)) / 44100, src)
+    short = np.concatenate([np.zeros(int(0.012 * RATE)), as_played[:int(0.012 * RATE)]])
+
+    def of(v, sr):  # the energy of the first 2 ms of the attack, its change from sample to sample, and of the first 60 ms
+        return np.sum(np.diff(v[:int(0.002 * sr) + 1]) ** 2) * sr, np.sum(v[1:int(0.06 * sr) + 1] ** 2) / sr
+    want_first, want_all = of(np.concatenate([[0], src]), 44100)
+    got, early = [], []
+    for when in times:
+        at = int(round((when - SCAN_BEAT / 2 / speed) * RATE)) - int(0.012 * RATE)
+        lo = at - int(0.006 * RATE)
+        if lo < 0 or at + int(0.09 * RATE) >= len(x):
+            continue
+        c = np.correlate(x[lo:at + len(short) + int(0.006 * RATE)], short, "valid")
+        on = lo + int(np.argmax(c)) + int(0.012 * RATE)
+        first, all_ = of(x[on - 1:on + int(0.07 * RATE)], RATE)
+        gain = all_ / want_all
+        before = np.diff(x[on - int(0.012 * RATE):on - int(0.002 * RATE)])
+        got.append(10 * np.log10(first / (want_first * gain) + 1e-20))
+        early.append(10 * np.log10(np.sum(before ** 2) * RATE / (want_first * gain) + 1e-20))
+    return (float(np.mean(got)), float(min(got)), float(max(got)), float(max(early))) if got else (0.0, 0.0, 0.0, 0.0)
+
+
+def scan_point(name, pct):
+    speed = 1 + pct / 100
+    tempo(1, pct)
+    go_to(SCAN_AT["tones"] + 2)
+    play()
+    time.sleep(0.8)
+    began = frames()
+    cents, chord, high = beside_of(take(4.0), SCAN_TONES)
+    if os.environ.get("TRACK_KEEP"):
+        keep("scan-tones-%s-%g" % (name, pct), began, frames() - began)
+    go_to(SCAN_AT["hits"] + 1)
+    time.sleep(0.8)
+    y = take(4.5)
+    times = [v / 1000 for v in marks(y, RATE)]
+    ppm, off = on_a_line(times, SCAN_BEAT / speed)
+    mean, least, most, early = attacks(y, times, speed)
+    return {"way": name, "tempo": pct, "cents": [round(float(v), 4) for v in cents], "chord": [round(v, 1) for v in chord], "high": [round(v, 1) for v in high], "attack": [round(mean, 2), round(least, 2), round(most, 2)],
+            "early": round(early, 1), "clicks": len(times), "ppm": round(float(ppm), 1), "off": round(float(np.abs(off).max()), 2)}
+
+
+def blocks_late(since):
+    """Blocks that the sandbox's sound card got more than 50 ms after their time: it begins its clock anew then."""
+    rec = np.fromfile(PCM + ".t", dtype="<u8")
+    rec = rec[:len(rec) // 3 * 3].reshape(-1, 3).astype(np.int64)
+    rec = rec[rec[:, 0] >= since]
+    step = np.diff(rec[:, 2]) - rec[1:, 1] * 1000000000 // RATE
+    return int((step > 1000000).sum()), len(rec)
+
+
+def scan_long(pct, minutes):
+    speed = 1 + pct / 100
+    tempo(1, pct)
+    go_to(SCAN_AT["long"] + 1)
+    play()
+    time.sleep(1.5)
+    begin, count, piece = frames(), int(minutes * 60 * RATE), 20 * RATE
+    until(frames, lambda n: n >= begin + count, minutes * 90 + 60, 2)
+    win, hop = int(0.04 * RATE), RATE // 100
+    w, turns, times, done = np.hanning(win), [], [], 0
+    mark, top, missed = chirp(RATE), 0.0, 0
+    while done + piece <= count:
+        x = pcm(begin + done, piece + RATE // 10)[:, 0]
+        carried = np.exp(-2j * np.pi * 1000 * (np.arange(piece + win) + done) / RATE) * x[:piece + win]
+        turns.append(np.angle(np.array([np.dot(carried[i:i + win], w) for i in range(0, piece, hop)])))
+        size = 1 << int(np.ceil(np.log2(len(x) + len(mark))))
+        f = np.fft.fft(x, size) * np.conj(np.fft.fft(mark, size))
+        f[size // 2 + 1:] = 0
+        f[:int(2500 * size / RATE)] = 0  # the tone under the clicks would pull at where they are found
+        f[1:size // 2] *= 2
+        e = np.abs(np.fft.ifft(f))[:len(x)]
+        if not times:
+            top = e[:2 * RATE].max()
+            times.append((int(np.argmax(e > top / 2)) + int(np.argmax(e[int(np.argmax(e > top / 2)):][:int(0.02 * RATE)]))) / RATE)
+        step, reach = SCAN_BEAT / speed, int(0.02 * RATE)
+        while True:  # each one where it is due after the one before
+            due = int(round((times[-1] + step) * RATE)) - done
+            if due >= piece:
+                break
+            k_ = due - reach + int(np.argmax(e[due - reach:due + reach]))
+            u, v, z = e[k_ - 1:k_ + 2]
+            if v > top / 5:
+                times.append((done + k_ + 0.5 * (u - z) / (u - 2 * v + z)) / RATE)
+            else:
+                times.append((done + due) / RATE)
+                missed += 1
+        done += piece
+    turn = np.unwrap(np.concatenate(turns))
+    t = np.arange(len(turn)) * hop / RATE
+    k, b = np.polyfit(t, turn, 1)
+    hz = 1000 + k / (2 * np.pi)
+    beside = (turn - k * t - b) / (2 * np.pi * hz) * RATE
+    ticks = int((np.abs(beside[4:] - beside[:-4]) > 0.7).sum())
+    ppm, off = on_a_line(times, SCAN_BEAT / speed)
+    late, blocks = blocks_late(begin)
+    return {"way": "clean", "tempo": pct, "long": round(done / RATE), "cents": round(float(1200 * np.log2(hz / 1000)), 5), "wander": round(float(np.abs(beside).max()), 2), "ticks": ticks,
+            "clicks": len(times), "missed": missed, "ppm": round(float(ppm), 2), "off": round(float(np.abs(off).max()), 2), "late": late, "blocks": blocks}
+
+
+def scan_note(row):
+    with open(os.path.join(a.out, "scan.jsonl"), "a") as f:
+        f.write(json.dumps(row) + "\n")
+
+
+def case_scan():
+    """Key Lock over the whole range of a tempo fader, as the official software has it and with Clean (#464)."""
+    started()
+    load_known("scan-44100.wav", 1)
+    put("/Engine/Deck1/Track/KeyLock", "state", True)
+    js("(tr('/Engine/Deck1/SpeedRange').string = '8', 1)")
+    tempos = [float(v) for v in os.environ.get("TRACK_SCAN", "0.1 -0.1 0.5 -0.5 1 -1 2 -2 4 -4 8 -8").split()]
+    for name in os.environ.get("TRACK_WAYS", "stock clean").split():
+        sound(name)
+        for pct in tempos:
+            row = scan_point(name, pct)
+            scan_note(row)
+            cents = max(row["cents"], key=abs)
+            text = "%s, Key Lock on, %+.1f %%" % (name, pct)
+            detail = "at most %+.4f cents from the key (%s); beside the chord %.1f dB (one line %.1f), beside the high tones %.1f dB (one line %.1f); kick's attack %+.2f dB (%+.2f to %+.2f), before it %.1f dB; %d clicks, at most %.2f samples beside (%+.1f ppm)" % (
+                cents, " ".join("%+.3f" % v for v in row["cents"]), *row["chord"], *row["high"], *row["attack"], row["early"], row["clicks"], row["off"], row["ppm"])
+            if name == "clean":
+                check(abs(cents) < 0.05 and row["high"][0] < -55 and row["clicks"] >= 6 and row["off"] < 3, text, detail)
+            else:
+                say("INFO", text, detail)
+        say("INFO", "scan, %s done" % name)
+    minutes = float(os.environ.get("TRACK_LONG", "10"))
+    if minutes > 0:
+        sound("clean")
+        row = scan_long(2.0, minutes)
+        scan_note(row)
+        check(abs(row["cents"]) < 0.01 and row["ticks"] == 0 and row["off"] < 3 and row["missed"] == 0 and row["late"] == 0,
+              "clean, Key Lock on, +2 %%, %d s of play" % row["long"], json.dumps(row))
+        guard = log_lines("the clean track sound:")
+        check(not guard, "clean, ten minutes: the time guard did not step back and the card had no gap", guard[-3:])
+    play(False)
+    put("/Engine/Deck1/Track/KeyLock", "state", False)
+    tempo(1, 0)
 
 
 def case_keylock():
@@ -1379,7 +1615,7 @@ def case_ends():
                       "the end of %s, Key Lock %s, %+d %%" % (name, "on" if lock else "off", pct), "ms heard, dB, plays on, place: stock %s, clean %s" % (got["stock"], got["clean"]))
 
 
-ORDER = {"ends": case_ends, "odd": case_odd, "loops": case_loops, "keylock": case_keylock, "middle": case_middle, "kmoves": lambda: case_moves(True), "beat": case_beat, "same": case_same, "lead": case_lead, "double": case_double, "doubles": case_doubles, "first": case_first, "look": case_look, "sound": case_sound, "loud": case_loud, "moves": case_moves, "loads": case_loads, "four": case_four, "stems": case_stems}
+ORDER = {"ends": case_ends, "odd": case_odd, "loops": case_loops, "keylock": case_keylock, "middle": case_middle, "kmoves": lambda: case_moves(True), "beat": case_beat, "same": case_same, "lead": case_lead, "double": case_double, "doubles": case_doubles, "first": case_first, "look": case_look, "sound": case_sound, "loud": case_loud, "moves": case_moves, "loads": case_loads, "four": case_four, "stems": case_stems, "scan": case_scan}
 if not until(lambda: seen[0], bool, 200, 1):
     say("FAIL", "Engine's UI did not come up")
     sys.exit(1)
