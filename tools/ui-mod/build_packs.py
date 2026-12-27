@@ -9865,7 +9865,7 @@ SERVICES_MAIN = """
 		scAutoMixRange = v.autoMixRange === "20" || v.autoMixRange === "50" ? parseInt(v.autoMixRange) : 0
 		scAutoMixBars = [2, 4, 8, 16].indexOf(Number(v.autoMixBars)) >= 0 ? Number(v.autoMixBars) : 4
 		scAutoMixReturn = v.autoMixReturn !== false
-		scAutoMixReturnBars = scAmBackBars(v.autoMixReturnBars)
+		if (typeof scAmBackBars === "function") scAutoMixReturnBars = scAmBackBars(v.autoMixReturnBars)
 		if (v.autoMix && !scAutoMix && scAutoMixKnown && scAmContinue) scAmContinue.state = true // chosen in the Web Console: it stands on Continue
 		scAutoMix = !!v.autoMix
 		scAutoMixKnown = true
