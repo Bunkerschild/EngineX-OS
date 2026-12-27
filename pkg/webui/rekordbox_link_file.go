@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -66,6 +68,35 @@ func parseNetFile(file string) (owner, volume, inside string, ok bool) {
 
 func volumeNameOK(volume string) bool {
 	return volume != "" && volume != "." && volume != ".." && volume != "(Unknown)" && !strings.ContainsAny(volume, "/\\")
+}
+
+// volumeFile is the file inside a drive of this deck, by the name Engine gives the drive on the network. There a real unit
+// writes the socket behind the label ("KDATA (USB 2)"), which the folder of the mount does not have. The folder with just
+// that name comes first: a label can end like that itself. Then the one with the label, or of two drives with one label
+// (the second one's folder has a number behind it) the one that has the file.
+func (s *Server) volumeFile(volume, inside string) string {
+	root := s.onDemandMediaRoot()
+	file := filepath.Join(root, volume, inside)
+	i := strings.LastIndex(volume, " (")
+	if i <= 0 || !strings.HasSuffix(volume, ")") || !volumeNameOK(volume[:i]) {
+		return file
+	}
+	if _, err := os.Lstat(filepath.Join(root, volume)); !errors.Is(err, fs.ErrNotExist) {
+		return file
+	}
+	label := volume[:i]
+	file = filepath.Join(root, label, inside)
+	if regularAudioFile(file) {
+		return file
+	}
+	drives, _ := os.ReadDir(root)
+	for _, d := range drives {
+		number, same := strings.CutPrefix(d.Name(), label)
+		if other := filepath.Join(root, d.Name(), inside); same && d.IsDir() && strings.Trim(number, " _-.()0123456789") == "" && regularAudioFile(other) {
+			return other
+		}
+	}
+	return file
 }
 
 // peerFileKey is where a deck that has no RekordboxPeerFileRoute is remembered as such, apart from the row fill's note.
@@ -175,7 +206,7 @@ func (s *Server) serveRekordboxFile(w http.ResponseWriter, r *http.Request, what
 			writeRekordboxFile(w, body)
 			return
 		}
-		req.File = filepath.Join(s.onDemandMediaRoot(), volume, inside)
+		req.File = s.volumeFile(volume, inside)
 	}
 	s.answerRekordboxFile(w, r.Context(), what, req)
 }
@@ -254,5 +285,5 @@ func (s *Server) handlePeerRekordboxFile(w http.ResponseWriter, r *http.Request)
 	}
 	ctx, stop := context.WithTimeout(ctx, rbLinkFileWait(req.What)-rbLinkAnswerMargin)
 	defer stop()
-	s.answerRekordboxFile(w, ctx, req.What, rbFileRequest{File: filepath.Join(s.onDemandMediaRoot(), req.Volume, req.Path), RGB: req.RGB})
+	s.answerRekordboxFile(w, ctx, req.What, rbFileRequest{File: s.volumeFile(req.Volume, req.Path), RGB: req.RGB})
 }

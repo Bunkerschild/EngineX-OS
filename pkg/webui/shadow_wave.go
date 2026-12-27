@@ -31,7 +31,7 @@ func (s *Server) fetchShadowWave(ctx context.Context, net string) []byte {
 		b, _, _ := s.linkFile(ctx, owner, volume, inside, rbFileWave, false)
 		return b
 	}
-	mount, enginePath, found := fileOnStick(filepath.Join(s.onDemandMediaRoot(), volume, inside), s.onDemandMediaRoot())
+	mount, enginePath, found := fileOnStick(s.volumeFile(volume, inside), s.onDemandMediaRoot())
 	if !found || bridge.Off(mount) {
 		return nil
 	}
