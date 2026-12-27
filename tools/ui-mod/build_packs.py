@@ -111,11 +111,14 @@ SPLASH_GOES = [
     ("duration: PlanckGUI.views.splashScreenController.viewModel.hasConfirmation ? 1000 : 2000\n", "duration: 300\n"),
 ]
 
-# A first-generation deck with its film (splash_anim.py scBootAnimFirst): the film began a few seconds ago only, so it may stay as long as stock's own
-# picture does, 2.5 s from the moment Engine is ready to the end of the fade, and never longer. A touch ends it at once.
+# A first-generation deck with its film (splash_anim.py `stays`): it runs from power-on on (enginex-start-film.service) and is over, or nearly, when Engine is
+# ready. What is left then may still play, 4 s at the longest. It is asked for with the first turn of Engine's own thread, for that is what "ready" is here (see
+# SPLASH_GOES). A touch ends it at once.
 SPLASH_STAYS = ("        SequentialAnimation {\n            running: PlanckGUI.views.splashScreenController.viewModel.isUnlocked\n",
-                "        Timer {\n            interval: 2100\n            running: scBootAnim.stays && PlanckGUI.views.splashScreenController.viewModel.isUnlocked\n"
-                "            onTriggered: scBootAnim.filmDone = true\n        }\n\n"
+                "        Timer {\n            property bool asked: false\n            interval: 1; repeat: true\n"
+                "            running: scBootAnim.stays && PlanckGUI.views.splashScreenController.viewModel.isUnlocked\n"
+                "            onTriggered: {\n                const left = asked ? 0 : scBootAnim.filmLeft()\n                asked = true\n"
+                "                if (left > 0) interval = left\n                else scBootAnim.filmDone = true\n            }\n        }\n\n"
                 "        SequentialAnimation {\n            running: PlanckGUI.views.splashScreenController.viewModel.isUnlocked && !scBootAnim.stays\n")
 
 BOOT_READY = r'''
