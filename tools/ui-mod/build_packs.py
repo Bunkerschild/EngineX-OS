@@ -20404,6 +20404,11 @@ def edits(dev: bool):
              "\t\t\tparent: Overlay.overlay ? Overlay.overlay : uiContainer\n"
              "\t\t\tanchors.fill: parent\n"),
         ],
+        # #596: press and hold E or U for the two letters Czech still missed. This is the layout Engine uses; our own copy of it (keyboard_layouts/en_US) takes
+        # its place only beside a keyboard Mod and has them too.
+        "QtQuick/VirtualKeyboard/content/layouts/EngineOS/en_US/main.qml": [
+            ('alternativeKeys: "êëèeé"', 'alternativeKeys: "ěêëèeé"'),
+            ('alternativeKeys: "űūũûuüúù"', 'alternativeKeys: "ůűūũûuüúù"')],
         # #175: natural PNG dimensions shrink with UI Scale; fill the logical canvas.
         # Keep the stock geometryTag and multi-screen image selection for every panel,
         # and layer the 60 fps GPU scene-graph ŽITO boot animation over the static fallback.
