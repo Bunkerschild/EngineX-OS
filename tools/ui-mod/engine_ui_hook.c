@@ -1676,6 +1676,7 @@ static struct mixer_inputs mi;
 static struct mi_change mi_change; /* the DVS worker's */
 static int mi_wanted;              /* a deck other than Deck 4 uses DVS, on one of these units */
 static int mi_zone;                /* Zone is on: Engine plays Deck 4 on its Zone channels only, and way 1 has no place for them */
+static int mi_unit;                /* one of these units */
 static uint8_t mi_ch3;             /* DVS_CH3_*: why CH3 is not used although it is wanted */
 static int mi_other;               /* the last output Engine opened on the card of the mixer hardware has another form than mi_out needs: channels << 8 | format */
 static int mi_card;                /* the mixer hardware works as a computer's sound card now, and the decks read their inputs there */
@@ -1691,6 +1692,7 @@ static void dvs_refresh_deck_bindings_locked(const char *board_code, uint32_t ob
     uint32_t wants = 0u;
     for (unsigned d = 0u; d < 4u; d++) if (dvs_requested_modes[d]) wants |= UINT32_C(1) << d;
     const int prime4 = board_code && dvs_rt_is_prime4(board_code);
+    if (prime4) __atomic_store_n(&mi_unit, 1, __ATOMIC_RELEASE);
     const int g2 = board_code && dvs_rt_ascii_eq_ci(board_code, "JP24") && capacity >= 3u;
     if (g2 || (prime4 && __atomic_load_n(&mi_card, __ATOMIC_ACQUIRE))) {
         dvs_rt_pairs_for_card(wants, home, order);
@@ -2527,7 +2529,9 @@ long snd_pcm_readi(void *pcm, void *buffer, unsigned long size) {
     }
     int dvs_muted = 0;
     if (dvs_ref) {
-        const int card = MI_GET(mi.armed) && mi_block(&dvs_info) && mi_hear(&mi, buffer, (uint32_t)rc) && (MI_GET(mi.want) || MI_GET(mi.now));
+        /* mi_out: only the PRIME 4s have it. They are heard also while CH3 is not wanted, for the journal (mi_watch, mi_silent); nothing else of theirs is touched then. */
+        const int second = (MI_GET(mi.armed) || MI_GET(mi_out)) && mi_block(&dvs_info) && mi_hear(&mi, buffer, (uint32_t)rc);
+        const int card = second && MI_GET(mi.armed) && (MI_GET(mi.want) || MI_GET(mi.now));
         if (card) mi_place(buffer, (uint32_t)rc);
         dvs_muted = dvs_rt_capture_tap_and_mute(&dvs_ring, buffer, (uint32_t)rc,
                                                 dvs_info.format, dvs_info.channels,
@@ -2962,7 +2966,7 @@ static void led_catch_up(int (*real)(void *, void *), void *handle) {
 enum { MI_WAY_ASK = 0, MI_WAY_CARD = 1, MI_WAY_ENGINE = 2, MI_SET_UP_MS = 2600 /* Engine asks every 2.5 s until it is answered */ };
 static const uchar mi_say[9] = {0xF0, 0x00, 0x02, 0x0B, 0x00, 0x08, 0x63, 0x00, 0x01};
 static pthread_mutex_t mi_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct { int known, client, port, direct; uint64_t ms; } mi_engine; /* where Engine says it, and when it did last; under mi_mu */
+static struct { int known, client, port, direct, way; uint64_t ms; } mi_engine; /* where Engine says it, what it said last and when; under mi_mu */
 static int mi_holds; /* way 1 is asked for: Engine's way 2 is answered here; under mi_mu */
 static void *mi_seq, *mi_seq_fn[10];
 static uint64_t mono_ms_now(void);
@@ -2992,7 +2996,9 @@ static int mi_engine_says(void *handle, const uchar *e) {
         mi_engine.client = mi_engine.direct ? e[14] : id ? id(handle) : -1;
         mi_engine.port = mi_engine.direct ? e[15] : e[13];
         mi_engine.known = way != MI_WAY_CARD && mi_engine.client >= 0; /* way 1 is Engine's last word: it hands the unit to a computer */
+        mi_engine.way = way;
         mi_engine.ms = mono_ms_now();
+        MI_SET(mi.still, 0); /* what is captured while it changes over is not counted (mi_silent) */
     }
     pthread_mutex_unlock(&mi_mu);
     if (!hold && way != MI_WAY_CARD) mi_hush();
@@ -3005,7 +3011,11 @@ static void mi_engine_sets(const uchar *e) {
     uint32_t cc[2]; /* ALSA's snd_seq_ev_ctrl_t: the controller, its value */
     if (e[0] != 10 /* SND_SEQ_EVENT_CONTROLLER */ || e[16] != 15) return;
     memcpy(cc, e + 20, sizeof cc);
-    if (cc[0] == 0x65u) __atomic_store_n(&mi_zone, cc[1] != 0u, __ATOMIC_RELEASE);
+    if (cc[0] == 0x65u && __atomic_exchange_n(&mi_zone, cc[1] != 0u, __ATOMIC_ACQ_REL) != (cc[1] != 0u) && __atomic_load_n(&mi_unit, __ATOMIC_ACQUIRE)) {
+        /* #506: what the ZONE socket plays does not follow the MASTER knob either way. */
+        if (cc[1]) fprintf(stderr, "engine-ui-hook: DVS: Zone is on: the ZONE socket plays CH%u before its fader\n", cc[1]);
+        else fprintf(stderr, "engine-ui-hook: DVS: Zone is off: the ZONE socket plays the main mix\n");
+    }
     if (cc[0] == 0x5fu && cc[1] <= 20u) MI_SET(mi.phones, mi_phones_more((int)cc[1] - 10));
 }
 
@@ -3089,6 +3099,29 @@ static void mi_lights(int (*real)(void *, void *), void *handle, const uchar *e)
     if ((e[0] == 6 || e[0] == 7) /* note on, off */ && e[16] == 15 && e[17] >= 12 && e[17] < 16) {
         memcpy(mi_light[e[17] - 12], e, SEQ_EV_SIZE);
         mi_light_of[e[17] - 12] = handle;
+    }
+}
+
+/* #506, for the journal only: how the mixer hardware of a PRIME 4 works while the hook does not change it, and whether its capture 3/4 are silent in Engine's
+ * way. With the settings poll, which runs on every unit and wakes every second or two anyway. */
+static void mi_journal(uint64_t now_ms) {
+    const unsigned rate = MI_GET(mi_out) ? MI_GET(mi_out_rate) : 0u; /* only the PRIME 4s have it */
+    if (!rate || !hf_on(HF_DVS)) return;
+    pthread_mutex_lock(&mi_mu);
+    const int spoken = mi_engine.ms != 0u, engines = mi_engine.way == MI_WAY_ENGINE && (int64_t)(now_ms - mi_engine.ms) >= 500;
+    pthread_mutex_unlock(&mi_mu);
+    const int first_look = !mi.journal.seen;
+    const enum mi_way way = mi_watch(&mi.journal, &mi);
+    static const char *const ways[] = {"", "in Engine's way", "as a computer's sound card", "mixing by itself, as after a reset"};
+    if (way && mi.journal.lines < 12u) {
+        mi.journal.lines++;
+        if (first_look) fprintf(stderr, "engine-ui-hook: DVS: the mixer hardware is found working %s (Engine has %s to it)\n", ways[way], spoken ? "spoken" : "not yet spoken");
+        else fprintf(stderr, "engine-ui-hook: DVS: the mixer hardware now works %s, and the hook did not change it\n", ways[way]);
+    }
+    if (mi_silent(&mi.journal, &mi, engines && !MI_GET(mi.want), rate)) {
+        const uint32_t frames = MI_GET(mi.still_frames), most = MI_GET(mi.still_most);
+        if (!most) fprintf(stderr, "engine-ui-hook: DVS: capture 3/4 in the first %u s of Engine's way: exactly silent\n", frames / rate);
+        else fprintf(stderr, "engine-ui-hook: DVS: capture 3/4 in the first %u s of Engine's way: not silent, up to %u of 2147483647 (the hook takes up to 8192 for silence)\n", frames / rate, most);
     }
 }
 
@@ -4623,6 +4656,7 @@ static void lim_poll_step(int fs_event, int inotify_active) {
     song_sound_poll();
     mod_sound_poll();
     xrun_publish_once();
+    mi_journal(mono_ms_now()); /* #506 */
     static struct stat previous;
     static int had_settings;
     static char last_settings_path[PATH_MAX];
@@ -5213,6 +5247,24 @@ static int dvs_key_tell(uint64_t now, char *line, size_t size) {
     return used;
 }
 
+/* #506: what arrives on each input of a PRIME 4, as the decks read it: the loudest of each minute of DVS, for whoever reads the journal afterwards. DVS worker. */
+static int dvs_levels_tell(uint64_t now, const uint16_t chan[DVS_RT_MAX_CHANNELS], char *line, size_t size) {
+    static uint64_t since, last;
+    static unsigned most[DVS_RT_MAX_CHANNELS];
+    if (!last || now - last > 2000u) { /* DVS has just come on */
+        since = now;
+        memset(most, 0, sizeof most);
+    }
+    last = now;
+    for (unsigned c = 0u; c < DVS_RT_MAX_CHANNELS; c++)
+        if (chan[c] > most[c]) most[c] = chan[c];
+    if (now - since < 60000u) return 0;
+    snprintf(line, size, "1/2 %u/%u, 3/4 %u/%u, 5/6 %u/%u, 7/8 %u/%u", most[0], most[1], most[2], most[3], most[4], most[5], most[6], most[7]);
+    since = now;
+    memset(most, 0, sizeof most);
+    return 1;
+}
+
 /* PRIME 4 / PRIME 4+: hands CH3 over while a deck needs it (mixer_inputs.h). DVS worker. */
 static void mi_tick(uint64_t now_ms) {
     struct alsa_pcm_info take;
@@ -5246,6 +5298,11 @@ static void mi_tick(uint64_t now_ms) {
         fprintf(stderr, "engine-ui-hook: DVS: the mixer hardware does not go back: the decks stay 10 dB quieter, and it is asked again\n");
     if (mi_change.state != before && mi_change.state == MI_REFUSED)
         fprintf(stderr, "engine-ui-hook: DVS: asked for CH3, the mixer hardware %s: CH4 is the only input\n", mi_change.why);
+    if (mi_change.left && mi_change.odd < 12u) { /* #506 */
+        mi_change.odd++;
+        fprintf(stderr, "engine-ui-hook: DVS: the mixer hardware went back to Engine's way by itself\n");
+    }
+    mi_change.left = 0;
     const int other = MI_GET(mi_other), taken = in && !(alsa_meta_unpack((const void *)in, __atomic_load_n(&dvs_capture_meta, __ATOMIC_ACQUIRE), &take) && mi_block(&take));
     const uint8_t ch3 = !wanted ? DVS_CH3_USED : zone ? DVS_CH3_ZONE : mi_change.state == MI_REFUSED ? DVS_CH3_REFUSED
                       : mi_change.state != MI_FIRST || (streams && set_up) ? DVS_CH3_USED : other || taken ? DVS_CH3_FORMAT : DVS_CH3_SETUP;
@@ -5352,6 +5409,9 @@ static void *dvs_worker_thread(void *arg) {
             if (nf > DVS_IPC_MAX_FRAMES) nf = DVS_IPC_MAX_FRAMES;
             dvs_inputs_listen(&in, pcm, nf, cur_rate, now_ms);
             dvs_missing_listen(chan_peaks, nf, cur_rate);
+            char levels[96];
+            if (__atomic_load_n(&mi_unit, __ATOMIC_ACQUIRE) && dvs_levels_tell(now_ms, chan_peaks, levels, sizeof levels))
+                fprintf(stderr, "engine-ui-hook: DVS: loudest on each input in the last minute, of 32767: %s\n", levels);
             if (sock_fd >= 0) {
                 dvs_fill_ipc_hdr(&hdr, cur_rate, bound, want, pair_peaks, chan_peaks, &in, now_ms);
                 hdr.frames = (uint16_t)nf;

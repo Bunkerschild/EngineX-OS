@@ -25,6 +25,9 @@
  * 13. A mix that is too loud for the second way is turned down as a whole and stays so from beat to beat: it is still the song, and it does not come back
  *     louder than it was.
  * 14. The Headphone Gain of the settings reaches as far as in Engine's way: at +10 a deck's CUE is as loud there as ever, never louder, and the master does not change for it.
+ * 15. The journal says how the hardware is found, when it works another way or goes back without the hook, when Zone goes on and off, and what arrived on the inputs
+ *     in each minute of DVS; nothing of that in an evening of ordinary changes. It only writes: nothing is said to the hardware or changed in what is played (#506).
+ * 16. It says once whether capture 3/4 were silent to the last bit in the first minute of Engine's way, counting nothing while the hardware may work another way.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later WITH EngineX-exception (see LICENSE-EXCEPTION)
  */
@@ -52,6 +55,7 @@ static struct {
     int filled;           /* blocks in the queue */
     long played;          /* frames */
     double noise, tone3, tone4; /* levels of the two raw inputs */
+    double hum;           /* capture 3/4 carries this in Engine's way */
     int dither;           /* the largest value of a channel that carries nothing, in steps of 32 bits */
 } hw;
 
@@ -108,11 +112,14 @@ static void hw_capture(int32_t *b) {
         const double n = hw.noise * ((double)(seed >> 16 & 255) - 127.5) / 127.5;
         const double l4 = hw.tone4 * sin(TURN * 1000.0 * t) + n, r4 = hw.tone4 * cos(TURN * 1000.0 * t) + n;
         const double mix = paused ? 0.0 : .7 * master_at(capture_t); /* the unit's mix, 3 dB below the master */
-        if (hw.way == 1) {
+        if (hw.way == 3) { /* mixing by itself, as after a reset: CH3 and CH4 on 5/6 and 7/8 */
+            ch[4] = l3; ch[5] = r3; ch[6] = l4; ch[7] = r4;
+        } else if (hw.way == 1) {
             ch[0] = l3; ch[1] = r3; ch[2] = l4; ch[3] = r4;
             ch[4] = ch[5] = hw.mute ? 0.0 : mix * MI_LOW; /* made of Engine's raised master, 20 dB lower */
         } else {
             ch[0] = ch[1] = mix; ch[4] = l4; ch[5] = r4;
+            ch[2] = ch[3] = hw.hum;
         }
         for (int c = 0; c < MI_CH; c++) b[c] = s32(ch[c]) + (hw.dither ? (int)((seed >> (c * 2) & 0xffff) % (unsigned)(2 * hw.dither + 1)) - hw.dither : 0);
     }
@@ -231,6 +238,8 @@ static int engine_hears_input;  /* a raw input came through to Engine */
 static int check_capture = 1;
 static int no_capture;          /* Engine does not capture for so many blocks (-1: ever) */
 static int no_ticks;            /* the worker does not come to look */
+static int no_journal;          /* nor the settings poll */
+static unsigned blocks;
 static int peak[4];             /* what reached the decoder, by pair */
 static void block(void) {
     static int32_t in[N * MI_CH], made[N * MI_CH];
@@ -267,6 +276,7 @@ static void block(void) {
         clock_ms += 3;
         if (!no_ticks) mi_tick(clock_ms);
     }
+    if (++blocks % 170u == 0u && !no_journal) mi_journal(clock_ms); /* the settings poll: once a second or so */
     if (mi_card && hw.way != 1) hw.believed++;
     if (hw.answers) { /* JC11_Mixer_Device.qml: any answer but "0" and it says 2 again */
         hw.answers = 0;
@@ -507,6 +517,213 @@ static void test_engine_sets_up_anew(const char *dir) {
     hw.answers = 0; /* it quits and does not listen any more */
     dvs_on(0); run(1000);
     assert(hw.way == 1 && !mi_card); /* and the hook says nothing after it */
+    stop();
+}
+
+/* What the hook writes into the journal from listen_in() on. */
+static char journal[65536];
+static FILE *journal_file;
+static int journal_to;
+static void listen_in(void) {
+    fflush(stderr);
+    journal_file = tmpfile();
+    journal_to = dup(2);
+    assert(journal_file && journal_to >= 0 && dup2(fileno(journal_file), 2) == 2);
+}
+static void listen_out(void) {
+    fflush(stderr);
+    assert(dup2(journal_to, 2) == 2 && !close(journal_to));
+    rewind(journal_file);
+    journal[fread(journal, 1, sizeof journal - 1, journal_file)] = 0;
+    assert(!fclose(journal_file));
+    fputs(journal, stderr);
+}
+static int said(const char *what) {
+    int n = 0;
+    for (const char *at = journal; (at = strstr(at, what)) != NULL; at++) n++;
+    return n;
+}
+
+static const char found[] = "is found working", changed[] = "and the hook did not change it", itself[] = "went back to Engine's way by itself",
+                  three[] = "capture 3/4 in the first", silent[] = "s of Engine's way: exactly silent";
+
+/* #506: the hardware's way is what it is, whatever the hook holds it for. */
+static void test_how_it_is_found(const char *dir) {
+    start(dir, "JC11"); /* a restart that leaves the hardware as the session before had it */
+    hw.way = hw.next = 1;
+    listen_in();
+    run(2500);
+    listen_out();
+    assert(said("is found working as a computer's sound card (Engine has not yet spoken to it)") == 1);
+    listen_in();
+    engine_sets_up();
+    run(2500);
+    listen_out();
+    assert(hw.way == 2 && told == 2 && said("now works in Engine's way") == 1);
+    stop();
+
+    start(dir, "JC11"); /* and one that resets it */
+    hw.way = hw.next = 3;
+    listen_in();
+    run(2500);
+    listen_out();
+    assert(said("is found working mixing by itself, as after a reset") == 1);
+    listen_in();
+    engine_sets_up();
+    run(2500);
+    listen_out();
+    assert(said("now works in Engine's way") == 1);
+    hw.way = hw.next = 3; /* reset while the unit is on */
+    listen_in();
+    run(2500);
+    listen_out();
+    assert(said("now works mixing by itself, as after a reset, and the hook did not change it") == 1 && told == 2);
+    stop();
+}
+
+/* Left working as a computer's sound card with DVS off: the journal says so, and that is all. */
+static void test_only_written(const char *dir) {
+    start(dir, "JC11");
+    engine_sets_up();
+    run(3000);
+    hw.way = hw.next = 1;
+    run(100);
+    look();
+    listen_in();
+    run(5000);
+    listen_out();
+    assert(said("now works as a computer's sound card, and the hook did not change it") == 1);
+    assert(hw.way == 1 && told == 2 && !mi.armed && out.now > .099 && out.now < .101 && out.jump < .001);
+    stop();
+}
+
+static void test_the_journal(const char *dir) {
+    start(dir, "JC11");
+    engine_sets_up();
+    listen_in();
+    run(2500);
+    listen_out();
+    assert(said("is found working in Engine's way (Engine has spoken to it)") == 1);
+    listen_in(); /* an evening of changes: CH3 comes and goes, Engine sets the hardware up anew */
+    for (int k = 0; k < 3; k++) {
+        dvs_on(12); run(2500);
+        assert(mi_change.state == MI_SECOND);
+        dvs_on(8); run(8000);
+        assert(mi_change.state == MI_FIRST && hw.way == 2);
+    }
+    dvs_on(12); run(2500);
+    engine_sets_up(); run(8000);
+    assert(mi_change.state == MI_SECOND);
+    dvs_on(0); run(8000);
+    listen_out();
+    assert(!said(changed) && !said(itself) && !said(found));
+
+    dvs_on(12); run(4000);
+    listen_in();
+    hw.way = hw.next = 2; /* gone, unasked */
+    run(4000);
+    listen_out();
+    assert(said(itself) == 1 && mi_change.state == MI_SECOND);
+
+    listen_in();
+    engine_zone(0); engine_zone(1); engine_zone(1); run(8000); engine_zone(0); run(4000);
+    listen_out();
+    assert(said("Zone is on: the ZONE socket plays CH4 before its fader") == 1 && said("Zone is off: the ZONE socket plays the main mix") == 1);
+
+    dvs_on(8); run(8000);
+    listen_in(); /* a hardware that will not stay one way does not fill the journal */
+    for (int k = 0; k < 20; k++) {
+        hw.way = hw.next = 1; run(2500);
+        hw.way = hw.next = 3; run(2500);
+    }
+    listen_out();
+    assert(said(changed) <= 12 && said(changed) >= 6);
+    stop();
+}
+
+/* What a real unit's log has to show before anything may act on 3/4: silent to the last bit in Engine's way, or how far from it. */
+static void test_three_and_four(const char *dir) {
+    start(dir, "JC11"); /* DVS off; the hardware left in the other way until Engine speaks: none of that is counted */
+    hw.way = hw.next = 1;
+    listen_in();
+    run(3000);
+    listen_out();
+    assert(!said(three));
+    listen_in();
+    engine_sets_up();
+    run(50000);
+    listen_out();
+    assert(!said(three)); /* not before a minute */
+    listen_in();
+    run(15000);
+    listen_out();
+    assert(said("capture 3/4 in the first 60 s of Engine's way: exactly silent") == 1);
+    listen_in();
+    run(70000);
+    listen_out();
+    assert(!said(three)); /* once */
+    stop();
+
+    start(dir, "JC11"); /* far below what the hook takes for silence, and said all the same */
+    hw.hum = 3e-6;
+    engine_sets_up();
+    listen_in();
+    run(65000);
+    listen_out();
+    assert(said("in the first 60 s of Engine's way: not silent, up to 6442 of 2147483647 (the hook takes up to 8192 for silence)") == 1 && !said("as a computer's"));
+    stop();
+
+    start(dir, "JC11"); /* CH3 is asked for soon: what there was is written, with nothing of the other way */
+    engine_sets_up();
+    listen_in();
+    run(4000);
+    dvs_on(4);
+    run(5000);
+    listen_out();
+    assert(mi_change.state == MI_SECOND && said(three) == 1 && said(silent) == 1);
+    stop();
+
+    start(dir, "JC11"); /* and so when Engine hands the unit to a computer */
+    engine_sets_up();
+    listen_in();
+    run(4000);
+    assert(engine_says(1) == SEQ_EV_SIZE);
+    hw.answers = 0; /* it quits and does not listen any more */
+    run(5000);
+    listen_out();
+    assert(hw.way == 1 && said(three) == 1 && said(silent) == 1);
+    stop();
+}
+
+static void test_levels_by_the_minute(void) {
+    char line[96] = "";
+    const uint16_t chan[DVS_RT_MAX_CHANNELS] = {100, 90, 0, 0, 20000, 19000, 0, 0}, quiet[DVS_RT_MAX_CHANNELS] = {0};
+    uint64_t t = 5000000;
+    int n = 0;
+    for (int i = 0; i < 1000; i++, t += 100) n += dvs_levels_tell(t, i % 50 ? quiet : chan, line, sizeof line); /* 100 s */
+    assert(n == 1 && !strcmp(line, "1/2 100/90, 3/4 0/0, 5/6 20000/19000, 7/8 0/0"));
+    t += 90000; /* DVS was off: a minute begins anew, with nothing of before */
+    assert(!dvs_levels_tell(t, quiet, line, sizeof line));
+    for (n = 0; n == 0; t += 100) n = dvs_levels_tell(t, quiet, line, sizeof line);
+    assert(!strcmp(line, "1/2 0/0, 3/4 0/0, 5/6 0/0, 7/8 0/0"));
+}
+
+/* The settings poll writes it, with DVS off, and no worker is started for that. */
+static void test_written_by_the_settings_poll(const char *dir) {
+    static char conf[300];
+    snprintf(conf, sizeof conf, "%s/settings.conf", dir);
+    write_file(conf, "led_brightness=100\n");
+    start(dir, "JC11");
+    four_deck_settings = conf;
+    engine_sets_up();
+    no_journal = 1;
+    run(1000);
+    listen_in();
+    lim_poll_step(1, 0);
+    listen_out();
+    no_journal = 0;
+    assert(said("is found working in Engine's way") == 1);
+    assert(!__atomic_load_n(&dvs_worker_started, __ATOMIC_ACQUIRE));
     stop();
 }
 
@@ -1096,6 +1313,12 @@ int main(void) {
     test_auto_gain(dir);
     test_loud_mix(dir);
     test_phones(dir);
+    test_how_it_is_found(dir);
+    test_only_written(dir);
+    test_the_journal(dir);
+    test_three_and_four(dir);
+    test_levels_by_the_minute();
+    test_written_by_the_settings_poll(dir);
     test_other_units(dir);
     puts("PRIME 4 / PRIME 4+: CH3 and CH4 for DVS, never too loud, no click, always back, other units untouched: PASS");
     return 0;
