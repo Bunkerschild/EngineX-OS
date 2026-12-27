@@ -1,7 +1,7 @@
 package webui
 
-// #505: the "Browse" button of the Traktor / Serato import. Everything here goes through the
-// server's own routes, as the page does.
+// #505: the "Browse" button of the Traktor / Serato import. Requests go through the server's route
+// table, as a signed-in page's do; the sign-in in front of it has its own test below.
 
 import (
 	"database/sql"
@@ -29,9 +29,8 @@ type folderAnswer struct {
 func askFolders(t *testing.T, s *Server, query string) (int, folderAnswer, string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/api/traktor/folders?"+query, nil)
-	req.RemoteAddr = "127.0.0.1:40000"
 	w := httptest.NewRecorder()
-	s.ServeHTTP(w, req)
+	s.mux.ServeHTTP(w, req)
 	var v folderAnswer
 	_ = json.Unmarshal(w.Body.Bytes(), &v)
 	return w.Code, v, w.Body.String()
