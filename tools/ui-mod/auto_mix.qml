@@ -79,6 +79,7 @@
 	property var scAmWide: ({}) // decks whose pitch range a transition has widened: {was: the DJ's, set: ours, song: then on it, due: theirs again}
 	property var scAmOwed: ({}) // decks that shall come back to their full level, until the hook has said so: {at: asked for last, n: how often}
 	property real scAmNow: 0 // the time of the last look
+	property bool scAmLate: false // it came late: the screen had stood still
 	property string scAmWhy: "" // one short, actionable reason for the current song
 	property string scAmWhySaid: "" // song|kind|deck: one line per song, even if the reason persists
 	property bool scAmWhyShown: false
@@ -124,13 +125,14 @@
 	function scAmFresh() {
 		return {phase: "wait", out: 0, into: 0, song: "", plan: null, asked: false, next: null, inTime: false, unfit: "", looks: 0, at: 0, before: "", glide: null,
 			hands: {}, last: {}, coming: null, ours: {}, played: {}, heard: {}, guard: {}, ways: {}, why: "", row: -1, rowAt: 0,
-			theirs: false, bring: "", chosen: 0, sought: -1, soughtAt: 0}
+			theirs: false, bring: "", chosen: 0, sought: -1, soughtAt: 0, hush: null}
 	}
 	function scAmSwitched() {
 		if (scAutoMixOn) return
 		if (scAm.phase === "mix" || scAm.phase === "close") scAmLetGo("off")
 		else if (scAm.phase !== "wait") scAmLeave("off") // Continue goes on from here
 		scAm.glide = null; scAm.ways = {}
+		if (scAm.hush) { scAmPlay(scAm.hush.deck, false); scAmFull([scAm.hush.deck]); scAm.hush = null }
 		for (const d in scAmWide) scAmWide[d].due = true
 		scAmQuick = Object.keys(scAmOwed).length > 0 || Object.keys(scAmWide).length > 0
 	}
@@ -409,13 +411,18 @@
 	}
 	function scAmTick(now) {
 		if (root.isQuitting) return
-		scAmNow = now
+		// The first look after the screen has stood still sees the decks as they were before, and the next one is right: it is passed over. Where every look
+		// comes late, only the first of them is.
+		const late = scAmNow > 0 && now - scAmNow > (scAmQuick ? 300 : 600), pass = late && !scAmLate
+		scAmLate = late; scAmNow = now
+		if (pass) return
 		if (scAmWhyShown && (now - scAmWhyAt >= 12000 || (scAmWhyDeck && !scAmWhyClosed(scAmWhyDeck)))) scAmWhyShown = false
 		scAmFullAsk()
 		if (!scAutoMixOn) { scAmRangesBack(); scAmQuick = Object.keys(scAmOwed).length > 0 || Object.keys(scAmWide).length > 0; return } // switched off: only that
 		if (scDvsOn[scAm.out] || scDvsOn[scAm.into]) scAmSteered()
 		const looks = [null, null, null, null, null]
 		for (let d = 1; d <= 4; d++) if (scAmUsable(d) || d === scAm.out || d === scAm.into) looks[d] = scAmLook(d)
+		if (scAm.hush) scAmHush(looks, now)
 		scAmKeepBook(looks, now)
 		scAmWaysLeft(looks, now)
 		if (scAm.glide) scAmGlide(looks, now)
@@ -435,7 +442,7 @@
 
 	// One song plays by itself. Load the next one when its end comes near.
 	function scAmWait(looks, now) {
-		const on = [1, 2, 3, 4].filter(d => looks[d] && looks[d].plays)
+		const on = [1, 2, 3, 4].filter(d => looks[d] && looks[d].plays && !(scAm.hush && scAm.hush.deck === d))
 		const d = on.length === 1 ? on[0] : 0
 		if (!d || !looks[d].loaded || !looks[d].song) { scAm.out = 0; scAm.song = ""; return }
 		const a = looks[d]
@@ -454,7 +461,7 @@
 		scAmAskAgain(a, now)
 		const theirs = scAmTheirs(d, looks), left = scAmUntil(a, now, theirs > 0)
 		if (left === null) { scAm.none = true; scAm.why = "too late"; return } // plain Continue
-		if (left > scAmLeadMs) return
+		if (left > scAmLeadMs || scAm.hush) return
 		if (theirs) {
 			const b = looks[theirs]
 			if (!scAmStill(theirs, b, now)) { scAm.why = "the DJ is at the next song"; return } // looked for again until it is too late
@@ -688,6 +695,8 @@
 	function scAmMix(a, b, now) {
 		const w = scAm.last, gone = now - scAm.at
 		scAm.looks++ // times alone say nothing after the screen has stood still
+		// Its time is over and the old song has run out before it was stopped: no hand has loaded what is there now.
+		if (gone > scAm.ms - 300 && b.song === scAm.bring && b.plays && (a.loading || a.song !== scAm.song)) { scAm.phase = "close"; scAm.at = now; scAmClose(a, b, now); return }
 		if (!scAm.taken && gone > 1000 && scAm.looks > 10) return scAmLetGo("the hook does not answer")
 		if (scAmMoved(scAm.hands[1], scAmHand(scAm.out)) || scAmMoved(scAm.hands[2], scAmHand(scAm.into))) return scAmLetGo("a control was moved")
 		if (a.song !== scAm.song || b.song !== scAm.bring) return scAmLetGo("a song was loaded")
@@ -713,7 +722,12 @@
 			else if (now - scAm.at > 500) scAmPlay(scAm.out, false)
 			return
 		}
-		scAmFull([scAm.out, scAm.into])
+		if (a.loading || a.song !== scAm.song || a.len - a.pos < 60) { // at its very end
+			scAm.hush = {deck: scAm.out, was: scAm.song, at: now, held: now, came: false, here: 0, stopped: 0}
+			scAm.coming = {deck: scAm.out, before: scAm.song, at: now}
+			scAmFade("d" + scAm.out + "=silent:1:12000")
+			scAmFull([scAm.into])
+		} else scAmFull([scAm.out, scAm.into])
 		scAm.played[scAm.out] = scAm.song
 		const d = scAm.into, inTime = scAm.inTime, speed = root.scTr("/Engine/Deck" + d + "/Speed")
 		scAmPitchBack(scAm.out)
@@ -726,6 +740,23 @@
 			scAm.glide = scAmWayBack(d, b, now + 1000, 0.5)
 			scAm.ways[d] = {song: b.song, to: scAmPitch[d] ? scAmPitch[d].was : 0.5, now: speed.value, hand: speed.softValue}
 		}
+	}
+	// The screen stood still at the end of a transition, and the old song ran to its very end: Continue puts the next one on that deck and starts it by
+	// itself, beside the song that has just come in. It is not let into the room; it is stopped and waits there as our next song.
+	function scAmHush(looks, now) {
+		const h = scAm.hush, look = looks[h.deck], book = scAm.heard[h.deck]
+		const over = () => { root.scAm.hush = null; root.scAmFull([h.deck]) }
+		if (!look || now - h.at > 180000) return over()
+		if (now - h.held > 4000) { h.held = now; scAmFade("d" + h.deck + "=silent:1:12000") } // no longer than somebody asks for it
+		if (look.loading) { h.came = true; return }
+		if (!look.loaded || look.song === h.was) { if (now - h.at > (h.came ? 20000 : 2000)) over(); return } // Continue has none
+		if (!h.here) h.here = now
+		if (look.plays) { if (now - h.stopped > 500) { h.stopped = now; scAmPlay(h.deck, false) } return }
+		if (now - (h.stopped || h.here) < (h.stopped ? 300 : 1000)) return
+		if (book) { book.ownUntil = now + 1000; book.touched = 0; book.moved = false }
+		if (h.stopped) scAmSeek(h.deck, 0, look.len)
+		scAm.ours[h.deck] = look.song
+		over()
 	}
 	// The way of a deck's tempo from where it is to `to`, over the chosen bars of the song there. It moves evenly: its middle counts the bars.
 	function scAmWayBack(d, b, at, to) {
