@@ -232,18 +232,41 @@ func TestStemsCarryBackWithoutTheDrive(t *testing.T) {
 	}
 }
 
-// The grid the DJ corrected, and one the DJ set back, go over too.
+// The grid the DJ corrects on the copy goes over too.
 func TestStemsCarryBackTakesTheGrid(t *testing.T) {
-	for name, c := range map[string]struct{ moved, want float64 }{"corrected again": {500, -90000 + 500}, "set back": {0, -90000}} {
-		t.Run(name, func(t *testing.T) {
-			d := newCarryDeck(t, carrySong(carryLen))
-			d.loadCopy(t)
-			d.exec(t, d.own, "UPDATE PerformanceData SET beatData=? WHERE trackId=1", carryBeats(t, carryLen, c.moved))
-			d.s.carryBack(d.copyPath)
-			if _, _, _, grid := prepared(t, d.loadStream(t)); grid != c.want {
-				t.Fatalf("the DJ's grid on the streamed row starts at %v, want %v", grid, c.want)
-			}
-		})
+	d := newCarryDeck(t, carrySong(carryLen))
+	d.loadCopy(t)
+	d.exec(t, d.own, "UPDATE PerformanceData SET beatData=? WHERE trackId=1", carryBeats(t, carryLen, 500))
+	d.s.carryBack(d.copyPath)
+	if _, _, _, grid := prepared(t, d.loadStream(t)); grid != -90000+500 {
+		t.Fatalf("the DJ's grid on the streamed row starts at %v, want %v", grid, -90000+500)
+	}
+}
+
+// Engine's analysis of the copy can set its grid back to Engine's own right after a load. That is nobody's work: it takes no grid away from
+// the streamed song, and does not keep the streamed song's later work from the copy.
+func TestStemsCarryDoesNotTakeEnginesOwnGridForWork(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen))
+	d.loadCopy(t)
+	reset := func() {
+		d.exec(t, d.own, "UPDATE PerformanceData SET beatData=? WHERE trackId=1", carryBeats(t, carryLen, 0))
+	}
+	reset()
+	d.s.carryBack(d.copyPath)
+	if s := d.streamStatements(); s != "" {
+		t.Fatalf("statements although only Engine touched the copy:\n%s", s)
+	}
+	d.djSets(t, true, 3, 70000)
+	row := d.loadCopy(t)
+	if _, _, _, grid := prepared(t, row); hotOf(t, row)[3] != 70000 || grid != -90000+22615 {
+		t.Fatalf("the copy has %v with the grid at %v; want the stream's new cue and its corrected grid", hotOf(t, row), grid)
+	}
+	reset()
+	d.djSets(t, false, 4, 80000)
+	d.s.carryBack(d.copyPath)
+	row = d.loadStream(t)
+	if _, _, _, grid := prepared(t, row); hotOf(t, row)[4] != 80000 || grid != -90000+22615 {
+		t.Fatalf("the streamed song has %v with the grid at %v; want the copy's new cue and the corrected grid kept", hotOf(t, row), grid)
 	}
 }
 

@@ -1585,10 +1585,13 @@ def case_cuesback():
     set_, uri = prepared_song()
     if not set_:
         return
+    grid = lambda r: r and r["grid"] and r["grid"]["dj"]
+    mine = grid(streamed_row(uri))
     back_to_list()
     rendered("Plain Track", stems("Plain Track"))
-    stemmed_again("Plain Track", 6)
+    stemmed_again("Plain Track", 12)
     first_load_with_all("cuesback", set_)
+    say("INFO", "cuesback: the DJ's grid on the stream, and on the copy once Engine has had it", [mine and mine[0], (grid(copy_row()) or [None])[0]])
     moved_cue(1, 1, 55555, "the copy")
     changed = moved_cue(1, 2, 222222, "the copy")
     print_rows("copy-changed")
@@ -1601,6 +1604,7 @@ def case_cuesback():
     shot("%s-cuesback-stream" % a.board)
     print_rows("stream-again")
     check(got == changed, "cuesback: the streamed song has the cues changed on the copy, and the rest as they were", [got, changed])
+    check(grid(streamed_row(uri)) == mine, "cuesback: and its corrected grid, whatever Engine made of the copy's", [mine, grid(streamed_row(uri))])
     check(not statements_waiting(), "cuesback: filled once, nothing waits", statements_waiting())
 
     on_stream = moved_cue(1, 3, 333333, "the streamed song")
@@ -1625,6 +1629,7 @@ def case_cuesback():
     on_layer(1, "Plain Track", False)
     check(on_deck() == on_copy, "cuesback: after a new start the streamed song has the cue changed on the copy", [on_deck(), on_copy])
     check(not statements_waiting(), "cuesback: and nothing waits", statements_waiting())
+    check(grid(streamed_row(uri)) == mine, "cuesback: after the second way back the corrected grid is still there", [mine, grid(streamed_row(uri))])
     with open(a.out + "/engine.log", errors="replace") as f:
         said = [l.strip() for l in f if "stems cues for track" in l]
     check(any(l.endswith("filled") for l in said), "cuesback: the hook of the new start filled the row", said)

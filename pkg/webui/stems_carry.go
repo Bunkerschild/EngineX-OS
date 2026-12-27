@@ -149,8 +149,8 @@ func (s *Server) carryOn(ctx context.Context, note *stemsPair, row, mine *perfRo
 	note.settle(copyPath, row, mine)
 	theirs, held := prepDigest(*row), prepDigest(*mine)
 	switch {
-	case theirs == note.Base.Stream || !analysed(row):
-	case held != note.Base.Copy:
+	case !workChanged(theirs, note.Base.Stream) || !analysed(row):
+	case workChanged(held, note.Base.Copy):
 		if s.stemsEar.refused("both\x00"+copyPath+theirs+held, nil) {
 			log.Printf("stream-sync: stems cues: both the streamed song and its copy with Stems have new work: each keeps its own")
 		}

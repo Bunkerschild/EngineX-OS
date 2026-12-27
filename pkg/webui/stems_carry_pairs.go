@@ -8,7 +8,8 @@ package webui
 //   - only the other one, or both: nothing is touched.
 //
 // What the DJ can prepare is compared (hot cues, saved loops, the cue point, a corrected grid), not the rows: Engine writes a row at every
-// load, and an analysis of its own is nobody's work.
+// load, and an analysis of its own is nobody's work. Engine's analysis can also set a corrected grid back to its own seconds after a load,
+// so a grid that is Engine's own never counts as a change and never replaces a corrected one.
 
 import (
 	"context"
@@ -24,8 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/Cd1s/EngineX-OS/pkg/enginedb"
 )
 
 var stemsPairsDir = "/data/enginex/state/stems-pairs" // one note per copy, named as its statements are
@@ -52,7 +51,7 @@ type stemsPair struct {
 	To   string      `json:"to,omitempty"` // "copy" or "stream"
 }
 
-// prepDigest names what the DJ has prepared on a row, "" when there is nothing.
+// prepDigest names what the DJ has prepared on a row: "<pads, loops and cue point>/<corrected grid>", "" when there is neither.
 func prepDigest(r perfRow) string {
 	cues, errC := decodeQuickCues(r.cues)
 	loops, errL := decodeSavedLoops(r.loops)
@@ -76,16 +75,30 @@ func prepDigest(r perfRow) string {
 	if cues.cueSet {
 		fmt.Fprintf(&b, "cue %.3f\n", cues.cue)
 	}
+	name := func(text string) string {
+		if text == "" {
+			return ""
+		}
+		sum := sha1.Sum([]byte(text))
+		return hex.EncodeToString(sum[:])
+	}
+	work, moved := name(b.String()), ""
 	if len(r.beat) > 0 {
 		if grid, err := decodeBeatData(r.beat); err == nil && grid.corrected() {
-			fmt.Fprintf(&b, "grid %x\n", grid.dj)
+			moved = name(string(grid.dj))
 		}
 	}
-	if b.Len() == 0 {
+	if work == "" && moved == "" {
 		return ""
 	}
-	sum := sha1.Sum([]byte(b.String()))
-	return hex.EncodeToString(sum[:])
+	return work + "/" + moved
+}
+
+// workChanged tells whether the DJ has done something to a row since it held was (both from prepDigest).
+func workChanged(now, was string) bool {
+	work, grid, _ := strings.Cut(now, "/")
+	wasWork, wasGrid, _ := strings.Cut(was, "/")
+	return work != wasWork || grid != "" && grid != wasGrid
 }
 
 func analysed(r *perfRow) bool { return r != nil && len(r.track) > 0 && len(r.beat) > 0 }
@@ -187,24 +200,16 @@ func saveStemsPair(copyPath string, p *stemsPair) error {
 
 // --- one row's work in place of the other's ----------------------------------------------------------------------------
 
-// uncorrected is the blob with the DJ's grid set back to Engine's own.
-func (b beatData) uncorrected() ([]byte, error) {
-	at := 17 + len(b.own)
-	raw := slices.Concat(b.raw[:at], b.own, b.raw[at+len(b.dj):])
-	return enginedb.QCompress(raw)
-}
-
 // stemsReplaceSQL writes what the hook runs to give the row dst, analysed and known as it is now, what the DJ has on src, shift samples
-// later: src's pads, loops and grid in place of dst's, a removed one too. A cue point nobody set does not replace one. after is dst as it
-// will be; statements is "" when dst holds all of it already.
+// later: src's pads and loops in place of dst's, a removed one too, and src's grid if the DJ corrected it. A cue point nobody set does not
+// replace one. after is dst as it will be; statements is "" when dst holds all of it already.
 func stemsReplaceSQL(src, dst perfRow, shift int64) (statements string, after perfRow, what string, err error) {
 	from, errC := decodeQuickCues(src.cues)
 	loops, errL := decodeSavedLoops(src.loops)
 	grid, errB := decodeBeatData(src.beat)
 	to, errD := decodeQuickCues(dst.cues)
 	theirLoops, errM := decodeSavedLoops(dst.loops)
-	theirs, errG := decodeBeatData(dst.beat)
-	if err := errors.Join(errC, errL, errB, errD, errM, errG); err != nil {
+	if err := errors.Join(errC, errL, errB, errD, errM); err != nil {
 		return "", dst, "", err
 	}
 	_, samples, ok := trackLength(dst.track)
@@ -259,16 +264,10 @@ func stemsReplaceSQL(src, dst perfRow, shift int64) (statements string, after pe
 	}
 
 	var beat []byte
-	switch {
-	case grid.corrected():
-		beat, err = grid.moved(by, length)
-	case theirs.corrected():
-		beat, err = theirs.uncorrected()
-	}
-	if err != nil {
-		return "", dst, "", err
-	}
-	if beat != nil {
+	if grid.corrected() {
+		if beat, err = grid.moved(by, length); err != nil {
+			return "", dst, "", err
+		}
 		after.beat = beat
 		set = append(set, "beatData="+sqlBlob(beat))
 	}
@@ -336,14 +335,14 @@ func (s *Server) carryBack(copyPath string) {
 	row := note.row(s.streamedRows(ctx, "t.path = ?", []any{note.Path}, func(path, _ string) bool { return path == note.Path }))
 	note.settle(copyPath, row, mine)
 	held := prepDigest(*mine)
-	if held == note.Base.Copy {
+	if !workChanged(held, note.Base.Copy) {
 		return // nothing new on the copy
 	}
 	switch {
 	case row == nil:
 		log.Printf("stream-sync: stems cues: nothing taken back to the streamed song, its library is not there")
 		return
-	case prepDigest(*row) != note.Base.Stream:
+	case workChanged(prepDigest(*row), note.Base.Stream):
 		log.Printf("stream-sync: stems cues: both the streamed song and its copy with Stems have new work: each keeps its own")
 		return
 	case !analysed(row):
