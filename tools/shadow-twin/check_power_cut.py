@@ -786,7 +786,7 @@ def report(run: Path, results: list, before: dict, after: dict, out_name: str, r
 
 # --- the sample in the real Engine -------------------------------------------------------------------------------
 
-def engine_sample(p: Player, power: Path, run: Path, seed_: int, count: int, rekordbox: bool) -> int:
+def engine_sample(p: Player, power: Path, run: Path, seed_: int, count: int, rekordbox: bool, only: str = "") -> int:
     entries, _ = cutlog.read_log(run / "log.bin")
     writes = [e for e in entries if e.write]
     names = {int(k): v for k, v in json.loads((run / "names.json").read_text()).items()}
@@ -797,6 +797,8 @@ def engine_sample(p: Player, power: Path, run: Path, seed_: int, count: int, rek
     chosen = sorted(rng.sample(important, min(count, len(important))))
     failed_before = [r["cut"] for r in cheap if r["kind"] == "after" and r.get("problems")]
     chosen = sorted(set(chosen) | set(failed_before[:5]))
+    if only:
+        chosen = sorted(int(c) for c in only.split(","))
     replay = run / "replay.img"
     sh("cp", "--sparse=always", str(run / "start.img"), str(replay))
     card = cutlog.Card(replay, run / "log.bin")
@@ -824,6 +826,8 @@ def engine_sample(p: Player, power: Path, run: Path, seed_: int, count: int, rek
             got["engine"] = "runs" if p.engine_runs() else "ended"
             p.pull()
             with mounted(p.card, power / "mnt") as mnt:
+                note = mnt / ".enginex-backup/verified"
+                got["note"] = note.read_bytes().rstrip(b"\0").decode("utf-8", "replace") if note.is_file() else None
                 state = library_state(mnt)
                 got["songs"], got["problems"] = state["songs"], state["problems"]
                 got["media_same"] = media_hashes(mnt) == after["media"]
@@ -854,6 +858,7 @@ def main() -> int:
     ap.add_argument("--stock", default="", choices=("", "program"), help="record: the official software (every feature of our hook off, no stream-sync)")
     ap.add_argument("--guardian", default="", help="cuts: this engine-guardian, built for the host, on each card; no sandbox is needed")
     ap.add_argument("--tag", default="", help="cuts: a name for this run's result files")
+    ap.add_argument("--only", default="", help="engine: the cards of these cuts, by number, instead of a sample")
     args = ap.parse_args()
     assert os.environ.get("SHADOW_TWIN_WORK"), "set SHADOW_TWIN_WORK"
     power = twin.WORK / "power"
@@ -874,7 +879,7 @@ def main() -> int:
     elif args.what == "record":
         record(p, power, args.situation, run, args.stock)
     else:
-        return engine_sample(p, power, run, args.seed, args.count, rekordbox)
+        return engine_sample(p, power, run, args.seed, args.count, rekordbox, args.only)
     return 0
 
 
