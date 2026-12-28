@@ -10,6 +10,7 @@
 
 #define SC_MS_RING 393216u /* 4000 ms * 96 + pitch-window headroom */
 #define SC_MS_FADE 1920u  /* 20 ms */
+#define SC_MS_FIRST 192u  /* the recording of an echo begins with a fade of so many samples: it begins in the middle of a wave, and that edge came back as a click */
 struct sc_pfx_ms {
     float *l, *r; /* SC_MS_RING samples each, one block; NULL until sc_ms_prepare. Read only while `ready` is 2 */
     unsigned pos, valid, fade;
@@ -240,6 +241,7 @@ static inline void sc_ms_mix(struct sc_pfx_ms *s, float dl, float dr, float *l, 
         fb_l = mode == 4 ? sc_ms_sat(tl * 1.35f) * feedback : sc_ms_sat(tl * feedback);
         fb_r = mode == 4 ? sc_ms_sat(tr * 1.35f) * feedback : sc_ms_sat(tr * feedback);
     }
+    if (s->valid < SC_MS_FIRST) send *= (float)(s->valid + 1u) * (1.0f / (float)(SC_MS_FIRST + 1u));
     s->l[s->pos] = sc_ms_clean(dl * send + fb_l);
     s->r[s->pos] = sc_ms_clean(dr * send + fb_r);
     if (++s->pos == SC_MS_RING) s->pos = 0;
