@@ -64,7 +64,8 @@ STATE_JS = r"""(() => {
         uri: d.map(n => String(t("/Engine/Deck" + n + "/Track/TrackUri").string || "").slice(-14)),
         focus: String(t("/Qml/ControlFocus/FocusArea").string || ""), library: !!t("/GUI/ShowBrowseView").state,
         collection: String(t("/Client/Librarian/Collections").string || ""),
-        rows: (m => m ? m.rowCount() : -1)(Planck.librarianController.currentCollectionController.collectionModel) })
+        rows: (m => m ? m.rowCount() : -1)(Planck.librarianController.currentCollectionController.collectionModel),
+        updating: !!Planck.librarianController.currentCollectionController.isUpdating, places: Number(t("/Qml/ControlFocus/FocusArea").numEntries || 0) })
 })()"""
 
 
@@ -320,31 +321,64 @@ def panel_alive(s, what):
     time.sleep(0.5)
 
 
-def browse_and_lose(s, other):
-    """s browses the drive that sits in the other unit, and that unit goes while the list is being read and the knob stands in it: the other one
-    is stopped in its tracks, its drive is chosen (nobody answers, so the list stays "updating"), the knob is put into the list, then the other
-    one ends. On a unit all this depends on the moment the other one goes."""
-    clo.select_source(s, ids.VOLS[s], 1, "")
-    time.sleep(1.5)
+def sidebar(s):
+    """The sidebar's places from top to bottom, and the one the knob is on."""
+    return twin.evj(s, "JSON.stringify((t => [t.entries, t.unnormalized])(root.rtTr('/Client/Librarian/SidebarCollections')))", name="sidebar")
+
+
+def show(s, collection):
+    """The sidebar goes to the place that shows this collection."""
+    for place in range(len(sidebar(s)[0])):
+        wr(s, "/Client/Librarian/SidebarCollections", "unnormalized", place)
+        time.sleep(1.0)
+        if state(s)["collection"] == collection:
+            return
+    raise RuntimeError(f"no place of the sidebar shows {collection}: {sidebar(s)}")
+
+
+def browse_and_lose(s, other, collection):
+    """s browses the drive that sits in the other unit, from its playlists or from Files, the knob in it, and that unit's Engine ends. Whether
+    the list is then left "updating" for good depends on the moment (on a test bench: about one time in six, more often the first time after a
+    start). The row says which it was."""
+    answer_box(s)
+    clo.wait_for(lambda: any(ids.VOLS[other] in json.dumps(x) for x in clo.list_sources(s)), timeout=30, interval=1.0, label=f"{s} sees {other}")
     row = next(x["i"] for x in clo.list_sources(s) if ids.VOLS[other] in json.dumps(x))
-    sh(other, KILL.format(sig="STOP"))
     twin.ev(s, "const b = Planck.librarianController.browserSourceControllerPtr(); b.select(b.connectedSourceModel().index(%d, 0)); "
                "root.rtTr('/GUI/ShowBrowseView').state = true; 'sel'" % row, name="sel")
-    time.sleep(0.4)
-    twin.ev(s, "root.rtTr('/Qml/ControlFocus/FocusArea').string = 'Tracklist'; 'f'", name="focus")
-    time.sleep(0.4)
-    print(f"     {s} browses {other}'s silent drive: focus {state(s)['focus']}, {knob.goes(s)}", flush=True)
-    sh(other, KILL.format(sig="KILL"))
+    time.sleep(3)
+    show(s, collection)
+    time.sleep(1.5)
+    for _ in range(3):
+        if state(s)["focus"] == "Tracklist":
+            break
+        press(s, NOTE["push"])
+        time.sleep(1.2)
+    knob.panel(s, "/cc?ch=0&cc=6&val=1")
+    time.sleep(1.0)
+    print(f"     {s} browses {other}'s drive: {state(s)['collection']}, focus {state(s)['focus']}, {knob.goes(s)}", flush=True)
+    sh(other, KILL.format(sig="TERM"))
     clo.wait_for(lambda: knob.goes(s)["window"], timeout=30, interval=1.0, label=f"{s} opens Source by itself")
     time.sleep(2)
 
 
-def gone_drive(s, what):
+def picture(s, name):
+    """With SHADOW_TWIN_NO_DRAW=0 a picture of the step goes to <work>/out."""
+    if os.environ.get("SHADOW_TWIN_NO_DRAW") == "1":
+        return
+    try:
+        twin.grab_one(s, name)
+    except Exception as error:
+        print(f"     no picture {name}: {type(error).__name__}", flush=True)
+
+
+def gone_drive(s, what, view):
     """The Source screen opened by itself. BACK, BACK: at every step the knob and BACK lead somewhere, and in the library the knob stands where
-    it turns something. The official software puts it on the sidebar when the list of the gone drive is empty."""
+    it turns something. The official software puts it on the sidebar when the list of the gone drive is empty. The sidebar does not go round:
+    on its last place (Files) only a step to the left does anything."""
     bad, seen = [], []
 
     def step(name):
+        picture(s, f"gone-{view}-{len(seen) + 1}")
         goes, st = knob.goes(s), state(s)
         seen.append(f"{name}->{st['focus'] or ('window' if goes['window'] else 'decks')}")
         if any(goes[k] in ("", "-") for k in ("press", "back", "turn")):
@@ -360,15 +394,25 @@ def gone_drive(s, what):
     st = step("BACK")
     if not st["library"]:
         bad.append("the library did not open")
-    elif st["focus"] == "Tracklist" and st["rows"] == 0:
+    elif st["focus"] == "Tracklist" and st["rows"] <= 0:
         bad.append(f"the knob stands in the empty list of the gone drive ({st['collection']})")
-    was = st["collection"]
-    knob.panel(s, "/cc?ch=0&cc=6&val=1")
-    time.sleep(1.0)
-    now = state(s)["collection"]
-    if now == was:
+    was = now = st["collection"]
+    names, place = sidebar(s)
+    turned = ""
+    for way, value in (("right", 1), ("left", 127)):
+        knob.panel(s, f"/cc?ch=0&cc=6&val={value}")
+        time.sleep(1.0)
+        now = state(s)["collection"]
+        if now != was:
+            turned = way
+            break
+    picture(s, f"gone-{view}-4-knob-turned")
+    if not turned:
         bad.append(f"the knob turns nothing ({was}, focus {st['focus']})")
-    line = f"{what:34} {s}: {' '.join(seen)} turn {was}->{now}"
+    elif turned == "left" and place < len(names) - 1:
+        bad.append(f"a step to the right did nothing on place {place + 1} of {len(names)} ({was})")
+    line = (f"{what:34} {s}: {' '.join(seen)} turn {turned or 'none'} {was}->{now}, was on place {place + 1} of {len(names)} {names} "
+            f"(list updating={int(st['updating'])}, knob places={st['places']})")
     ROWS.append(line + ("" if not bad else " | FAIL: " + "; ".join(bad)))
     print(("ok   " if not bad else "FAIL ") + ROWS[-1], flush=True)
     FAILS.extend(f"{what} {s}: {b}" for b in bad)
@@ -458,8 +502,23 @@ def libraries():
         for name in ids.TRACKS[s]:
             wr(s, "/Client/Librarian/AddToDatabaseAndLoadToDeck1", "url", f"file:///media/{ids.VOLS[s]}/{name}")
             ids.holds(s, 1, name)
+            time.sleep(2)
         cid.unload(s, [1])
     time.sleep(3)
+    for s in twin.SIDES:
+        answer_box(s)
+
+
+def answer_box(s):
+    """A message box holds the knob and BACK until it is answered, and these quick loads can leave one ("Failed to load track"). The knob's
+    press answers it, and the line says that one stood."""
+    for _ in range(3):
+        goes = knob.goes(s)
+        if not (goes["window"] and goes["press"].endswith("/KeyboardFocus/Action")):
+            return
+        print(f"     {s}: a message box stood; answered with the knob", flush=True)
+        press(s, NOTE["push"])
+        time.sleep(1.5)
 
 
 def numbers(what):
@@ -536,12 +595,13 @@ def main():
             numbers(f"B restarted ({how})")
             both_units(f"3 B restarted ({how}), A played")
         if want("browse"):
-            # A browses the drive that sits in B, and B restarts under it.
-            browse_and_lose("A", "B")
-            gone_drive("A", "5 B went while A browsed it")
-            restart("B", "service", src)
-            time.sleep(6)
-            numbers("B restarted while A browsed its drive")
+            # A browses the drive that sits in B, once from its playlists and once from Files, and B restarts under it.
+            for view, collection in (("playlists", "Craylist"), ("files", "Files")):
+                browse_and_lose("A", "B", collection)
+                gone_drive("A", f"5 B went, A in its {view}", view)
+                restart("B", "service", src)
+                time.sleep(6)
+                numbers(f"B restarted while A browsed its {view}")
             both_units("5 B restarted while A browsed it")
         if want("cable"):
             for s in twin.SIDES:
