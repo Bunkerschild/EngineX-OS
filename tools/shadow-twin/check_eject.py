@@ -406,6 +406,7 @@ class Eject(Bench):
             return bool(mine) and "Checking Device" not in json.dumps(mine)
         wait_for(ready, timeout=40, interval=0.3, label="the card is looked through")
         time.sleep(0.3)
+        twin.ev(SIDE, "Planck.getProperty('/Client/Librarian/Collection/Search').translator.string = ''; 'no search'")  # what `search` typed stays, over an Eject too
         self.select(VOLUME, len(self.songs))
 
     def load(self, song: int, deck: int, wait: bool = True) -> None:  # noqa: the bench's own, not Bench.load
