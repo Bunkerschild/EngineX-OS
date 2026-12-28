@@ -189,7 +189,7 @@ func rbBridgeCtx(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		opts.Deadline = hookDeadline()
 		opts.Unseen = os.Getenv("ENGINEX_DRIVE_UNSEEN") == "1"
-		r, err := bridge.ConvertAtMount(ctx, *mount, opts)
+		r, err := bridge.ConvertDrive(ctx, *mount, opts)
 		if err != nil {
 			if errors.Is(err, bridge.ErrNoRoom) {
 				rep.Fail(errNoRoomAnywhere) // on the deck only when the unit cannot take the library either: the hook tries that next
