@@ -2828,10 +2828,10 @@ for (const amt of [1/63, 2/63, 4/63, 5/63, 8/63, 1.0]) {{
         script = '\n'.join(("set -eu", model, names, counts, 'echo "$PRODUCT $EXPECT_APPLIED $EXPECT_DSP"'))
 
         cases = (
-            ("SCLIVE4", "JP21", 36), ("SCLIVE2", "JP20", 33),
-            ("PRIME4PLUS", "JC11S", 36), ("PRIMEGOPLUS", "JP11S", 36),
-            ("MIXSTREAMPROPLUS", "NH08S", 35), ("MIXSTREAMPROGO", "NH10", 35),
-            ("PRIME4G2", "JP24", 28), ("SYSTEMONE", "RMZ2", 28),
+            ("SCLIVE4", "JP21", 37), ("SCLIVE2", "JP20", 34),
+            ("PRIME4PLUS", "JC11S", 37), ("PRIMEGOPLUS", "JP11S", 37),
+            ("MIXSTREAMPROPLUS", "NH08S", 36), ("MIXSTREAMPROGO", "NH10", 36),
+            ("PRIME4G2", "JP24", 29), ("SYSTEMONE", "RMZ2", 29),
             ("SCLIVE2", "JP21", None), ("SCLIVE4X", "JP21", None),
         )
         for prefix, product, expected in cases:
