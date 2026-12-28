@@ -13,7 +13,9 @@ onto a playlist: the playlist holds exactly the ticked songs, the ticks show on 
 place are what they were.
 stems: "Stems" swiped on three neighbouring songs, Re-analyze swiped on one of them, Delete Stems swiped in the Stems list and on the held
 song's screen: each time exactly the Stems file named after that song's own number comes, goes or is written anew. A stand-in takes the
-songs apart, as in check_eject.py."""
+songs apart, as in check_eject.py.
+waiting (#593, by itself: --cases waiting --numbers 16): a song waits for its new Stems (the stand-in does not answer). Its old Stems stay
+aside while the Stems list is on the screen, and are back after the drive was out and in, and after the unit was switched off."""
 import argparse
 import json
 import os
@@ -335,6 +337,68 @@ class Numbers(buttons.Banks):
         self.say(came and sorted(got) == sorted(ticked), f"library {number}: the dragged songs are the ticked ones", {"dragged": came, "ticked": ticked, "in the playlist": got})
         self.edit_mode(False)
 
+    # --- #593: a song that waits for its new Stems -------------------------------------------------------------------------
+
+    def stem_files(self) -> list[str]:
+        """The Stems files of the card, also the old ones that wait: "place/own number|time of day written"."""
+        library = twin.WORK / SIDE / "root/media" / FIRST / "Engine Library"
+        out = self.in_ns("sh", "-c", f"cd '{library}' && stat -c '%n|%y' Stems/*.stems .enginex/stems-old/*.stems 2>/dev/null", check=False).stdout
+        return sorted(line.split("|")[0].split(" ")[0] + "|" + line.split("|")[1][11:23] for line in out.splitlines())
+
+    def engine_waits(self) -> None:
+        """Engine's program for Stems starts only after ten minutes."""
+        script = twin.WORK / SIDE / "tmp/stems-processor"
+        script.write_text('#!/bin/sh\nsleep 600\nexec /tmp/stem-fx-parts stems-processor "$@"\n')
+        for folder in ("usr/local/bin", "data/enginex/bundle/bin", "secure-media/stems-child-process.sqsh"):
+            self.in_ns("cp", "-f", str(script), str(twin.WORK / SIDE / "root" / folder / "stems-processor"))
+
+    def put_aside(self, title: str) -> list[str]:
+        self.view()
+        if self.value("cm() ? cm().rowCount() : 0") != SONGS:
+            self.collection()
+        assert self.swipe_button(self.row_of(title), "Re-analyze") and self.answer("Analyze Again"), "no Re-analyze"
+        end = time.time() + 40
+        while time.time() < end and not any(f.startswith(".enginex") for f in self.stem_files()):
+            time.sleep(1)
+        return self.stem_files()
+
+    def stems_list(self) -> list[str]:
+        self.open_tree("Stems")
+        time.sleep(3)
+        return [self.title(i) for i in range(self.value("cm().rowCount()"))]
+
+    def back(self, old: list[str]) -> bool:
+        end = time.time() + 20
+        while time.time() < end and self.stem_files() != old:
+            time.sleep(1)
+        return self.stem_files() == old
+
+    def case_waiting(self, wanted: int) -> None:
+        number = self.raise_to(wanted)
+        title = self.title(2)
+        start = self.stems()
+        assert self.swipe_button(2, "Stems"), "no Stems on the row"
+        self.made(set(start) | {dict(self.on_drive("SELECT title, id FROM Track"))[title]}, start)
+        old = self.stem_files()
+        self.engine_waits()
+        aside = self.put_aside(title)
+        self.say(len(aside) == len(old) and sum(f.startswith(".enginex") for f in aside) == 1, f"library {number}: Re-analyze puts the old Stems aside", aside)
+        listed = self.stems_list()
+        self.say(self.stem_files() == aside, f"library {number}: with the Stems list on the screen they stay aside", {"files": self.stem_files(), "list": listed})
+        self.pull(FIRST)
+        self.plug(FIRST)
+        self.collection()
+        self.say(self.back(old), f"library {number}: the drive out and in while the song waits: the old Stems are in their place", self.stem_files())
+        self.say(title in self.stems_list(), f"library {number}: and Engine's Stems list has the song")
+        self.put_aside(title)
+        for name in ("stems-again", "stems-list"):  # /run is empty after a unit was off
+            self.in_ns("rm", "-f", str(twin.WORK / SIDE / "root/run/enginex" / name))
+        self.restart(properly=False)
+        self.plug(FIRST)
+        self.collection()
+        listed = self.stems_list()
+        self.say(self.back(old) and title in listed, f"library {number}: switched off while the song waits: the old Stems are back and listed", self.stem_files())
+
     def run(self) -> int:
         self.up()
         self.plug(FIRST)
@@ -351,7 +415,7 @@ class Numbers(buttons.Banks):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--numbers", default="16,40,200", type=lambda v: [int(x) for x in v.split(",")], help="library numbers, rising")
-    ap.add_argument("--cases", default="ticks,stems", type=lambda v: v.split(","), help="ticks, stems")
+    ap.add_argument("--cases", default="ticks,stems", type=lambda v: v.split(","), help="ticks, stems, waiting")
     ap.add_argument("--reuse", action="store_true", help="take what an earlier run of this work directory built")
     args = ap.parse_args()
     for name, value in {"card": "demo", "drive": [], "same_name": False, "pair": False, "stock": "", "mount_hook": "", "states": "making", "seconds": 150.0, "fs": "exfat", "engine_env": "",
