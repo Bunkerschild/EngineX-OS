@@ -16,6 +16,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tarfile
 import time
 from contextlib import closing, suppress
 from pathlib import Path
@@ -770,14 +771,35 @@ class TrackTags(check_mod_screens.Screens):
         twin.ev(SIDE, "root.scCall('uiScale=100'); 'scale'")
         time.sleep(2.0)
 
-    def part_beside(self) -> None:
+    def broken_mod(self, name: str) -> Path:
+        """A Mod that changes the clock's page as the others do, and whose start and stop step fail."""
+        folder, out = twin.WORK / "broken" / name, twin.WORK / f"broken/{name}-1.0.0.tar.gz"
+        folder.mkdir(parents=True, exist_ok=True)
+        page = (twin.QRC_DIR / "Skins/Embedded/Views/StatusBar/Indicators/TimeIndicator.qml").read_text()
+        head = '    objectName: "TimeIndicator"\n'
+        assert page.count(head) == 1
+        (folder / "TimeIndicator.qml").write_text(page.replace(head, head + "    Component.onCompleted: nobodyHasThis.start()\n    Component.onDestruction: nobodyHasThis.stop()\n"))
+        (folder / "mod.json").write_text(json.dumps({
+            "id": name, "name": name, "version": "1.0.0", "author": "bench", "category": "ui", "description": "bench only", "license": "MIT", "minEngineVersion": "5.4.0",
+            "qmlFiles": {"TimeIndicator.qml": "Skins/Embedded/Views/StatusBar/Indicators/TimeIndicator.qml"}}))
+        with tarfile.open(out, "w:gz") as t:
+            for f in ("mod.json", "TimeIndicator.qml"):
+                t.add(folder / f, arcname=f)
+        return out
+
+    def part_beside_broken(self) -> None:
+        """The same Mods with two more, first and last in the order, whose start step fails: all the others start all the same."""
+        self.part_beside([self.broken_mod("aa-bench-broken"), self.broken_mod("zz-bench-broken")])
+
+    def part_beside(self, broken: list[Path] | None = None) -> None:
         packages = twin.REPO / "docs/mods/packages"
-        others = ["cpu-ram-monitor-1.0.0", "open-decks-1.1.0"] + (["automix-go-3.3.2"] if twin.BOARD == "JP11" else [])
+        others = [packages / (n + ".tar.gz") for n in ["cpu-ram-monitor-1.0.0", "open-decks-1.1.0"] + (["automix-go-3.3.2"] if twin.BOARD == "JP11" else [])] + (broken or [])
         ids = []
-        for name in others:
-            got = json.loads(self.console("POST", "/v1/enginex/mods/upload", "-H", "Content-Type: application/gzip", "--data-binary", f"@{packages / (name + '.tar.gz')}") or "{}")
-            self.say("id" in got, f"{name} is installed", got)
-            ids.append(got.get("id", name))
+        for path in others:
+            with tarfile.open(path) as t:
+                ids.append(json.load(t.extractfile(next(m for m in t.getmembers() if m.name.removeprefix("./") == "mod.json")))["id"])
+            got = json.loads(self.console("POST", "/v1/enginex/mods/upload", "-H", "Content-Type: application/gzip", "--data-binary", f"@{path}") or "{}")
+            self.say("id" in got or "already installed" in str(got.get("error")), f"{path.name.removesuffix('.tar.gz')} is installed", got)
             self.switch(ids[-1], True)
         have = {m["id"]: m for m in json.loads(self.console("GET", "/v1/enginex/mods"))["mods"]}
         self.say(not [i for i in [MOD, *ids] if have[i].get("hiddenBy") or have[i].get("quarantined") or (have[i].get("carried") or {}).get("left")], "no Mod loses anything of its screens to another",
@@ -793,8 +815,11 @@ class TrackTags(check_mod_screens.Screens):
         if twin.BOARD == "JP11":
             state = self.js('const c = find(top, o => typeof o.saveState === "string" && o.loadSettings !== undefined); return JSON.stringify(c ? c.saveState : null)')
             self.say(str(state).startswith("settings"), f"Automix DJ has loaded its settings: {state!r}", state)
+        if broken:
+            log = (twin.WORK / SIDE / "logs/engine.log").read_text(errors="replace")
+            self.say(log.count("EngineX Mods: a start step failed") >= len(broken), "the log names the start steps that failed", log.count("a start step failed"))
         self.bar_tidy("with all of them on")
-        self.picture("beside-list")
+        self.picture("beside-list" + ("-broken" if broken else ""))
         self.view("2deck")
         self.bar_tidy("with all of them on, decks")
         self.picture("beside-deck")
@@ -911,6 +936,7 @@ class TrackTags(check_mod_screens.Screens):
         self.part("pair", self.part_pair)
         self.part("UI Scale", self.part_scale)
         self.part("beside other Mods", self.part_beside)
+        self.part("beside broken Mods", self.part_beside_broken)
         self.part("the stick's settings travel", self.part_travel)
         self.part("page errors so far", self.complaints_new)
         self.part("damaged settings file", self.part_damaged)
