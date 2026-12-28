@@ -4108,8 +4108,8 @@ static int unmount_view(struct libmnt_context *ctx,struct owned_view *v,int (*re
 }
 #ifndef WRITEBACK_TIMEOUT_MS
 #define WRITEBACK_TIMEOUT_MS 12000
-#define NOTE_EJECTED_MS 2000
 #endif
+#define NOTE_EJECTED_MS 2000
 // The Eject's cue write-back runs only when the deck has an edit to write. After a pass that left
 // the stick in sync with Engine's library, stream-sync's watcher writes
 // /run/enginex/rb-cues-in-sync-<hash of the mount> (pkg/bridge cueInSyncLine): the m.db commit

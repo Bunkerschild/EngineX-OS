@@ -104,8 +104,8 @@ func NoteEjected(mount string) {
 	}
 }
 
-// beforeIndexCompare, when a test sets it, runs before the indexes are compared.
-var beforeIndexCompare func()
+// beforeIndexCompare, when a test sets it, runs before the indexes are compared, with the time the comparison gets.
+var beforeIndexCompare func(context.Context)
 
 // verifiedIndexes is one insertion's look at the indexes.
 type verifiedIndexes struct {
@@ -225,13 +225,13 @@ func (v *verifiedIndexes) check(ctx context.Context, db *sql.DB) (string, error)
 	if _, out := leaveOut(triedPath, size, all); out {
 		return quick()
 	}
-	if beforeIndexCompare != nil {
-		beforeIndexCompare()
-	}
 	// SQLite's comparison looks every row up in every index: with the usual 2 MiB of pages it asks the system for them again and again.
 	_, _ = db.ExecContext(ctx, "PRAGMA cache_size=-16000")
 	half, cancel := halfOfTheTime(ctx)
 	defer cancel()
+	if beforeIndexCompare != nil {
+		beforeIndexCompare(half)
+	}
 	said, err := compare(half, db)
 	var rebuilt []string
 	if err == nil && said != nil {

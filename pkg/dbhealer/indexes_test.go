@@ -85,14 +85,15 @@ func eject(mount string) { NoteEjected(mount) }
 func TestAComparisonThatTakesTooLongLeavesTheCheck(t *testing.T) {
 	mount, _ := checkedLibrary(t, 20)
 	begun := 0
-	beforeIndexCompare = func() { begun++; time.Sleep(700 * time.Millisecond) }
+	beforeIndexCompare = func(half context.Context) { begun++; <-half.Done() }
 	defer func() { beforeIndexCompare = nil }()
 	for n := range 2 {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		// The comparison never comes to its end, and takes half of this; the check behind it has the rest.
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		r, err := HealMountDataOnlyContext(ctx, mount, 0)
 		cancel()
 		if err != nil || !r.Healthy || r.BaseHealDeferred {
-			t.Fatalf("insertion %d: healthy %v, deferred %v, %v", n+1, r.Healthy, r.BaseHealDeferred, err)
+			t.Fatalf("insertion %d: healthy %v, deferred %v, %v %v", n+1, r.Healthy, r.BaseHealDeferred, err, r.Warnings)
 		}
 	}
 	if begun != 1 {
@@ -126,7 +127,7 @@ func TestAnIndexThatLostARowIsMadeAnew(t *testing.T) {
 func TestOnlyADriveThatWasNotEjectedIsCompared(t *testing.T) {
 	mount, path := checkedLibrary(t, 20)
 	compared := 0
-	beforeIndexCompare = func() { compared++ }
+	beforeIndexCompare = func(context.Context) { compared++ }
 	defer func() { beforeIndexCompare = nil }()
 
 	insert(t, mount)
@@ -192,7 +193,7 @@ func TestWhatCannotBeRebuiltBringsNoOlderLibrary(t *testing.T) {
 	loseFromIndex(t, path, "index_Track_rating", "rating", 80, 3) // one index that can be made anew
 	notUnique(t, path)                                            // and one that cannot
 	compared := 0
-	beforeIndexCompare = func() { compared++ }
+	beforeIndexCompare = func(context.Context) { compared++ }
 	defer func() { beforeIndexCompare = nil }()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
