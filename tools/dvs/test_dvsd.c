@@ -554,6 +554,7 @@ int main(int argc, char **argv) {
     /* On a microphone input: 6 mV of a cartridge, where 110 mV are full scale. The same record on an ordinary input afterwards has no curve. */
     {
         double *raw = malloc(nframes * 2 * sizeof *raw);
+        static int16_t silent[44100]; /* half a second: another record is put on */
         if (!raw) abort();
         for (int turned = 0; turned < 2; turned++) {
             gen_profile("traktor_a", pcm, nframes, sr);
@@ -575,14 +576,30 @@ int main(int argc, char **argv) {
                 return test_finish(1);
             }
         }
+        /* A second-generation Traktor record, and a coil that takes the treble from 1000 Hz on: 8 times 20 us of it are missing (dvs_curve_dull). Deck 1's four bits. */
+        struct tc_synth mk2;
+        if (!tc_synth_open(&mk2, "traktor_mk2_a", 60.0)) abort();
+        for (size_t i = 0; i < nframes; i++) tc_synth_sample(&mk2, (30.0 + (double)i / sr) * mk2.def->resolution, &raw[i * 2], &raw[i * 2 + 1]);
+        tc_synth_close(&mk2);
+        tc_without_preamp(raw, nframes, sr);
+        tc_through_coil(raw, nframes, sr, 1000.0);
+        for (size_t i = 0; i < nframes * 2; i++) pcm[i] = (int16_t)floor(32768.0 * 6.0 / 110.0 * 0.5 * raw[i]);
+        memset(silent, 0, sizeof silent);
+        test_pair = 1u;
+        if (send_pcm(fd, silent, sizeof silent / 4u, sr, 3) != 0 || send_pcm(fd, pcm, nframes, sr, 3) != 0) return test_finish(1);
+        sleep_us(150000);
+        if (read_reply(fd, &said) != 1 || said.carrier[0] != 2500 || said.curve != 1u || (said.dull & 15u) < 7u || (said.dull & 15u) > 9u || said.dull >> 4) {
+            fprintf(stderr, "FAIL: a coil that takes the treble: carrier %d, curve %u, dull %#x\n", said.carrier[0], said.curve, said.dull);
+            return test_finish(1);
+        }
         free(raw);
         gen_profile("serato_cd", pcm, nframes, sr); /* and it goes on with that one */
         test_phono = 0u;
         test_pair = 1u;
         if (send_pcm(fd, pcm, nframes, sr, 2) != 0) return test_finish(1);
         sleep_us(100000);
-        if (read_reply(fd, &said) != 1 || said.carrier[0] != 1000 || said.curve != 0u) {
-            fprintf(stderr, "FAIL: an ordinary input again: carrier %d, curve %u\n", said.carrier[0], said.curve);
+        if (read_reply(fd, &said) != 1 || said.carrier[0] != 1000 || said.curve != 0u || said.dull != 0u) {
+            fprintf(stderr, "FAIL: an ordinary input again: carrier %d, curve %u, dull %#x\n", said.carrier[0], said.curve, said.dull);
             return test_finish(1);
         }
         const char *const cables[] = {"Deck 1: straight from the cartridge, without a phono preamp\n", "Deck 1: through a phono preamp\n"};
@@ -722,6 +739,7 @@ int main(int argc, char **argv) {
     /* Traktor MK2: one table, also when the hook reconnects. */
     {
         struct tc_synth mk2;
+        const int tables = count_in_file(test_log, "Building LUT for 110 bit");
         if (!tc_synth_open(&mk2, "traktor_mk2_a", 10.0)) return test_finish(1);
         for (size_t i = 0; i < nframes; i++) {
             double l, r;
@@ -745,7 +763,7 @@ int main(int argc, char **argv) {
             if (fd < 0 || connect(fd, (struct sockaddr *)&addr, sizeof addr) != 0) return test_finish(1);
             test_fd = fd;
         }
-        int built = count_in_file(test_log, "Building LUT for 110 bit");
+        int built = count_in_file(test_log, "Building LUT for 110 bit") - tables;
         if (built != 1) {
             fprintf(stderr, "FAIL: the MK2 table was built %d times\n", built);
             return test_finish(1);

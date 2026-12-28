@@ -5086,7 +5086,8 @@ struct dvs_inputs {
     uint64_t turned_ms[4];   /* and when its record last turned */
     int32_t reply[4];        /* enginex-dvsd's last answer: carrier, */
     uint8_t reply_pair[4];   /* and the pair it is about (1..4) */
-    uint8_t reply_curve;     /* bit per deck: its record comes without a phono preamp */
+    uint8_t reply_curve;     /* bit per deck: its record comes without a phono preamp, */
+    uint16_t reply_dull;     /* four bits per deck: and so much of its treble is missing */
     unsigned char rx[sizeof(struct dvs_ipc_reply)];
     size_t rx_len;
 };
@@ -5137,9 +5138,13 @@ static void dvs_inputs_listen(struct dvs_inputs *in, int16_t pcm[4][DVS_RT_MAX_F
 
 /* Lets the audio thread move a deck only while its record is known and was heard in the last 2 s. */
 static void dvs_inputs_publish(const struct dvs_inputs *in, uint64_t now) {
-    uint32_t curve = 0u;
+    uint32_t curve = 0u, dull = 0u;
     for (unsigned d = 0u; d < 4u; d++)
-        if ((in->reply_curve >> d & 1u) && in->reply_pair[d] == dvs_rt_deck_pair(&dvs_ring, d) + 1u) curve |= UINT32_C(1) << d;
+        if ((in->reply_curve >> d & 1u) && in->reply_pair[d] == dvs_rt_deck_pair(&dvs_ring, d) + 1u) {
+            curve |= UINT32_C(1) << d;
+            dull |= in->reply_dull & UINT32_C(15) << 4u * d;
+        }
+    if (__atomic_load_n(&dvs_ring.dull, __ATOMIC_RELAXED) != dull) __atomic_store_n(&dvs_ring.dull, dull, __ATOMIC_RELAXED);
     if (__atomic_load_n(&dvs_ring.curve, __ATOMIC_RELAXED) != curve) __atomic_store_n(&dvs_ring.curve, curve, __ATOMIC_RELEASE);
     for (unsigned d = 0u; d < 4u; d++) {
         unsigned p = dvs_rt_deck_pair(&dvs_ring, d);
@@ -5163,13 +5168,14 @@ static void dvs_inputs_hear_daemon(struct dvs_inputs *in, int fd) {
         memcpy(in->reply, r.carrier, sizeof in->reply);
         memcpy(in->reply_pair, r.pair, sizeof in->reply_pair);
         in->reply_curve = r.curve;
+        in->reply_dull = r.dull;
     }
 }
 
 static void dvs_inputs_forget_daemon(struct dvs_inputs *in) {
     memset(in->reply, 0, sizeof in->reply);
     memset(in->reply_pair, 0, sizeof in->reply_pair);
-    in->reply_curve = 0;
+    in->reply_curve = in->reply_dull = 0;
     in->rx_len = 0;
 }
 
