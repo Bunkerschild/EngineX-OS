@@ -110,6 +110,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **A PX delay time in milliseconds came too early with Spiral and Pitch Echo** | `tools/ui-mod/pioneer_ms.h` | 1481 | 40b9cf89c | a PRIME 4 |
 | **Apple Music (EngineX) played nothing without a helper program** | `pkg/webui/jobs.go` (`acquireAppleMusic`), `pkg/webui/tidal_gateway.go` | 1482 | 8797351ab | not yet on a unit |
 | **The wrong song in a playlist from a drive's fifth insertion on** | `tools/ui-mod/build_packs.py` (`root.scExactId`, `Select.qml`, `TrackList.qml`) | 1483 | dfacb39eb | played in the software of the SC LIVE 4 and the SC5000 at library numbers 16, 40 (and 200); not yet on a unit |
+| **Stems, Re-analyze and Delete Stems hit a neighbouring song from a drive's fifth insertion on** | `tools/ui-mod/build_packs.py` (`scExactNumber`, `scExactAddress`, `scReParse`) | 1484 | 942a193fd | played with a finger in the software of the SC LIVE 4 and the PRIME 4 at library numbers 16 and 40, 20 of 20 each; Analyze Playlist and streamed rows by unit tests only; not yet on a unit |
 
 ## 1b. Deferred to the next update
 
