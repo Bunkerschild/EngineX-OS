@@ -19,13 +19,23 @@ cases: eq       Output EQ: tones at 30 Hz, 866 Hz and 16 kHz through each band a
        players  Output Resampler, Line levels, PHONO curve, sampler output on both layers
        mic      Mic FX on each microphone
        sampler  a sample on a pad: output, volume, one-shot and loop
+
+Additional cases, only when named:
+       peaks    compare the source and Main over the same seconds (SFX_CARD_LAST=1 SFX_CARD_NAMES=1)
+       localstreams    local copies of the 24-second stand-in streams (SFX_SONGS with plain.flac and deezer.flac)
+       pad      JC11 sampler Trigger and Hold via controller notes, also with SFX_STOCK=1
+       eqboot   JP24/RMZ2 with output_eq=1 and low/high +12/-12 in SFX_SETTINGS and
+                SFX_BEFORE='cat /data/enginex/ui/settings.conf'
+       layers   both player layers with the same test signal (same sound card settings as players)
+       autotune isolated 452 Hz note on both sides of the knob, SFX_CARD_CLOCK=44100 on JP24 and RMZ2
+       moves    record the edges of a 420 Hz tone as Slip Roll and Dub Echo start and end
 """
 import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _head = open(os.path.join(HERE, "stem-fx-driver.py")).read()  # the probe, the sound card's recording, PASS and FAIL
-SC_CASES = ("probe", "layers", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
+SC_CASES = ("probe", "layers", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "autotune", "moves", "px", "tails", "keylock", "players", "mic", "sampler")
 _mine = [x for x in sys.argv[1:] if x in SC_CASES]
 sys.argv[1:] = [x for x in sys.argv[1:] if x not in SC_CASES]
 exec(compile(_head[:_head.index("if not until(lambda: seen[0], bool, 150, 1):")], "stem-fx-driver.py", "exec"), globals())
@@ -139,6 +149,9 @@ SONGS = {
     "sc-0db": (124, lambda s: tones(((1000, 1.0),), s)),
     "sc-1k": (94, lambda s: tones(((1000, 0.25),), s)),
     "sc-10k": (95, lambda s: tones(((10000, 0.25),), s)),
+    # Auto Tune needs one voiced, isolated note. The old Color FX loop also contains chords, hats and noise,
+    # which makes a pitch tracker correctly decline to hold a note and cannot answer whether the processor ran.
+    "sc-452": (123, lambda s: tones(((452, 0.40),), s)),
 }
 
 
@@ -1464,6 +1477,28 @@ def spec(x):
     return s, rms(y), bands, env
 
 
+def tone_frequency(x, target=452.0):
+    """Dominant frequency of the isolated Auto Tune tone, by parabolic interpolation around the FFT peak."""
+    y = left(x, 0)
+    skip = int(0.4 * SR)
+    y = y[skip:skip + int(1.0 * SR)]
+    if len(y) < int(0.5 * SR):
+        raise RuntimeError("short frequency take")
+    w = np.hanning(len(y))
+    s = np.abs(np.fft.rfft(y * w)) * 2 / w.sum()
+    f = np.fft.rfftfreq(len(y), 1 / SR)
+    band = np.flatnonzero((f >= target - 90.0) & (f <= target + 90.0))
+    k = int(band[np.argmax(s[band])])
+    if 0 < k < len(s) - 1:
+        den = s[k - 1] - 2 * s[k] + s[k + 1]
+        d = 0.5 * (s[k - 1] - s[k + 1]) / den if abs(den) > 1e-12 else 0.0
+        d = float(np.clip(d, -1.0, 1.0))
+    else:
+        d = 0.0
+    coarse = float((k + d) * SR / len(y))
+    return round(coarse, 3)
+
+
 def differs(a_, b_):
     """How far two takes are apart: (share of the spectrum, 0 the same and 1 nothing in common; the third octave that moved most, dB; the 10 ms levels, dB on
     the mean). 1 or more: heard as another sound (a tenth of the spectrum, 3 dB in a third octave, 1.5 dB in the levels)."""
@@ -1532,14 +1567,6 @@ def case_colorfx():
         table[style] = {k: [round(apart(v, dry), 2), round(dbv(v[1] / dry[1]), 1)] + list(differs(v, dry)[1]) for k, v in one.items()}
     raw("color fx: (apart from dry [1 = another sound], level dB, spectrum share, third octave dB, levels dB) right, left, middle; two dry takes are %.3f apart" % floor, table)
     many = "%d styles%s" % (len(styles), " (short run: not all 17)" if SHORT else "")
-    same_as_dry = sorted(s_ + " " + side for s_ in styles for side in ("right", "left") if table[s_][side][0] < 1)
-    # The two dry takes are separate moving windows and can differ by more
-    # than the effect-distance threshold. Only an effect classified as dry is
-    # a failure here.
-    judge("Color FX: %s heard on both sides of the knob" % many, not same_as_dry,
-          "apart from dry: right %.2f to %.2f, left %.2f to %.2f (dry against dry %.3f); like dry: %s" % (
-              min(table[s_]["right"][0] for s_ in styles), max(table[s_]["right"][0] for s_ in styles),
-              min(table[s_]["left"][0] for s_ in styles), max(table[s_]["left"][0] for s_ in styles), floor, same_as_dry or "none"), "each 1 or more (1: another sound)")
     near = sorted((round(apart(got[p]["right"], got[q]["right"]) + apart(got[p]["left"], got[q]["left"]), 3) / 2, p, q)
                   for i, p in enumerate(styles) for q in styles[i + 1:])
     raw("color fx: the most alike pairs of styles (mean of both sides)", near[:6])
@@ -1566,7 +1593,48 @@ def case_colorfx():
           ", ".join("%s button plays %s (nearest %s)" % (t, v[0], v[1]) for t, v in hits.items()), "each button its style")
     setting("colorFxSlot=all&pioneerFx=off", 1.0)
     mixer("Channel1/SweepFx/Type", SWEEP["filter"], "unnormalized")
-    # no click as the knob leaves the middle and comes back: a low tone, and what is heard above 9 kHz at those two moments
+    measure_moves(styles)
+    # A drum loop is a valid dry outcome for a pitch tracker. Require the isolated-note test on both sides instead.
+    loop_styles = [s_ for s_ in styles if s_ != "auto_tune"]
+    same_as_dry = sorted(s_ + " " + side for s_ in loop_styles for side in ("right", "left") if table[s_][side][0] < 1)
+    if "auto_tune" in styles and not case_autotune():
+        same_as_dry.append("auto_tune (isolated note)")
+    judge("Color FX: %s heard on both sides of the knob" % many, not same_as_dry,
+          "loop apart from dry: right %.2f to %.2f, left %.2f to %.2f (dry against dry %.3f), like dry: %s" % (
+              min(table[s_]["right"][0] for s_ in loop_styles), max(table[s_]["right"][0] for s_ in loop_styles),
+              min(table[s_]["left"][0] for s_ in loop_styles), max(table[s_]["left"][0] for s_ in loop_styles), floor, same_as_dry or "none"),
+          "each loop distance at least 1, Auto Tune judged by frequency when present")
+    row("Color FX Engine: Classic or New", "there is no such choice any more (color_fx_engine= is ignored; one list of 17 styles)", "told in the old release note only", "NA")
+
+
+def case_moves():
+    """The same turns on a single continuous 420 Hz input, without the earlier music or echoes."""
+    mixer("Channel1/SweepFx/Type", SWEEP["filter"], "unnormalized")
+    knob(0.5)
+    if plays("Color FX moves", song="sc-low"):
+        for steps in (1, 10):
+            measure_moves(("off", "slip_roll", "dub_echo"), steps)
+
+
+def move_samples(x, marks, style, steps):
+    """Keep the steepest edge of each turn relative to the dry tone, with enough samples to see its shape."""
+    dry = x[:int(0.15 * SR)]
+    if len(marks) != 2 or peak(dry) < 0.001:
+        raise RuntimeError("missing knob turn or dry reference for " + style)
+    out = {"rate": SR, "steps": steps, "dry_peak": peak(dry), "dry_step": peak(np.diff(dry)), "dry_hz": round(frequency(dry, 420)[0], 2)}
+    for name, mark in zip(("out", "back"), marks):
+        lo = max(20, mark - int(0.03 * SR))
+        window = x[lo:mark + int(0.38 * SR)]
+        i = lo + int(np.abs(np.diff(window)).argmax())
+        step = float(abs(x[i + 1] - x[i]))
+        out[name] = {"mark": mark, "frame": i, "step": step, "step_dBFS": round(dbv(step), 2),
+                     "step_vs_dry_peak_dB": round(dbv(step / peak(dry)), 2),
+                     "samples": x[i - 19:i + 21].round(8).tolist()}
+    raw("color fx: %s move samples" % style, out)
+    return max(out[k]["step"] for k in ("out", "back")) / max(out["dry_step"], 1e-12)
+
+
+def measure_moves(styles, steps=1):
     load_song("sc-low")
     go_to(5)
     play_deck(1)
@@ -1575,30 +1643,107 @@ def case_colorfx():
     for style in styles:
         setting("pioneerFx=%s" % style, 0.5)
 
+        marks = []
+
         def turns():
-            def later():
-                time.sleep(0.3)
-                knob(0.85)
-                time.sleep(0.7)
-                knob(0.5)
-            threading.Thread(target=later).start()
+            start = frames()
+            for t, end in ((0.3, 0.85), (1.0, 0.5)):
+                for i in range(steps):
+                    at = start + int(SR * (t + i * 0.02))
+                    until(frames, lambda f: f >= at, 5, 0.002)
+                    if i == 0:
+                        marks.append(frames() - start)
+                    delta = 0.35 * (i + 1) / steps
+                    knob(0.5 + delta if end == 0.85 else 0.85 - delta)
         x = pair(record(1.8, turns), 0)[:, 0]
         n = SR // 200
         y = x[:len(x) // n * n].reshape(-1, n) * np.hanning(n)
         hf = np.abs(np.fft.rfft(y, axis=1))[:, int(9000 * n / SR) + 1:].max(axis=1) / (n / 4)
-        level = np.sqrt((x[:len(x) // n * n].reshape(-1, n) ** 2).mean(axis=1))
-        on = np.flatnonzero(np.abs(np.diff(level)) > 0.002)
         stands = hf[int(0.65 / 0.005):int(0.9 / 0.005)]  # the effect stands
         moments = np.concatenate([hf[int(0.2 / 0.005):int(0.55 / 0.005)], hf[int(0.95 / 0.005):int(1.4 / 0.005)]])
         table[style] = [round(dbv(moments.max()), 1), round(dbv(stands.max()), 1), round(dbv(hf[:30].max()), 1)]
-        if moments.max() > max(3 * stands.max(), 3 * hf[:30].max(), 0.001):
+        edge = move_samples(x, marks, style, steps) if style in ("off", "dub_echo", "slip_roll") else 0
+        # A single discontinuity at the edge of a Hann window can vanish from the high-band test.
+        table[style].append(round(edge, 2))
+        if edge > 10 ** (10 / 20) or moments.max() > max(3 * stands.max(), 3 * hf[:30].max(), 0.001):
             clicked.append(style)
-    raw("color fx: above 9 kHz in dB (at the two moves, effect standing, dry)", table)
-    judge("Color FX: no click as an effect starts and ends", not clicked, "louder than 10 dB over the standing sound at a move: %s; loudest moment %.1f dB" % (
+    raw("color fx: above 9 kHz in dB (moves, standing, dry), peak step / dry step", table)
+    feature = "Color FX: no click as an effect starts and ends" + (" (ten steps)" if steps > 1 else "")
+    judge(feature, not clicked, "excessive step or high band at a move: %s, loudest high band %.1f dB" % (
         clicked or "none", max(v[0] for v in table.values())), "none")
     setting("pioneerFx=off", 0.8)
     play_deck(1, False)
-    row("Color FX Engine: Classic or New", "there is no such choice any more (color_fx_engine= is ignored; one list of 17 styles)", "told in the old release note only", "NA")
+
+
+def case_autotune():
+    """A pitch tracker needs a voiced note. Also collect the processors seen in the optional diagnostic build."""
+    trace_processors = os.environ.get("SC_CFX_TRACE") == "1"
+    mixer("Channel1/SweepFx/Type", SWEEP["filter"], "unnormalized")
+    knob(0.5)
+    if not plays("Auto Tune tone", song="sc-452"):
+        return
+    go_to(10)
+    play_deck(1)
+
+    def take(v):
+        if position(1) > 0.75:
+            go_to(5)
+        knob(v)
+        time.sleep(1.2)
+        begin = len(engine_log()) if trace_processors else 0
+        x = record(1.6)
+        seen = []
+        log_lines = engine_log()[begin:].splitlines() if trace_processors else ()
+        for line in log_lines:
+            if "SOUNDCHECK style=" in line:
+                items = dict(part.split("=") for part in line.split("SOUNDCHECK ")[1].split()[:4])
+                seen.append([int(items["style"]), float(items["knob"]), int(items["dsp"]), int(items["blocks"])])
+        return dict(knob=mixer("Channel1/SweepFx/Value"), hz=tone_frequency(x),
+                    rms=round(dbv(rms(left(x))), 2), trace=seen)
+
+    dry = take(0.5)
+    setting("pioneerFx=auto_tune", 0.7)
+    levels = [take(v) for v in (0.375, 0.25, 0.0, 0.5, 0.625, 0.75, 1.0)]
+    raw("Auto Tune: 452 Hz, quarter/half/full left, center, quarter/half/full right", dict(dry=dry, takes=levels))
+    freq = [t["hz"] for t in levels]
+
+    def correct(q, h, full):
+        return abs(full - 440) < 1 and full <= h + 0.1 and h <= q + 0.1 and q < dry["hz"]
+
+    corrected = judge(
+        "Auto Tune: an isolated 452 Hz note goes to A4 on both sides",
+        abs(dry["hz"] - 452) < 0.2 and abs(freq[3] - 452) < 0.2 and correct(*freq[:3]) and correct(*freq[4:])
+        and min(t["rms"] for t in levels + [dry]) > -80,
+        "dry %.3f Hz, left %s, center %.3f, right %s" % (dry["hz"], freq[:3], freq[3], freq[4:]),
+        "452 at center, correction grows to 440 Hz on each side")
+    if trace_processors:
+        # Match the advertised names to the hook's style number and the processor which actually processed audio.
+        # The diagnostic worker reports active classic modes directly, and the new processor's vtable ID plus 100.
+        menu = ("off", "spiral", "pitch_echo", "slip_roll", "dub_echo", "space", "jet", "filter", "crush",
+                "echo", "noise", "pitch", "reverb", "sweep", "gate_comp", "auto_tune", "low_cut_echo", "mobius_saw")
+        processors = ("filter", "crush", "echo", "dub_echo", "noise", "pitch", "reverb", "space", "sweep",
+                      "jet", "gate_comp", "auto_tune", "low_cut_echo", "mobius_saw")
+
+        def matched(style, t):
+            sid = menu.index(style)
+            dsp = sid if sid <= 3 else 100 + processors.index(style)
+            return any(i == sid and abs(k - t["knob"]) < 0.005 and
+                       (abs(k - 0.5) < 0.005 or (p == dsp and blocks > 0)) for i, k, p, blocks in t["trace"])
+
+        heard = {"auto_tune": levels}
+        for style in CFX_STYLES:
+            if style == "auto_tune":
+                continue
+            setting("pioneerFx=" + style, 0.6)
+            heard[style] = [take(0.85)]
+        raw("Color FX: traces [selected style, knob, processor, blocks] during each take", heard)
+        wrong = [s for s in heard if not all(matched(s, t) for t in heard[s])]
+        judge("Color FX: each of the 17 requested styles processes audio", not wrong,
+              "%d of 17 matched, missing or wrong %s" % (len(heard) - len(wrong), wrong or "none"), "all 17")
+    setting("pioneerFx=off", 0.5)
+    knob(0.5)
+    play_deck(1, False)
+    return corrected
 
 
 # ---- the Beat FX unit ----
@@ -2366,7 +2511,7 @@ def run_cases():
     if os.environ.get("SC_HOLD"):
         held()
     else:
-        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "layers", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob")])
+        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "layers", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "autotune", "moves")])
     check(os.path.exists(a.root + "/proc/%d" % a.engine), "Engine is still running")
     sys.exit(1 if failures else 0)
 

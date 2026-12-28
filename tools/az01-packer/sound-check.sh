@@ -87,7 +87,15 @@ for n in "${!boards[@]}"; do
     # One board at a time.
     # tglive asks what happens when Track Gain was off as Engine started.
     tg='track_gain=0\n'; [ "$ALL" != tglive ] || tg=
-    [ "$ALL" = stream ] || one "$b" "" "$ALL" "${SFX_SETTINGS:-$tg}"
+    # Auto Tune needs the card clock to match Engine's 44.1 kHz samples on these two boards.
+    card=()
+    case "$b" in
+        JP24 | RMZ2)
+            case " $ALL " in
+                *" colorfx "* | *" autotune "* | *" moves "*) card=("SFX_CARD_CLOCK=${SFX_CARD_CLOCK:-44100}") ;;
+            esac ;;
+    esac
+    [ "$ALL" = stream ] || one "$b" "" "$ALL" "${SFX_SETTINGS:-$tg}" "${card[@]}"
     case " $ALL " in *" stream "*) stream "$b" || rc=1 ;; *" gain "*) [ "${SC_STREAM:-1}" = 0 ] || stream "$b" || rc=1 ;; esac
     case $b in
     JP07 | JP08 | JP13 | JP14)
