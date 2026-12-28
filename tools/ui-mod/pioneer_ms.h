@@ -110,8 +110,9 @@ static inline float sc_ms_shift(const struct sc_pfx_ms *s, const float *buf,
 }
 static inline float sc_ms_tap(const struct sc_pfx_ms *s, const float *buf, float delay, int mode) {
     if (mode == 4) return sc_ms_read(s, buf, delay);
-    /* The pitch shifter reads up to one window ahead of `delay`, half of it on average: on the beat its middle is the echo. */
-    const float mid = s->beats ? 0.5f : 0.0f;
+    /* The pitch shifter reads up to one window ahead of `delay`, half of it on average: at a time one hears (a beat division, or PX
+     * Delay Time in ms) its middle is the echo. */
+    const float mid = s->beats || s->samples > 0.0f ? 0.5f : 0.0f;
     float w = sc_ms_window(delay, mode == 1 ? 4096.0f : 3072.0f);
     float a = sc_ms_shift(s, buf, delay + mid * w, w, s->head);
     if (mode == 1) return a;
