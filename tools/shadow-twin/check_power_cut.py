@@ -801,22 +801,33 @@ def engine_sample(p: Player, power: Path, run: Path, seed_: int, count: int, rek
     chosen = sorted(rng.sample(important, min(count, len(important))))
     failed_before = [r["cut"] for r in cheap if r["kind"] == "after" and r.get("problems")]
     chosen = sorted(set(chosen) | set(failed_before[:5]))
+    torn: dict[int, int] = {}  # --only 12:4 is write 12 cut in two, its first 4 sectors on the card
     if only:
-        chosen = sorted(int(c) for c in only.split(","))
+        parts = [c.partition(":") for c in only.split(",")]
+        torn = {int(n): int(k) for n, _, k in parts if k}
+        chosen = sorted(int(n) for n, _, _ in parts)
     replay = run / "replay.img"
     sh("cp", "--sparse=always", str(run / "start.img"), str(replay))
     card = cutlog.Card(replay, run / "log.bin")
     applied, bad_total = 0, 0
     lines = ["cut\tfile written last\tsongs listed\tdeck\tresult\tmeasured"]
     want = after["state"]["songs"]
+    again = run / "again.img"
     for i in chosen:
-        while applied <= i:
+        while applied < (i if i in torn else i + 1):
             card.put(writes[applied])
             applied += 1
         got: dict = {}
+        given = replay
+        if i in torn:
+            sh("cp", "--sparse=always", str(replay), str(again))
+            half = cutlog.Card(again, run / "log.bin")
+            half.put(writes[i], (0, torn[i]))
+            half.close()
+            given = again
         try:
             p.fresh()
-            p.give_card(replay)
+            p.give_card(given)
             p.b.plug() if not rekordbox else None
             if rekordbox:
                 p.b.tell("plug")
@@ -828,6 +839,14 @@ def engine_sample(p: Player, power: Path, run: Path, seed_: int, count: int, rek
             got["deck"] = p.b.state()["decks"][0][4]
             p.eject()
             got["engine"] = "runs" if p.engine_runs() else "ended"
+            if rekordbox:  # once more, as a DJ would
+                p.pull()
+                p.b.tell("plug")
+                ce.wait_for(p.b.mounted, timeout=60, interval=0.2, label="the stick is in again")
+                time.sleep(4)
+                p.b.select(ce.VOLUME, want)
+                got["listed again"] = browse_rows(A)["n"]
+                p.eject()
             p.pull()
             with mounted(p.card, power / "mnt") as mnt:
                 note = mnt / ".enginex-backup/verified"
