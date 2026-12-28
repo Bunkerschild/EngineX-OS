@@ -84,12 +84,14 @@ func eject(mount string) { NoteEjected(mount) }
 // A library too large for the comparison is checked as before, at the same insertion: not left unchecked, and not tried again at the next.
 func TestAComparisonThatTakesTooLongLeavesTheCheck(t *testing.T) {
 	mount, _ := checkedLibrary(t, 20)
+	defer func(d time.Duration) { slowFrom = d }(slowFrom)
+	slowFrom = 2 * time.Second // the comparison alone takes longer than that here
 	begun := 0
 	beforeIndexCompare = func(half context.Context) { begun++; <-half.Done() }
 	defer func() { beforeIndexCompare = nil }()
 	for n := range 2 {
 		// The comparison never comes to its end, and takes half of this; the check behind it has the rest.
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		r, err := HealMountDataOnlyContext(ctx, mount, 0)
 		cancel()
 		if err != nil || !r.Healthy || r.BaseHealDeferred {

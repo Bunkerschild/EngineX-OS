@@ -2251,7 +2251,7 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 		r.PathsNormalized = pathsFixed
 		r.DropboxLocalized = dropboxFixed
 		if cut := err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded); cut || err == nil {
-			passed(passAll, time.Since(passBegan), cut)
+			passed(passAll, time.Since(passBegan)-indexes.took, cut)
 		}
 		if err == nil && mem != nil {
 			mem.from = mem.next // its changes are written

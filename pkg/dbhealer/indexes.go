@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Engine's file layer lets a change reach the drive without a journal that could undo it: pulled, or the power gone, half way, and
@@ -113,6 +114,7 @@ type verifiedIndexes struct {
 	due                      bool     // not as the record says: to be compared
 	rebuilt                  []string // index names
 	entries, performanceRows int      // removed: they stood for a song that is not there
+	took                     time.Duration // by the comparison: not held against the library as time that it takes at every insertion
 }
 
 // arrive reads the note as the drive came and, before anything writes into the library, takes the record of the last Eject away.
@@ -229,6 +231,7 @@ func (v *verifiedIndexes) check(ctx context.Context, db *sql.DB) (string, error)
 	_, _ = db.ExecContext(ctx, "PRAGMA cache_size=-16000")
 	half, cancel := halfOfTheTime(ctx)
 	defer cancel()
+	began := time.Now()
 	if beforeIndexCompare != nil {
 		beforeIndexCompare(half)
 	}
@@ -238,6 +241,7 @@ func (v *verifiedIndexes) check(ctx context.Context, db *sql.DB) (string, error)
 		rebuilt, err = rebuildBrokenIndexes(half, db, said)
 	}
 	if err != nil {
+		v.took += time.Since(began)
 		cut := errors.Is(half.Err(), context.DeadlineExceeded)
 		if ctx.Err() != nil || !cut && (isSQLiteBusy(err) || isOperationalIOError(err)) {
 			return "", err // nothing was learned about the library
@@ -247,6 +251,7 @@ func (v *verifiedIndexes) check(ctx context.Context, db *sql.DB) (string, error)
 		}
 		return quick()
 	}
+	v.took += time.Since(began)
 	_ = os.Remove(triedPath)
 	v.rebuilt = append(v.rebuilt, rebuilt...)
 	if err := v.dropHalves(ctx, db); err != nil && (ctx.Err() != nil || isOperationalIOError(err)) {
