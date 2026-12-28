@@ -255,3 +255,11 @@ python3 tools/shadow-twin/growth.py /root/build/v6p0/runs/long-<name>.tsv
 ```
 
 `growth.py` reports the first value at or after ten minutes, the least-squares slope per hour, the spread of interval slopes, and the 24-hour projection. A missing post-ten-minute sample is reported as `n/a`.
+
+## Linked rekordbox waveform load
+
+`check_link_load.py` loads four songs from a rekordbox card on the other linked player, including a rekordbox-made row, and records load-to-waveform and load-to-first-sound times. Run it with a drive label such as `KDATA (USB 2)` and compare the current link service with `DJ_OTHER_A`/`DJ_OTHER_B` for the pre-fix service.
+
+```sh
+python3 tools/shadow-twin/check_link_load.py --help
+```
