@@ -104,9 +104,9 @@ def make_pop(name: str, folder: Path, seconds: int, kind: str = "wav") -> str:
     return f.name
 
 
-def stick_row(file: str) -> list:
+def stick_row(file: str, side: str = "A") -> list:
     """What the row of the stick's own library says about its peaks."""
-    db_file = twin.WORK / "A/tmp/vols" / VOLUME / "Engine Library/Database2/m.db"
+    db_file = twin.WORK / side / "tmp/vols" / VOLUME / "Engine Library/Database2/m.db"
     with closing(sqlite3.connect(db_file, timeout=20)) as db:
         hit = db.execute("SELECT p.trackData FROM Track t JOIN PerformanceData p ON p.trackId = t.id WHERE t.filename = ?", (file,)).fetchone()
     return list(peaks_of(hit[0] if hit else None))
@@ -249,7 +249,7 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
     songs = {}
     for name in names:
         form, ext, secs = (name.split(":") + ["", ""])[:3]
-        songs[name] = (form, ext or "wav", int(secs or args.seconds))
+        songs[name] = (form, ext or ("mp3" if form in ("stick", "nodetail") else "wav"), int(secs or args.seconds))
     stick = [name for name, (form, _, _) in songs.items() if form in ("stick", "nodetail")]
     files = {name: make_pop(f"{form}{i}", folder, secs, ext) for i, (name, (form, ext, secs)) in enumerate(songs.items()) if name not in stick}
     stop(dst)  # it never sees the songs while their rows are as the source's first load made them
@@ -275,21 +275,21 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
         # calculated with it, the bass comes out lower than in rekordbox's picture and the mids and highs several times as tall.
         rb_stick.PWV7_SCALE = (138, 32, 18)
         anlz = ("DAT",) if songs[stick[0]][0] == "nodetail" else ("DAT", "EXT", "2EX")
-        plug_specs([rb_stick.Spec("rows-stick", "mp3", ROW_SONG[3], float(songs[stick[0]][2]), ROW_SONG[4] * 1000, title="rows-stick", anlz=anlz)])
-        files[stick[0]], asks[stick[0]] = "rows-stick.mp3", lambda: load_row("rows-stick")
-        stop("A")
+        plug_specs([rb_stick.Spec("rows-stick", songs[stick[0]][1], ROW_SONG[3], float(songs[stick[0]][2]), ROW_SONG[4] * 1000, title="rows-stick", anlz=anlz)], src)
+        files[stick[0]], asks[stick[0]] = f"rows-stick.{songs[stick[0]][1]}", lambda: load_row("rows-stick", src, n)
+        stop(src)
     for side in "AB":
         shutil.rmtree(twin.WORK / side / "tmp/waves", ignore_errors=True)
         # as after the units were switched off: what the source's Engine drew a moment ago is gone, a real first load has nothing there
         for f in (twin.WORK / side / "run/enginex/waves").glob("*.wave"):
             f.unlink()
-        start_side(side, args, f"-extraDriveDir=/media/{VOLUME}" if stick and side == "A" else "")
+        start_side(side, args, f"-extraDriveDir=/media/{VOLUME}" if stick and side == src else "")
     for side in "AB":
         clo.wait_ui_pack_ready(side)
     if stick:
         # On real units a drive's name on the network ends in its socket ("NAME (USB 2)") and releases up to 5.4.0.5-r10 answer every question
-        # for a file by that name with 404: rekordbox's waveform does not come over Engine Link. The twin's names have no socket: A refuses.
-        subprocess.run(["ip", "netns", "exec", twin.SIDE_CFG["A"]["netns"], "iptables", "-I", "INPUT", "-p", "tcp", "-m", "string",
+        # for a file by that name with 404: rekordbox's waveform does not come over Engine Link. The twin's names have no socket: the source refuses.
+        subprocess.run(["ip", "netns", "exec", twin.SIDE_CFG[src]["netns"], "iptables", "-I", "INPUT", "-p", "tcp", "-m", "string",
                         "--string", "peer/rekordbox", "--algo", "bm", "-j", "REJECT", "--reject-with", "tcp-reset"], check=True)
     if args.style:  # Engine keeps a setting over a Turn Off only, not over being stopped here
         set_style(args.style)
@@ -331,7 +331,7 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
             print(json.dumps({"load": label, "from": src, "A_s": round(t_a, 1), "B_s": round(t_b, 1), "A's job ms": a["ended"] - a["began"],
                               "after the load, ms: A's picture": a["ended"] - wall, "B's job begins": b["began"] - wall, "B's picture": b["ended"] - wall,
                               "B's lane first drawn": first, "B drew": who, "A knew the peaks": a["known"], "A's peaks": a["peaks"], "B knew": b["known"], "B's peaks": b["peaks"],
-                              "row afterwards": stick_row(f) if name in stick else peaks_of(row_of(src, f)[1]), **r}), flush=True)
+                              "row afterwards": stick_row(f, src) if name in stick else peaks_of(row_of(src, f)[1]), **r}), flush=True)
             # Two styles have other blocks, and other numbers for their band peaks: then the receiver must only not have calculated with a guess.
             if (b["known"] and guessed(b["peaks"])) if "," in args.style else (r["differ"] or r["lanes apart"] > 8):
                 bad.append(f"{label}: {r['differ']} blocks differ, the lanes {r['lanes apart']} of 255 apart, B's heights beside A's {r.get('B/A low mid high')}")
@@ -435,13 +435,13 @@ def load_file(name: str, side: str = "A", n: int = 1) -> None:
     ev(side, f"root.rtTr('/Engine/Deck{n}/Play').state=false; root.rtTr('/Client/Librarian/AddToDatabaseAndLoadToDeck{n}').url='file:///data/music/{name}'; 'asked'")
 
 
-def load_row(title: str) -> None:
+def load_row(title: str, side: str = "A", n: int = 1) -> None:
     """As a DJ does: the row of the stick's track list."""
-    rows = clo.select_source("A", VOLUME, min_rows=1, must_contain=title)
+    rows = clo.select_source(side, VOLUME, min_rows=1, must_contain=title)
     hit = next(r for r in rows["rows"] if any(v.endswith(":" + title) or f":{title}." in v for v in r["vals"]))
-    ev("A", f"root.rtTr('/Client/Librarian/{rows['who']}/CurrentIndex').unnormalized={hit['i']}; 'row'")
+    ev(side, f"root.rtTr('/Client/Librarian/{rows['who']}/CurrentIndex').unnormalized={hit['i']}; 'row'")
     time.sleep(0.3)
-    ev("A", "root.rtPress('/Client/Librarian/LoadToDeck1'); 'load'")
+    ev(side, f"root.rtPress('/Client/Librarian/LoadToDeck{n}'); 'load'")
 
 
 def one(label: str, song: str, file: str, ask, seen: dict) -> list[str]:
@@ -493,17 +493,17 @@ def plug_stick(names: list[str]) -> dict[str, str]:
     return plug_specs([rb_stick.Spec(n, STICK[n][0], STICK[n][1], float(SECONDS), STICK[n][2] * 1000, title=n) for n in names])
 
 
-def plug_specs(specs: list) -> dict[str, str]:
-    """A rekordbox stick in A, taken over by rb-bridge as the mount hook does it, and A's Engine started with it."""
-    stop("A")
-    root = twin.WORK / "A/tmp/vols" / VOLUME
+def plug_specs(specs: list, side: str = "A") -> dict[str, str]:
+    """A rekordbox stick in a unit, taken over by rb-bridge as the mount hook does it, and its Engine started with it."""
+    stop(side)
+    root = twin.WORK / side / "tmp/vols" / VOLUME
     shutil.rmtree(root, ignore_errors=True)
     rb_stick.write_stick(root, specs)
-    shutil.copy2(twin.WORK / "bin/enginex-suite", twin.WORK / "A/tmp/rb-bridge-bin")
-    subprocess.run(twin.ns_chroot_cmd("A", f"mkdir -p /media/{VOLUME} && mount --bind /tmp/vols/{VOLUME} /media/{VOLUME} && ln -sf rb-bridge-bin /tmp/rb-bridge && "
+    shutil.copy2(twin.WORK / "bin/enginex-suite", twin.WORK / side / "tmp/rb-bridge-bin")
+    subprocess.run(twin.ns_chroot_cmd(side, f"mkdir -p /media/{VOLUME} && mount --bind /tmp/vols/{VOLUME} /media/{VOLUME} && ln -sf rb-bridge-bin /tmp/rb-bridge && "
                                            f"ENGINEX_RB_ONDEMAND=1 /tmp/rb-bridge --mount-path /media/{VOLUME} > /tmp/rb-mount.log 2>&1"), check=True)
-    clo.start_side_custom("A", twin.REPO, extra_args=f"-extraDriveDir=/media/{VOLUME}")
-    clo.wait_ui_pack_ready("A")
+    clo.start_side_custom(side, twin.REPO, extra_args=f"-extraDriveDir=/media/{VOLUME}")
+    clo.wait_ui_pack_ready(side)
     time.sleep(3)
     return {s.name: Path(s.rel).name for s in specs}
 
