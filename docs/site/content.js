@@ -1535,6 +1535,12 @@
           {
             t: L("想让每个 Sweep FX 按键对应不同效果，把 `Color FX 触发按键` 设为 `按效果键`，再在 `Filter 键`、`Echo 键` 等各行分别选择风格。旋钮一离开中间位置，所选 Color FX 就会立即接管。", "想讓每個 Sweep FX 按鍵對應不同效果，把 `Color FX 觸發按鍵` 設為 `按效果鍵`，再在 `Filter 鍵`、`Echo 鍵` 等各列分別選擇風格。旋鈕一離開中間位置，所選 Color FX 就會立即接管。", "To assign a different effect to each Sweep FX button, set `Color FX Button` to `Per Sweep FX` and pick a style in the `Filter Button`, `Echo Button` and other rows. The chosen Color FX takes over the moment the knob leaves the centre."),
           },
+          {
+            t: L("**按键因机型而异**：PRIME 2 的 Sweep FX 只有 `Filter` 键；PRIME GO 和 PRIME GO+ 有 `Filter` 与 `Wash` 键。其他按键仍由原厂分配决定。", "**按鍵依機型而異**：PRIME 2 的 Sweep FX 只有 `Filter` 鍵；PRIME GO 與 PRIME GO+ 有 `Filter` 與 `Wash` 鍵。其他按鍵仍由原廠分配決定。", "**The buttons depend on the model**: PRIME 2 has only the `Filter` Sweep FX button; PRIME GO and PRIME GO+ have `Filter` and `Wash`. Other buttons keep their official assignments."),
+          },
+          {
+            t: L("**混响关闭尾音**：`配置 → 播放 → 混响关闭尾音` 只在 PRIME 4、PRIME 4+、PRIME 2、SC LIVE 2、SC LIVE 4、PRIME GO、PRIME GO+ 与 SYSTEM ONE 上提供；Mixstream Pro、Pro+ 和 Pro Go 没有这一项。", "**混響關閉尾音**：`設定檔 → 播放 → 混響關閉尾音` 只在 PRIME 4、PRIME 4+、PRIME 2、SC LIVE 2、SC LIVE 4、PRIME GO、PRIME GO+ 與 SYSTEM ONE 上提供；Mixstream Pro、Pro+ 與 Pro Go 沒有這一項。", "**Reverb Off Tail**: `Profile → Playback → Reverb Off Tail` is available on PRIME 4, PRIME 4+, PRIME 2, SC LIVE 2, SC LIVE 4, PRIME GO, PRIME GO+ and SYSTEM ONE. Mixstream Pro, Pro+ and Pro Go do not have this setting."),
+          },
         ] },
         { k: "h", id: "ownfx", x: L("输出 EQ、麦克风效果与分轨效果打击垫", "輸出 EQ、麥克風效果與分軌效果打擊墊", "Output EQ, Mic FX & Stems FX Pads") },
         { k: "p", x: L(
