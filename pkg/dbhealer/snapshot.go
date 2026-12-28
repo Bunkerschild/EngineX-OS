@@ -2466,6 +2466,16 @@ func maybeSaveMainSnapshotWithHint(ctx context.Context, mount, livePath string, 
 	}
 	closeCurDB()
 
+	// A copy that the time ends is thrown away, and with a very large library that was so at every insertion: seconds of waiting for
+	// nothing. After such a try the next one is made when there is more time for it, or less to copy.
+	var left time.Duration
+	if dl, ok := ctx.Deadline(); ok {
+		left = time.Until(dl)
+		if _, out := leaveOut(copyTriedPath(mount), counted.hdr.size, left); out && !confirmedDeletion { // counted down in any case
+			return
+		}
+	}
+
 	free, err := statfsFreeBytesFn(mount)
 	if err == nil && free < uint64(counted.hdr.size)*3+snapshotMinFreeBytes {
 		if why := liveLibraryChangedWhy(livePath, counted.hdr); why != "" {
@@ -2504,8 +2514,14 @@ func maybeSaveMainSnapshotWithHint(ctx context.Context, mount, livePath string, 
 	tmpDB := filepath.Join(dir, "."+genFile+".tmp")
 	_ = os.Remove(tmpDB)
 	sum, copied, err := copyFileChunked(ctx, livePath, tmpDB)
+	outOfTime := func() {
+		if left > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			tried{Size: counted.hdr.size, MS: left.Milliseconds(), Left: leaveCut, Cut: true}.write(copyTriedPath(mount))
+		}
+	}
 	if err != nil {
 		_ = os.Remove(tmpDB)
+		outOfTime()
 		if why := liveLibraryChangedWhy(livePath, counted.hdr); why != "" {
 			deferMount(r, why)
 		} else if ctx.Err() == nil {
@@ -2517,6 +2533,7 @@ func maybeSaveMainSnapshotWithHint(ctx context.Context, mount, livePath string, 
 	// anything or moving the deletion fence (#336 S4).
 	if why := verifyCopiedSnapshot(ctx, livePath, tmpDB, copied, counted); why != "" {
 		_ = os.Remove(tmpDB)
+		outOfTime()
 		if ctx.Err() == nil {
 			deferMount(r, why)
 		} else if lwhy := liveLibraryChangedWhy(livePath, counted.hdr); lwhy != "" {
@@ -2587,6 +2604,7 @@ func maybeSaveMainSnapshotWithHint(ctx context.Context, mount, livePath string, 
 	// Remove older unreferenced generation files ONLY AFTER the new manifest
 	// is durably synced on disk.
 	gcUnreferencedSnapshots(mount, newManifest)
+	_ = os.Remove(copyTriedPath(mount))
 	if why := liveLibraryChangedWhy(livePath, counted.hdr); why != "" {
 		// Keep the already-verified snapshot and manifest intact (including any
 		// confirmed deletion fence for the pre-swap library), and defer readiness
