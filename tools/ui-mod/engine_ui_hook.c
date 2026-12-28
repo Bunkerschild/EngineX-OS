@@ -2779,6 +2779,19 @@ void avcodec_free_context(void **avctx) {
 // #58: the toggle is master_limiter=1 in settings.conf, polled once a second
 // off the audio thread; the limiter itself runs in hook_master_output.
 static int lim_enabled, gain_enabled; // gain_enabled: #64 auto_gain=1
+static uint32_t gain_full_bits[8];     // #64: each output pair's full level for Auto-Gain (master_limiter.h), float bits; 0: full scale
+static int gain_knob_pair;             // #64: the pair whose level knob is Engine's own headphone volume, whose full level goes with it; 0: none
+/* #64 Auto-Gain: a level knob that is in the software turns the output ahead of Auto-Gain, so what is a full level on that output goes with it. MASTER
+ * and Booth: their faders are found from Engine's mixer (install_gain_knobs); the headphones: Engine's volume as the Mods' sound knows it (cue_volume). */
+enum { AG_SEEN = 8 }; /* a turned knob counts so many blocks more: one that Engine computed before the turn is not taken for a louder song */
+struct ag_knob { const char *fader; uintptr_t vtable; float top; float seen[AG_SEEN]; unsigned at; };
+struct ag_site { const char *engine; uint32_t ctor, mixer_vt, output_vt, booth_vt, volume_vt, fader_vt, code[4]; uint16_t output, booth, output_volume, booth_volume, fader; };
+static struct ag_knob ag_main, ag_booth, ag_phones;
+static const struct ag_site *ag_site; // of this Engine, once its mixer's constructor is hooked
+static uintptr_t ag_base;
+static void *ag_mixer;                // Engine's MixerControl, kept by the stub on its constructor
+static int ag_booth_pair;             // 0: this model's Booth knob is not in the software
+static const void *ag_seen, *ag_looked; // the mixer the poll thread saw, and the one whose faders it has
 // #511 Output EQ: EngineX's own three-band tone control of Main (and Booth), output_eq*= in settings.conf. The settings thread stores
 // the gains, hook_master_output runs it before the limiter. Never on a player: it has no Main output, its mixer has the EQ.
 static uint32_t oeq_gain_bits[SC_OEQ_BANDS] = {0x3f800000u, 0x3f800000u, 0x3f800000u}; // 1.0
@@ -4666,6 +4679,18 @@ static int headphone_pair_of(const char *code) {
     return 0;
 }
 
+/* #64 Auto-Gain: where a full-level song comes out on an output pair (sc_gain.full), 1 being full scale. One number for each model that takes its output
+ * down, measured in its real 5.4.0 Engine with a full-level tone, the trim at its 0 mark, fader and MASTER up; a model that is not listed has nothing to
+ * spare. PRIME GO, GO+ and SYSTEM ONE take the Main output down but not the headphones: there the headphones stay against full scale. */
+static float auto_gain_full_of(const char *code, int pair) {
+    static const struct { char code[6]; float full; char phones_too; } boards[] = {
+        {"JC11", 0.1810f, 1}, {"JC11S", 0.1810f, 1}, {"JC16", 0.4006f, 1}, {"JP11", 0.4006f, 0}, {"JP11S", 0.4006f, 0}, {"RMZ2", 0.3490f, 0},
+    };
+    for (unsigned i = 0; i < sizeof boards / sizeof *boards; i++)
+        if (!strcmp(code, boards[i].code)) return !boards[i].phones_too && pair == headphone_pair_of(code) ? 1.0f : boards[i].full;
+    return 1.0f;
+}
+
 /* #534: the headphone pair of every model that has a headphone socket, for the sound of a Mod: with the PRIME 4 and PRIME 4+, whose mixer chip plays the
  * software's third pair and has the knob. full: how loud a song at full level comes out there with the knob at full, measured in each model's real 5.4.0
  * Engine with the channel's CUE on: a Mod at full is as loud as that. knob: Engine's own volume is the knob. */
@@ -4678,6 +4703,46 @@ static const struct mod_sound_board *mod_sound_board(const char *code) {
     return NULL;
 }
 
+/* A member of one of Engine's objects, only when it is the class expected there. */
+static const char *ag_member(const char *object, size_t at, uintptr_t vtable) {
+    const char *m = NULL;
+    uintptr_t is = 0;
+    memcpy(&m, object + at, sizeof m);
+    if (m) memcpy(&is, m, sizeof is);
+    return is == vtable ? m : NULL;
+}
+static int ag_knob_take(struct ag_knob *k, const char *mixer, size_t channel, uint32_t channel_vt, size_t volume) {
+    const char *c = ag_member(mixer, channel, ag_base + channel_vt);
+    const char *v = c ? ag_member(c, volume, ag_base + ag_site->volume_vt) : NULL;
+    const char *f = v ? ag_member(v, ag_site->fader, ag_base + ag_site->fader_vt) : NULL;
+    if (!f || !(k->top > 0.0f)) return 0;
+    k->vtable = ag_base + ag_site->fader_vt;
+    __atomic_store_n(&k->fader, f, __ATOMIC_RELEASE);
+    return 1;
+}
+/* #64, poll thread: Engine's MASTER and Booth faders. Not before the sound runs: then the mixer is built. */
+static void ag_knobs_look(void) {
+    if (!ag_site || __atomic_load_n(&sfx_ticks, __ATOMIC_RELAXED) < 200) return;
+    const char *mixer = __atomic_load_n(&ag_mixer, __ATOMIC_ACQUIRE);
+    if (!mixer || mixer == ag_looked) return;
+    if (mixer != ag_seen) { /* one round later: its constructor has returned by then */
+        ag_seen = mixer;
+        return;
+    }
+    ag_looked = mixer;
+    uintptr_t is = 0;
+    memcpy(&is, mixer, sizeof is);
+    int main_found = 0, booth_found = 0;
+    __atomic_store_n(&ag_main.fader, NULL, __ATOMIC_RELEASE);
+    __atomic_store_n(&ag_booth.fader, NULL, __ATOMIC_RELEASE);
+    if (is == ag_base + ag_site->mixer_vt) {
+        main_found = ag_knob_take(&ag_main, mixer, ag_site->output, ag_site->output_vt, ag_site->output_volume);
+        booth_found = ag_booth_pair && ag_knob_take(&ag_booth, mixer, ag_site->booth, ag_site->booth_vt, ag_site->booth_volume);
+    }
+    fprintf(stderr, "engine-ui-hook: Auto-Gain goes with%s%s%s\n", main_found ? " MASTER" : "", booth_found ? " and Booth" : "",
+            main_found ? "" : " no MASTER knob: the mixer is not what it was");
+}
+
 static void lim_poll_step(int fs_event, int inotify_active) {
     fx_selector_poll_mode(fs_event || !inotify_active);
     cfx_poll();
@@ -4687,6 +4752,7 @@ static void lim_poll_step(int fs_event, int inotify_active) {
     track_gain_poll();
     song_sound_poll();
     mod_sound_poll();
+    ag_knobs_look();
     xrun_publish_once();
     mi_journal(mono_ms_now()); /* #506 */
     static struct stat previous;
@@ -4813,8 +4879,20 @@ static void lim_poll_step(int fs_event, int inotify_active) {
     int phono_ok = player_bypass && hf_on(HF_DSP_GUARDS) && hf_on(HF_PHONO_OUT);
     int eff_phono_a = phono_ok ? phono_a : SC_PHONO_LINE;
     int eff_phono_b = phono_ok ? phono_b : SC_PHONO_LINE;
+    {
+        char code[16] = "";
+        if (alsa_read_trimmed_line(product_code_path, code, sizeof code))
+            for (int p = 0; p < 8; p++) {
+                const float full = auto_gain_full_of(code, p);
+                uint32_t bits;
+                memcpy(&bits, &full, sizeof bits);
+                __atomic_store_n(&gain_full_bits[p], bits, __ATOMIC_RELAXED);
+            }
+        const struct mod_sound_board *knob = mod_sound_board(code);
+        __atomic_store_n(&gain_knob_pair, knob && knob->knob ? knob->pair : 0, __ATOMIC_RELAXED);
+    }
     __atomic_store_n(&lim_enabled, on, __ATOMIC_RELAXED);
-    __atomic_store_n(&gain_enabled, gain, __ATOMIC_RELAXED);
+    __atomic_store_n(&gain_enabled, gain, __ATOMIC_RELEASE);
     {
         char code[16] = "";
         // Hardware reason: only the PRIME 4's second output pair is measured to be Booth; on others it can be the headphones.
@@ -7480,6 +7558,37 @@ static float mod_sound_cue(void) {
     }
     return hp_smooth.init && __atomic_load_n(&hp_pair, __ATOMIC_RELAXED) ? gain * (float)hp_smooth.cur : gain;
 }
+/* #64 Auto-Gain: how far a level knob in the software is open, 1 at its top. A shut knob is -60 dB, so that nothing is divided by it. The largest of the
+ * last blocks: what Engine had computed before a turn is not taken for a louder song. Audio thread only. */
+static float ag_open(struct ag_knob *k, const char *fader) {
+    float open = 1.0f, now = 0.0f;
+    if (fader) {
+        uintptr_t is;
+        memcpy(&is, fader, sizeof is);
+        memcpy(&now, fader + CUE_FADER_NOW, sizeof now);
+        if (is == k->vtable && now >= 0.0f && now < k->top) open = now / k->top; /* not that object any more: as with the knob at its top */
+    }
+    if (open < 0.001f) open = 0.001f;
+    k->seen[k->at++ % AG_SEEN] = open;
+    for (unsigned i = 0; i < AG_SEEN; i++)
+        if (k->seen[i] > open) open = k->seen[i];
+    return open;
+}
+/* Each output pair's knob, read in every block, so that a turn while Auto-Gain rests is not old news when it comes back. */
+static void auto_gain_knobs(float open[8], int phones_pair) {
+    for (int p = 0; p < 8; p++) open[p] = 1.0f;
+    open[0] = ag_open(&ag_main, __atomic_load_n(&ag_main.fader, __ATOMIC_ACQUIRE));
+    if (ag_booth_pair > 0 && ag_booth_pair < 8) open[ag_booth_pair] = ag_open(&ag_booth, __atomic_load_n(&ag_booth.fader, __ATOMIC_ACQUIRE));
+    if (phones_pair > 0 && phones_pair < 8) {
+        const char *cue = __atomic_load_n(&cue_volume, __ATOMIC_ACQUIRE);
+        float extra = 0.0f;
+        if (cue) memcpy(&extra, cue + CUE_FADER_EXTRA, sizeof extra);
+        ag_phones.vtable = cue_volume_vtable;
+        ag_phones.top = CUE_FULL;
+        open[phones_pair] = ag_open(&ag_phones, extra == CUE_FULL ? cue : NULL);
+    }
+}
+
 /* The Mods into the headphone pair. Only there: a unit whose output has no such pair, or gives one buffer to two outputs, plays none. While a PRIME 4 hands
  * its CH3 over (mixer_inputs.h) they rest: its hardware then has the headphones where Booth is otherwise, and changes over by itself when it is lost. */
 static void mod_sound_play(struct ms_sound *s, int channels, float *const *out, int frames, unsigned rate) {
@@ -7561,15 +7670,20 @@ static uint32_t hook_master_output(void *host, void *context, int in_channels, c
     int tg_active = tg_inst && __atomic_load_n(&tg_level, __ATOMIC_RELAXED) != SC_TG_OFF;
     // While a PRIME 4 hands CH3 over (mixer_inputs.h) the master gets 14 dB on its way out. Auto-Gain ahead of that would only press it into the
     // limiter there: 7 dB of it, all the time. It rests, and changes over in the same silence.
-    int gain = !tg_active && __atomic_load_n(&gain_enabled, __ATOMIC_RELAXED) && !MI_GET(mi.now);
+    int gain = !tg_active && __atomic_load_n(&gain_enabled, __ATOMIC_ACQUIRE) && !MI_GET(mi.now);
     // Auto-Gain (#64) always runs into the limiter, so a boost never clips.
     // So does the Output EQ, on the pairs it plays on.
     int lim_all = gain || __atomic_load_n(&lim_enabled, __ATOMIC_RELAXED);
+    float knob_open[8];
+    auto_gain_knobs(knob_open, __atomic_load_n(&gain_knob_pair, __ATOMIC_RELAXED));
     const int phones = __atomic_load_n(&hp_pair, __ATOMIC_ACQUIRE); // never the first pair, which is Main
     if (out && frames > 0)
         for (int ch = 0; ch < out_channels && ch < 16; ch += 2) {
             float *r = ch + 1 < out_channels ? out[ch + 1] : NULL;
             if (gain) {
+                const uint32_t full = __atomic_load_n(&gain_full_bits[ch / 2], __ATOMIC_RELAXED);
+                memcpy(&master_gain[ch / 2].full, &full, sizeof full);
+                master_gain[ch / 2].full *= knob_open[ch / 2];
                 sc_gain_set_rate(&master_gain[ch / 2], rate);
                 sc_gain_planar(&master_gain[ch / 2], out[ch], r, (unsigned)frames);
             }
@@ -12538,6 +12652,58 @@ static void *hook_cue_control(void *self, void *a, void *b, void *c) {
     mod_sound_register(self);
     return made;
 }
+/* #64: the models whose MASTER (and Booth) knob is in the software, with the gain its fader has at the top and Booth's output pair, as measured in each
+ * model's real 5.4.0 Engine. */
+static int ag_board(const char *code) {
+    static const struct { char code[6]; char booth_pair; float main_top, booth_top; } boards[] = {
+        {"JP20", 1, 2.7227f, 3.1623f}, {"JP21", 1, 2.7227f, 3.1623f}, {"NH08", 0, 3.1623f, 0.0f}, {"NH08S", 0, 3.1623f, 0.0f}, {"NH10", 0, 3.1623f, 0.0f},
+        {"JP24", 2, 3.1623f, 3.1623f}, {"RMZ2", 2, 1.0f, 1.0f},
+    };
+    for (unsigned i = 0; i < sizeof boards / sizeof *boards; i++)
+        if (!strcmp(code, boards[i].code)) {
+            ag_main.top = boards[i].main_top;
+            ag_booth.top = boards[i].booth_top;
+            ag_booth_pair = boards[i].booth_pair;
+            return 1;
+        }
+    return 0;
+}
+/* #64: Engine builds its mixer at a start. Its constructor's arguments are not ours to know, so the stub keeps the first one, the object, and goes on
+ * with all of them as they were; the faders are looked up from it later (ag_knobs_look). Nothing of Engine's is changed. */
+static void install_gain_knobs(uintptr_t base, size_t page) {
+#if defined(__aarch64__)
+    static const struct ag_site sites[] = {
+        {"5.4.0-az04", 0xec080c, 0x2e236d0, 0x2e27318, 0x2e24148, 0x2e263c0, 0x2e269f8, {0xd503233f, 0xa9ba7bfd, 0x910003fd, 0xa9046bf9}, 0xd8, 0xe0, 0xb0, 0xc0, 0x90},
+    };
+#else
+    static const struct ag_site sites[] = { // strd r4,[sp,#-36]!; strd r6,[sp,#8]; strd r8,[sp,#16]; strd r10,[sp,#24]
+        {"5.4.0", 0x1c9660c, 0x2c85118, 0x2c89048, 0x2c86d84, 0x2c88110, 0x2c87fa8, {0xe16d42f4, 0xe1cd60f8, 0xe1cd81f0, 0xe1cda1f8}, 0x7c, 0x80, 0x60, 0x68, 0x50},
+        {"5.4.0-sclive4", 0x1d0af24, 0x2d06dd4, 0x2d0a7a8, 0x2d0870c, 0x2d09814, 0x2d096ac, {0xe16d42f4, 0xe1cd60f8, 0xe1cd81f0, 0xe1cda1f8}, 0x7c, 0x80, 0x60, 0x68, 0x50},
+    };
+#endif
+    char code[16] = "";
+    if (!hf_on(HF_DSP_GUARDS) || !alsa_read_trimmed_line(product_code_path, code, sizeof code) || !ag_board(code)) return;
+    for (unsigned i = 0; i < sizeof sites / sizeof *sites; i++) {
+        if (strcmp(build->name, sites[i].engine) || memcmp((const void *)(base + sites[i].ctor), sites[i].code, sizeof sites[i].code)) continue;
+        void *go_on = function_trampoline(base + sites[i].ctor, page);
+        if (!go_on) break;
+#if defined(__aarch64__)
+        uint32_t stub[8] = {0x58000090, 0xf9000200, 0x58000091, 0xd61f0220}; // ldr x16,#16; str x0,[x16]; ldr x17,#16; br x17
+        const uint64_t keep = (uintptr_t)&ag_mixer, to = (uintptr_t)go_on;
+        memcpy(&stub[4], &keep, sizeof keep);
+        memcpy(&stub[6], &to, sizeof to);
+#else
+        const uint32_t stub[5] = {0xe59fc008, 0xe58c0000, 0xe51ff004, (uint32_t)(uintptr_t)go_on, (uint32_t)(uintptr_t)&ag_mixer}; // ldr ip,[pc,#8]; str r0,[ip]; ldr pc,[pc,#-4]
+#endif
+        ag_base = base;
+        ag_site = &sites[i];
+        redirect_function(HF_DSP_GUARDS, base + sites[i].ctor, rx_code(stub, sizeof stub, page), page);
+        fprintf(stderr, "engine-ui-hook: Auto-Gain: waiting for Engine's mixer\n");
+        return;
+    }
+    fprintf(stderr, "engine-ui-hook: Auto-Gain: Engine code differs: MASTER and Booth are not followed\n");
+}
+
 static int install_mod_sound(uintptr_t base, size_t page) {
     char code[16] = "";
     if (!hf_on(HF_MOD_SOUND) || !alsa_read_trimmed_line(product_code_path, code, sizeof code) || !mod_sound_board(code)) return 0;
@@ -13111,6 +13277,7 @@ __attribute__((constructor)) static void edit_engine(void) {
         fx_selector_supported = install_px_scope(base, page, build->name);
 #endif
         cfx_installed = install_cfx_scope(base, page, build->name);
+        install_gain_knobs(base, page);
     }
     install_live_stems_hooks(base, page);
 #if defined(__aarch64__)
