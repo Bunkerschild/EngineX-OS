@@ -842,7 +842,7 @@ class Banks(check_eject.Eject):
         self.library_view()
         self.say(self.lamps() == ["empty"] * 3, f"back in the library, without a restart: {self.lamps()}", self.lamps())
         self.picture("after-switching-on")
-        hidden = self.js("""let n = 0, seen = 0; const all = o => { if (!o) return; if (o.objectName === "EngineX_PlaylistButtons") { n++; if (o.active) seen++ } for (const c of o.children || []) all(c) }; all(top); return JSON.stringify([n, seen])""")
+        hidden = self.js("""let places = 0, made = 0; const all = o => { if (!o) return; if (o.objectName === "EngineX_PlaylistButtons") { places++; if (o.active) made++ } for (const c of o.children || []) all(c) }; all(top); return JSON.stringify([places, made])""")
         print(f"      (bars that have the buttons' place, and that made the buttons: {hidden})", flush=True)
         self.settings_page()
         self.row(names)
