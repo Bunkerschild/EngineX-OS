@@ -226,7 +226,7 @@ Open a borrowed stick read-only: it plays as usual and nothing is written to it.
 **Music sources**
 
 - TIDAL, NetEase Cloud Music, Spotify, Deezer, SoundCloud, Beatport, Apple Music
-- Engine's own SoundCloud, Apple Music and Amazon Music stay
+- Engine's own streaming stays: SoundCloud on all models, Apple Music and Amazon Music on the second generation
 - WebDAV, NAS, OneDrive, Google Drive
 - Offline Library: played tracks without a network
 - FLAC or 320 kbps

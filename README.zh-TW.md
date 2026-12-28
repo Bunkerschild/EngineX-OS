@@ -226,7 +226,7 @@ TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport 與 Apple Mus
 **音樂來源**
 
 - TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport、Apple Music
-- 原廠的 SoundCloud、Apple Music 與 Amazon Music 仍可使用
+- 原廠內建的串流仍可使用：全部機型有 SoundCloud，二代機型還有 Apple Music 與 Amazon Music
 - WebDAV、NAS、OneDrive、Google Drive
 - 離線曲庫：播過的曲目斷網也能播
 - 音質可選 FLAC 或 320 kbps
