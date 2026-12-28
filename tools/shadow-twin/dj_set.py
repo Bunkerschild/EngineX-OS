@@ -301,16 +301,18 @@ var W=root.rtBench; if(W&&W.t)W.t.destroy(); W=root.rtBench={id:Date.now(),seq:0
 var T={}; var OWNS=%OWNS%, STOCK=%STOCK%, REAL=%REAL%;
 W.P=function(p){var t=T[p]; if(t)return t; var q=Planck.getProperty(p); t=q?q.translator:null; if(t)T[p]=t; return t};
 W.put=function(name,text){var x=new XMLHttpRequest();x.open("POST","http://127.0.0.1:%NOTES%/"+name);x.send(text+"~")};
+// One timer, compiled once: Engine's QML keeps what createQmlObject compiles for as long as the program runs, and a press a second for a day would be
+// measured as Engine's own growth (1,700 of them after five hours).
+var TIMER=Qt.createQmlObject('import QtQml;Component{Timer{running:true;property var cb;onTriggered:cb()}}',root,'rtTimer');
+W.every=function(ms,again,f){var k=TIMER.createObject(root,{interval:ms,repeat:again,cb:f});return k};
 W.press=function(p,ms){var t=W.P(p);if(!t)return "no "+p;t.state=false;t.state=true;
- var k=Qt.createQmlObject('import QtQml;Timer{running:true;property var cb;onTriggered:{cb();destroy()}}',root);k.interval=ms||100;k.cb=function(){t.state=false};return "ok"};
+ var k=W.every(ms||100,false,function(){t.state=false;k.destroy()});return "ok"};
 W.ramp=function(p,to,ms){var t=W.P(p),from=t.value,n=0,N=Math.max(1,Math.round(ms/30));
- var k=Qt.createQmlObject('import QtQml;Timer{interval:30;repeat:true;running:true;property var cb;onTriggered:cb()}',root);
- k.cb=function(){n++;t.value=from+(to-from)*n/N;if(n>=N){k.stop();k.destroy()}};return "ok"};
+ var k=W.every(30,true,function(){n++;t.value=from+(to-from)*n/N;if(n>=N){k.stop();k.destroy()}});return "ok"};
 W.jog=function(d,ms,amp,touch){var b="/Engine/Deck"+d,t=W.P(b+"/ExternalScratchWheelTouch"),e=W.P(b+"/ExternalScratchWheelScratchEnable"),m=W.P(b+"/ExternalScratchWheelMove"),n=0,N=Math.round(ms/16),was=e?e.state:false;
  if(touch){e.state=true;t.state=true}
- var k=Qt.createQmlObject('import QtQml;Timer{interval:16;repeat:true;running:true;property var cb;onTriggered:cb()}',root);
- k.cb=function(){n++;if(n>N){k.stop();if(touch){t.state=false;e.state=was}k.destroy();return}
- var v=touch?Math.round(Math.sin(n/8)*amp):amp;if(v>0)m.incValue(v,0,0,false,true,0);else if(v<0)m.decValue(-v,0,0,false,true,0)};return "ok"};
+ var k=W.every(16,true,function(){n++;if(n>N){k.stop();if(touch){t.state=false;e.state=was}k.destroy();return}
+ var v=touch?Math.round(Math.sin(n/8)*amp):amp;if(v>0)m.incValue(v,0,0,false,true,0);else if(v<0)m.decValue(-v,0,0,false,true,0)});return "ok"};
 function s(p){var t=W.P(p);return t&&t.string!==undefined?String(t.string):""}
 function b(p){var t=W.P(p);return t?!!t.state:false}
 function u(p){var t=W.P(p);return t?Number(t.unnormalized):0}
