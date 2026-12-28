@@ -4108,6 +4108,7 @@ static int unmount_view(struct libmnt_context *ctx,struct owned_view *v,int (*re
 }
 #ifndef WRITEBACK_TIMEOUT_MS
 #define WRITEBACK_TIMEOUT_MS 12000
+#define NOTE_EJECTED_MS 2000
 #endif
 // The Eject's cue write-back runs only when the deck has an edit to write. After a pass that left
 // the stick in sync with Engine's library, stream-sync's watcher writes
@@ -4242,6 +4243,26 @@ static void writeback_cues_on_eject(const char *target) {
     char *const a[]={(char *)rb,"--mount-path",(char *)target,"--writeback-cues","--on-eject",NULL};
     if(run(a,deadline))note("cue write-back failed on",target,errno);
 }
+// A drive that was compared at its insertion is noted as it is now, after the last write of Engine and ours: the next insertion then
+// does not compare its indexes again (pkg/dbhealer/indexes.go). A drive that is pulled gets no note. note: 0 takes it back.
+static void note_ejected_library(const char *target) {
+    char record[PATH_MAX];struct stat st;
+    if(path_join(record,sizeof record,target,".enginex-backup/verified")||safe_path(record,0))return;
+    if(lstat(record,&st)||!S_ISREG(st.st_mode))return;
+    char *const a[]={(char *)GUARDIAN_PATH,"--note-ejected",(char *)target,NULL};
+    if(run(a,now_ms()+NOTE_EJECTED_MS))note("could not note the ejected library on",target,errno);
+}
+// The Eject was refused: the drive stays and Engine goes on writing into it, so what was noted for the Eject does not hold.
+static void library_in_use_again(const char *target) {
+    char record[PATH_MAX];struct stat st;
+    if(path_join(record,sizeof record,target,".enginex-backup/verified")||safe_path(record,0))return;
+    if(lstat(record,&st)||!S_ISREG(st.st_mode))return;
+    int fd=open(record,O_WRONLY|O_NOFOLLOW|O_CLOEXEC);
+    if(fd<0)return;
+    char mark[512]="EngineX in use 1\n"; // pkg/dbhealer/indexes.go
+    if(write(fd,mark,sizeof mark)==(ssize_t)sizeof mark)(void)fsync(fd);
+    close(fd);
+}
 // edisksd's removal path can leave its directory after a surprise disconnect.
 // Remove only an empty, root-owned direct child, after our mounts are gone.
 // unlinkat never follows the final symlink and never walks into the old stick.
@@ -4370,6 +4391,7 @@ static int unmount_dispatch_inner(struct libmnt_context *ctx,int (*real)(struct 
         if(gone)*pulled=1;
         if(eager&&!target_err&&!gone) {
             writeback_cues_on_eject(target);
+            note_ejected_library(target);
         }
         in_hook=1;
         int rc=hfs_gen2_unmount(ctx,&gen2_rec,real);
@@ -4380,7 +4402,7 @@ static int unmount_dispatch_inner(struct libmnt_context *ctx,int (*real)(struct 
     if(!v) {
         if(HFS_RW_MOUNTED(target)) {
             if(HFS_DEV_PRESENT(target,mnt_context_get_source(ctx))) {
-                if(eager)writeback_cues_on_eject(target);
+                if(eager){writeback_cues_on_eject(target);note_ejected_library(target);}
                 int fd=open(target,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
                 if(fd>=0){syncfs(fd);close(fd);}
                 int (*set_lazy)(struct libmnt_context *,int)=REAL_MNT_CONTEXT_ENABLE_LAZY();
@@ -4395,6 +4417,7 @@ static int unmount_dispatch_inner(struct libmnt_context *ctx,int (*real)(struct 
             }
         } else if(eager) {
             writeback_cues_on_eject(target);
+            note_ejected_library(target);
             int err=flush_fat_eject(target);
             if(err) {
                 note("cannot flush FAT volume before eject",target,err);
@@ -4511,7 +4534,7 @@ static int unmount_dispatch(struct libmnt_context *ctx,int (*real)(struct libmnt
     char target[PATH_MAX]="";if(volume(given))snprintf(target,sizeof target,"%s",given); // libmount takes its own string away (see unmount_dispatch_inner)
     int rc=unmount_dispatch_inner(ctx,real,&pulled),saved=errno;
     if(!rc&&pulled&&mnt_context_get_status(ctx)==1)remove_pulled_mount_dir(mnt_context_get_target(ctx));
-    if(eager&&!pulled&&target[0]&&(rc||mnt_context_get_status(ctx)!=1)){in_hook=1;unmount_refused(target);in_hook=0;}
+    if(eager&&!pulled&&target[0]&&(rc||mnt_context_get_status(ctx)!=1)){in_hook=1;library_in_use_again(target);unmount_refused(target);in_hook=0;}
     reap_abandoned();
     errno=saved;return rc;
 }
