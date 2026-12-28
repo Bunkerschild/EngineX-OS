@@ -593,9 +593,13 @@ class OnThisHost:
     def __init__(self, guardian: Path, at: Path):
         self.guardian, self.at = guardian, at
 
-    def insert(self, image: Path) -> tuple[dict, str]:
+    def insert(self, image: Path, rekordbox: bool = False) -> tuple[dict, str]:
         out = self.at.with_name("look")
+        said = ""
         with mounted(image, self.at) as mnt:
+            if rekordbox:  # first, as the mount hook does: rb-bridge lies beside the guardian
+                b = sh(str(self.guardian.with_name("rb-bridge")), "--mount-path", str(mnt), check=False, env={**os.environ, "ENGINEX_HOOK_REMAINING_MS": "17000"})
+                said = f"rb-bridge rc={b.returncode} {(b.stdout + b.stderr).strip()[-900:]} | "
             ui = self.at.with_name("cut-ui")
             ui.mkdir(exist_ok=True)
             t = time.monotonic()
@@ -610,7 +614,7 @@ class OnThisHost:
             waiting = (mnt / DB / "enginex-pending.json").is_file()
         state = library_state(out)
         state.update(media=media, backup=backup, waiting=waiting, seconds=round(took, 3))
-        return state, f"guardian rc={r.returncode} {(r.stdout + r.stderr).strip()[-1500:]}"
+        return state, said + f"guardian rc={r.returncode} {(r.stdout + r.stderr).strip()[-1500:]}"
 
 
 def flush_points(entries: list) -> list[int]:
@@ -687,7 +691,7 @@ def cuts(p: Player | OnThisHost, run: Path, seed_: int, most: int, drop: bool, r
             other.put(writes[i], (0, detail))
             other.close()
         try:
-            state, said = p.insert(cut_img) if isinstance(p, OnThisHost) else insert_again(p, cut_img, rekordbox)
+            state, said = p.insert(cut_img, rekordbox) if isinstance(p, OnThisHost) else insert_again(p, cut_img, rekordbox)
         except (subprocess.CalledProcessError, OSError) as e:
             state, said = {"problems": [f"the card does not mount or read: {e} {getattr(e, 'stderr', '')}"], "songs": None, "fields": {}, "media": {}, "backup": "", "waiting": None}, ""
         hit = names.get(writes[i].index, "?")
