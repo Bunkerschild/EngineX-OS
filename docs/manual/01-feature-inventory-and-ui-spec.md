@@ -211,7 +211,7 @@
 | 服务 | 登录方式 |
 |---|---|
 | 网易云 | 用网易云音乐 App 扫码 |
-| Spotify | 方式 A（推荐）：Spotify App「连接设备」里点 `EngineX OS`，约 1 秒绑定，无需 Client ID；方式 B：音源列表点 Spotify 右侧「扫码登录」，手机完成 OAuth 或填凭证。曲目为 320kbps Ogg Vorbis 原生直连，不走 Deemix / 网易云 |
+| Spotify | 方式 A（推荐）：Spotify App「连接设备」里点 `EngineX OS`，约 1 秒绑定，无需 Client ID；方式 B：音源列表点 Spotify 右侧「扫码登录」，手机完成 OAuth 或填凭证。声音来自已登录的另一项服务（`Spotify Audio Source` / Spotify 音源） |
 | Deezer | 音源列表点 Deezer 右侧「扫码登录」，手机上粘贴自己的 ARL（页面教程教怎么在电脑上从 Cookie 里复制），自动识别歌单并同步到本机下载引擎解锁 FLAC；或只填资料页链接（只读公开歌单，不能下载） |
 | SoundCloud | 用户名或主页链接；私密歌单在"高级"里填 `oauth_token` |
 | Beatport | 邮箱 + 密码，只保存令牌 |
@@ -229,7 +229,7 @@
 |---|---|---|
 | 五合一静态二进制 | `enginex-suite`（多入口：`rb-bridge`、`stream-sync`、`engine-guardian`、`stems-processor`、`enginex-deemixd`） | `enginex-suite-exec` 首次从 `.xz` 解到 `<DATA>/bin`，按内容哈希刷新 |
 | `stream-sync` | `stream-sync.service`，`:8080`，CPU3 | Web 控制台、流媒体网关（假装 TIDAL 的本机网关，`/au/oauth2/*`、`/v1/*`）、下载 / 分析队列、OTA、设置接口、影子轨道、Wi-Fi 传歌、重定位、Wi-Fi/网络栈吞吐优化 |
-| `enginex-deemixd` | `127.0.0.1:6595` | Deezer 直连下载队列（无损 FLAC / 320k），Deezer 曲目和网易云「Deemix 优先」通道使用；Spotify 走原生直连，不经过它 |
+| `enginex-deemixd` | `127.0.0.1:6595` | Deezer 直连下载队列（无损 FLAC / 320k），Deezer 曲目和网易云「Deemix 优先」通道使用；Spotify 曲目的声音来自已登录的另一项服务 |
 | `rb-bridge` | 挂载钩子 + `rb-bridge.service --prolink` | 挂载时 2 秒内转换 Rekordbox 导出（歌单、Hot Cue、Memory Cue、Loop、拍线）；`--prolink` 只收 Pro DJ Link，不写库；`--watch` 已退役（立即退出） |
 | `engine-guardian` | 挂载钩子 `--heal-mount --data-only` | 修复异常拔盘损坏的库数据；`--watch` 已退役，服务不启用 |
 | `engine-ui-guard` | `engine.service` 的 pre / post / stop | 连续 3 次 15 s 内崩溃进安全模式；补写 TIDAL 账号条目（避免原厂的 "Connect to your Engine DJ Profile" 弹窗）；4 碟布局的手柄分配改写与角色解析；每次 Engine 启动后重跑 `enginex-perf-tune`；退出原因为 Analytics 变更或出厂重置失败时拉起 Engine |

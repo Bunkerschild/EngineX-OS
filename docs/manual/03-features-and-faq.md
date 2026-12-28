@@ -48,6 +48,7 @@
 - **方式 A：局域网 Spotify Connect 一键配对（推荐）。** 手机或电脑和碟机在同一局域网；打开 Spotify App，播放任意歌曲，点右下角「连接设备」（音箱图标），在列表中点 **`EngineX OS`**，约 1 秒自动完成账号绑定。**无需申请开发者 Client ID，也无需扫码。**
 - **方式 B：碟机屏幕二维码扫码登录。** 在碟机音源列表点 Spotify 右侧的「扫码登录（Scan to log in）」，用手机相机扫码，在手机页面完成 OAuth 授权或填入凭证。
 - **匹配音源。** Spotify 只负责登录、浏览和搜索。播放新曲目时，EngineX 从你在碟机上登录的另一项流媒体服务匹配同一首歌，声音来自那个服务。
+- **局域网零配置发现。** `stream-sync` 用 Avahi 广播 `_spotify-connect._tcp`，同一局域网里的手机 Spotify App 能直接看到 `EngineX OS`。
 - **浏览与选择。** 登录后可以打开 Spotify 歌单、收藏和搜索。Web Console 的 `Spotify 音源` 设置可以选择优先匹配的平台。
 - **匹配服务。** Spotify 播放需要另一项已登录的服务提供音频；网易云仍是唯一提供「官方直连 / Deemix 优先」切换的平台。SoundCloud 与 Deezer 的取源规则见 1.4。
 
@@ -337,7 +338,7 @@
 下载后缓存在碟机内部存储，再次加载直接秒开。各平台缓存相互独立（Spotify、Beatport、SoundCloud、官方直连模式的网易云各用自己的缓存）；网易云开了「Deemix 优先」时与 Deezer 共享无损缓存，换着点同一首不会重复下载。详见 1.4。
 
 **9. Spotify 还需要自己建应用、申请 Client ID 吗？**
-不需要。用 Spotify Connect 在设备列表里点 `EngineX OS` 即可一键绑定，或在碟机上点 Spotify 右侧的「扫码登录」，见 1.2a。Spotify 曲目直接拉取 320kbps Ogg Vorbis 原生音频，不走 Deemix 或网易云。
+不需要。用 Spotify Connect 在设备列表里点 `EngineX OS` 即可一键绑定，或在碟机上点 Spotify 右侧的「扫码登录」，见 1.2a。声音来自你在碟机上登录的另一项服务，优先哪一项由 `Spotify 音源` 决定。
 
 **10. OmniSource 搜不到 U 盘里的歌？**
 先确认已开启；U 盘里要有 Engine 曲库（`Engine Library/Database2/m.db`）。WAV / AIFF 不在列表里。

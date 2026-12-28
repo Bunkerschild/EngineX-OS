@@ -251,17 +251,7 @@ The long-run helpers keep the soak outside `enginex-run` because a 24-hour job m
 ```sh
 tools/shadow-twin/long2.sh <name> <ref> <minutes> <seed>
 tools/shadow-twin/long1.sh <name> <board> <minutes> <seed>
-python3 tools/shadow-twin/growth.py /root/build/v6p0/runs/long-<name>.tsv
+python3 tools/shadow-twin/growth.py $SOAK_DIR/runs/long-<name>.tsv
 ```
 
 `growth.py` reports the first value at or after ten minutes, the least-squares slope per hour, the spread of interval slopes, and the 24-hour projection. A missing post-ten-minute sample is reported as `n/a`.
-
-## Linked rekordbox waveform load
-
-`check_link_load.py` loads four songs from a rekordbox card on the other linked player, including a rekordbox-made row, and records load-to-waveform and load-to-first-sound times. Run it with a drive label such as `KDATA (USB 2)` and compare the current link service with `DJ_OTHER_A`/`DJ_OTHER_B` for the pre-fix service.
-
-```sh
-python3 tools/shadow-twin/check_link_load.py --help
-```
-
-`dj_set.py --only beats-sync` runs five 60-second Beat Sync rounds after a loop-roll on deck 3. It records the separation before and after a second SYNC press, which is the focused check for the linked-trial Beat Sync lead.
