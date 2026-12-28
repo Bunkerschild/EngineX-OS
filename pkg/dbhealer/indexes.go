@@ -111,9 +111,9 @@ var beforeIndexCompare func(context.Context)
 // verifiedIndexes is one insertion's look at the indexes.
 type verifiedIndexes struct {
 	mount                    string
-	due                      bool     // not as the record says: to be compared
-	rebuilt                  []string // index names
-	entries, performanceRows int      // removed: they stood for a song that is not there
+	due                      bool          // not as the record says: to be compared
+	rebuilt                  []string      // index names
+	entries, performanceRows int           // removed: they stood for a song that is not there
 	took                     time.Duration // by the comparison: not held against the library as time that it takes at every insertion
 }
 
@@ -269,6 +269,10 @@ func (v *verifiedIndexes) rebuildSide(ctx context.Context, p, name string) {
 	if st, err := os.Lstat(p); err != nil || !st.Mode().IsRegular() || pendingJournalWhy(p) != "" {
 		return
 	}
+	// Read once from its start to its end, as the insertion does with m.db: page by page, a history of 3 MB takes a slow drive seconds.
+	half, cancel := halfOfTheTime(ctx)
+	readLibraryAhead(half, p)
+	cancel()
 	db, err := openWithBusyTimeout(ctx, p, false, probeBusyTimeoutMS(ctx))
 	if err != nil {
 		return
