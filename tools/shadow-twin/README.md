@@ -263,3 +263,5 @@ python3 tools/shadow-twin/growth.py /root/build/v6p0/runs/long-<name>.tsv
 ```sh
 python3 tools/shadow-twin/check_link_load.py --help
 ```
+
+`dj_set.py --only beats-sync` runs five 60-second Beat Sync rounds after a loop-roll on deck 3. It records the separation before and after a second SYNC press, which is the focused check for the linked-trial Beat Sync lead.
