@@ -454,7 +454,7 @@ window.ENGINEX_INTRO = {
         "t": { "s": "音乐来源", "t": "音樂來源", "e": "Music sources" },
         "items": [
           { "s": "TIDAL、网易云音乐、Spotify、Deezer、SoundCloud、Beatport、Apple Music", "t": "TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport、Apple Music", "e": "TIDAL, NetEase Cloud Music, Spotify, Deezer, SoundCloud, Beatport, Apple Music" },
-          { "s": "原厂的 SoundCloud、Apple Music 与 Amazon Music 仍可使用", "t": "原廠的 SoundCloud、Apple Music 與 Amazon Music 仍可使用", "e": "Engine's own SoundCloud, Apple Music and Amazon Music stay" },
+          { "s": "原厂自带的流媒体仍可使用：全部机型有 SoundCloud，二代机型还有 Apple Music 与 Amazon Music", "t": "原廠內建的串流仍可使用：全部機型有 SoundCloud，二代機型還有 Apple Music 與 Amazon Music", "e": "Engine's own streaming stays: SoundCloud on all models, Apple Music and Amazon Music on the second generation" },
           { "s": "WebDAV、NAS、OneDrive、Google Drive", "t": "WebDAV、NAS、OneDrive、Google Drive", "e": "WebDAV, NAS, OneDrive, Google Drive" },
           { "s": "离线曲库：放过的曲目断网也能放", "t": "離線曲庫：播過的曲目斷網也能播", "e": "Offline Library: played tracks without a network" },
           { "s": "音质可选 FLAC 或 320 kbps", "t": "音質可選 FLAC 或 320 kbps", "e": "FLAC or 320 kbps" },
