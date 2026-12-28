@@ -92,6 +92,7 @@ func Guardian(args []string, out, errOut io.Writer) int {
 	uiDir := fs.String("ui-dir", "/data/enginex/ui", "boot safety state directory")
 	deadline := fs.Duration("timeout", 0, "maximum command runtime; 0 disables the deadline")
 	checkCopy := fs.String("check-copy", "", "check a library the mount hook copied onto a stick before it becomes its Engine Library; exit 1 when refused")
+	ejected := fs.String("note-ejected", "", "the drive mounted here is being ejected: note what its libraries are like now")
 	watch := fs.Bool("watch", false, "retired; exits at once")
 	fs.Duration("interval", 0, "retired")
 	fs.Duration("quiet-for", 0, "retired")
@@ -119,6 +120,10 @@ func Guardian(args []string, out, errOut io.Writer) int {
 		// the race. Other callers keep their exact historical timeout.
 		hardTimer = time.AfterFunc(time.Until(commandStart.Add(hardBudget)), func() { os.Exit(124) })
 		defer hardTimer.Stop()
+	}
+	if *ejected != "" {
+		dbhealer.NoteEjected(*ejected)
+		return 0
 	}
 	if *checkCopy != "" {
 		if fs.NArg() != 0 || *mount != "" || *status || *dataOnly || *recoverPlaylists || *reserve || *fixGrids || *bootReport {

@@ -680,6 +680,45 @@ static void test_eject_runs_cue_writeback(const char *root) {
     test_rb_bridge[0]=0;unlink(wb_log);
     puts("#321: normal eject runs cue write-back before unmount; lazy/unconverted skip; failures never block eject: PASS");
 }
+// A drive that is ejected properly is noted, after the last write to it, so that its next insertion does not compare its indexes
+// (pkg/dbhealer/indexes.go). One that is pulled is not noted, and neither is one that no insertion has compared.
+static int unmount_busy(struct libmnt_context *c);
+static void test_eject_notes_the_compared_library(const char *root) {
+    char vol[PATH_MAX],p[PATH_MAX],log[PATH_MAX],script[PATH_MAX*2],want[PATH_MAX+32];
+    join(vol,MEDIA_ROOT,"NOTE-STICK");
+    join(p,vol,"Engine Library/Database2");assert(!make_dirs(p));
+    join(p,vol,".enginex-backup");assert(!make_dirs(p));
+    join(log,root,"note.log");join(test_guardian_system,root,"note-guardian");
+    snprintf(script,sizeof script,"#!/bin/sh\necho \"$@\" >> '%s'\nexit 0\n",log);
+    write_file(test_guardian_system,script);assert(!chmod(test_guardian_system,0700));
+    snprintf(want,sizeof want,"--note-ejected %s",vol);
+    wb_seen=0;snprintf(wb_log,sizeof wb_log,"%s",log);snprintf(wb_expect,sizeof wb_expect,"%s",want);
+
+    unlink(log);
+    struct libmnt_context never={.target=vol};
+    assert(!unmount_dispatch(&never,unmount_after_wb)&&wb_seen==0); // no record: no insertion compared it
+
+    join(p,vol,".enginex-backup/verified");write_file(p,"EngineX in use 1\n");
+    struct libmnt_context lazy={.target=vol};assert(!mnt_context_enable_lazy(&lazy,1));
+    assert(!unmount_dispatch(&lazy,unmount_after_wb)&&wb_seen==0); // pulled
+    mnt_free_context(&lazy);
+    assert(access(log,F_OK)==-1&&errno==ENOENT);
+
+    struct libmnt_context eject={.target=vol};
+    assert(!unmount_dispatch(&eject,unmount_after_wb)&&wb_seen==1); // noted before the unmount
+
+    // A refused Eject: the drive stays in use, whatever was noted for the Eject is taken back.
+    snprintf(script,sizeof script,"#!/bin/sh\nprintf 'EngineX verified 1\\n' 1<>\"$2/.enginex-backup/verified\"\n");
+    write_file(test_guardian_system,script);assert(!chmod(test_guardian_system,0700));
+    write_file(p,"EngineX in use 1\n");
+    struct libmnt_context busy={.target=vol};
+    assert(unmount_dispatch(&busy,unmount_busy)==-EBUSY);
+    char got[64]={0};int fd=open(p,O_RDONLY);assert(fd>=0&&read(fd,got,sizeof got-1)>0);close(fd);
+    assert(!strncmp(got,"EngineX in use 1\n",17));
+
+    test_guardian_system[0]=0;unlink(log);unlink(p);
+    puts("a proper eject notes a compared library, a refused one takes the note back, a pulled drive is not noted: PASS");
+}
 // #321 review R2: rb-bridge waiting for stream-sync's final pass past the write-back budget is
 // killed when it runs out, and the unmount goes on at once: it succeeds, or it fails (the pass
 // still holds the stick) and the Eject is refused visibly (EBUSY), the rb-ejected mark is cleared
@@ -4987,7 +5026,7 @@ int main(int argc,char **argv) {
     join(test_media,root,"media");join(test_library,root,"libraries");join(test_runtime,root,"runtime");
     join(test_legacy_library,root,"legacy-libraries");join(test_utab,root,"utab");assert(!make_dirs(test_utab));
     join(test_transient_dir,root,"transient");assert(!make_dirs(test_transient_dir));
-    assert(!make_dirs(test_media));test_guardian_window_floor();test_paths_and_copy(root);test_premount_shallow_walk_large_assets(root);test_eject_stops_the_background_import(root);test_eject_stops_the_remount_helper(root);test_eject_runs_cue_writeback(root);test_eject_writeback_overrun(root);test_fat_flush_error_on_eject();test_eject_in_sync_runs_nothing(root);test_eject_pending_cues_through_the_gateway(root);test_only_an_eject_marks_the_stick(root);test_refused_eject_names_who_holds_the_drive(root);test_leftover_mount_folder(root);test_compat_symlink_root(root);test_time();test_slow_marker_follows_every_export_file(root);test_only_an_export_makes_a_rekordbox_stick(root);test_monitor_sees_plain_device_mount(root);test_monitor_hides_new_and_old_view_names(root);test_hfs_rw_unit(root);test_hfs_gen2_unit(root);test_review_r2_proofs(root);test_apfs_unit(root);test_issue_372_post_mount_no_root_scan(root);test_issue_373_bounded_reap_unit(root);test_removable_bdi_tuning(root);
+    assert(!make_dirs(test_media));test_guardian_window_floor();test_paths_and_copy(root);test_premount_shallow_walk_large_assets(root);test_eject_stops_the_background_import(root);test_eject_stops_the_remount_helper(root);test_eject_runs_cue_writeback(root);test_eject_notes_the_compared_library(root);test_eject_writeback_overrun(root);test_fat_flush_error_on_eject();test_eject_in_sync_runs_nothing(root);test_eject_pending_cues_through_the_gateway(root);test_only_an_eject_marks_the_stick(root);test_refused_eject_names_who_holds_the_drive(root);test_leftover_mount_folder(root);test_compat_symlink_root(root);test_time();test_slow_marker_follows_every_export_file(root);test_only_an_export_makes_a_rekordbox_stick(root);test_monitor_sees_plain_device_mount(root);test_monitor_hides_new_and_old_view_names(root);test_hfs_rw_unit(root);test_hfs_gen2_unit(root);test_review_r2_proofs(root);test_apfs_unit(root);test_issue_372_post_mount_no_root_scan(root);test_issue_373_bounded_reap_unit(root);test_removable_bdi_tuning(root);
     if(argc>1&&!strcmp(argv[1],"--media-ro")){test_read_only_mount();test_read_only_answer_is_kept();test_read_only_one_question_for_one_plug();}
     if(argc>1&&(!strcmp(argv[1],"--instant")||!strcmp(argv[1],"--mounts")))test_hfs_instant_check(root);
     if(argc>1&&(!strcmp(argv[1],"--pull-folder")||!strcmp(argv[1],"--mounts")))test_hotpull_removes_mount_folder(root);

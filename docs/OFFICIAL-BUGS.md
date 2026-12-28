@@ -28,7 +28,7 @@ screen · [known, not repaired](#known-not-repaired) · [repairs without a check
 In this order. `OLD` is the 5.4.0 program we know, `NEW` the new one, both the file `usr/Engine/Engine` out of the official images. There are three
 different programs: first generation, SC LIVE 4 and its family, and the 64-bit one of PRIME 4 G2 and SYSTEM ONE.
 
-1. **Is the code of each bug still there?** `python3 tools/ui-mod/official_bug_sites.py OLD NEW`, half a minute for each of the three programs. It answers for 21 of the
+1. **Is the code of each bug still there?** `python3 tools/ui-mod/official_bug_sites.py OLD NEW`, half a minute for each of the three programs. It answers for 22 of the
    bugs below ("Code check") and gives the new addresses.
 2. **Did the official screens change?** Build the UI pack (`tools/ui-mod/build_packs.py`) from the new files. It stops at every official screen file whose text at a
    repaired place is no longer the one we know ("Pack build"): read that file before the repair is made to fit again.
@@ -167,6 +167,7 @@ Nothing in the last column yet means: never seen repaired up to 5.4.0.
 | What the DJ notices | Seen in | Row, issue | Switch | What we change | How to see it in a new version | Repaired officially in |
 | --- | --- | --- | --- | --- | --- | --- |
 | "Database corrupted" in the middle of a set, playlists empty | reported 2017 to 2026, *not proven* what damages it | 465, #336 | runs when a drive is mounted | `pkg/dbhealer/snapshot.go`: a copy that was checked, put back when the library is damaged | no check yet | - |
+| After a drive was pulled, or the power went, while the library was written: songs are missing from a sorted list and the next change to one says the database is malformed, or a song's cues, grid and waveform are gone | measured 5.4.0: Engine writes the library before its journal is on the drive, because its file layer claims that writes arrive in order (traced in the official program; all three 5.4.0 programs and 5.3.0 have the claim). Cut at every write of a session with EngineX before this repair: 26 of 294 cards damaged | 465, #336 | runs when a drive is mounted | `pkg/dbhealer/indexes.go`: indexes made anew; `pkg/dbhealer/rowcopy.go`: values that cannot be unpacked come back from the verified copy. The writing itself is left as it is | code check; `python3 tools/shadow-twin/check_power_cut.py cuts engine` | - |
 | The unit restarts when a drive goes while one of its playlists is being removed | measured 5.4.0 (5 of 6, SC5000); read 5.3.0 (same line) | 955, #336 | UI `Craylist.qml`, `Historylist.qml` | the list is only removed while its drive is there | pack build | - |
 | The unit restarts when a drive goes while one of its playlists is dragged | measured 5.4.0 (up to 10 of 24) | 956, #336 | UI `Craylist.qml` | the dragged row is let go of | pack build | - |
 | The unit can restart when a drive goes while a list still slides | read 5.4.0; measured with memory that is overwritten when freed, not seen on a unit | 974, #499 | UI, the track list | the waiting row is dropped with its drive | pack build | - |
@@ -270,7 +271,7 @@ Nothing in the last column yet means: never seen repaired up to 5.4.0.
 Our debt: for these a new official version cannot be asked quickly whether it still has the bug. The ones where most is at stake come first.
 
 1. **The master goes silent after a pop** (437): never reproduced; needs a bench in which the sound card stops.
-2. **The library is damaged during a set** (465): nobody knows what damages it.
+2. **The library is damaged during a set** (465): one way is known now (a drive pulled or the power gone while it is written); whether that is what users reported is not.
 3. **Hangs at the start after a power cut** (7, 502): known how to do it by hand, only done with 5.3.0; belongs into a script.
 4. **A drive is pulled while a playlist is removed or dragged** (955, 956, 974), **or one of its songs is asked for by its path while it is out** (1397): measured by hand; there is no script that
    does it with the official software alone.
