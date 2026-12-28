@@ -69,7 +69,7 @@
 TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport 與 Apple Music 列在同一頁，大多數用手機掃碼就能登入。
 
 - 歌單、收藏和搜尋都在設備自己的瀏覽畫面裡。播過的曲目會留在設備上，沒有網路也能再播。
-- Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。Apple Music 在二代機型上由 Engine 內建的 Apple Music 播放；一代機型需要你自己執行的助手程式。
+- Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。一代機型上的 Apple Music 也是這樣；二代機型用 Engine 內建的 Apple Music 播放。
 - WebDAV、NAS、OneDrive 與 Google Drive 就排在它們旁邊。
 
 **適用機型**：全部 16 款 · [在指南中查看](https://enginexdj.com/?lang=t#streaming)

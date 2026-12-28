@@ -45,7 +45,7 @@ Take the vocals, the melody, the bass or the drums out of a track and bring them
 TIDAL, NetEase Cloud Music, Spotify, Deezer, SoundCloud, Beatport and Apple Music in one list. For most of them you sign in by scanning a code with your phone.
 
 - Playlists, likes and search in the unit's own browser. Tracks you have played stay on the unit and play again without a network.
-- Spotify is there for browsing and searching; the sound comes from another service you are signed in to. Apple Music plays through Engine's own Apple Music on the second-generation models; the first generation needs a helper program that you run yourself.
+- Spotify is there for browsing and searching; the sound comes from another service you are signed in to. So it is with Apple Music on the first-generation models; the second generation plays it through Engine's own Apple Music.
 - WebDAV, a NAS, OneDrive and Google Drive appear right next to them.
 - Works on: All 16 models
 - Guide: https://enginexdj.com/#streaming

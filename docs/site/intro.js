@@ -200,9 +200,9 @@ window.ENGINEX_INTRO = {
           "e": "Playlists, likes and search in the unit's own browser. Tracks you have played stay on the unit and play again without a network."
         },
         {
-          "s": "Spotify 用来浏览和搜索；播放时，声音来自你已登录的另一个服务。Apple Music 在二代机型上由 Engine 自带的 Apple Music 播放；一代机型需要你自己运行的助手程序。",
-          "t": "Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。Apple Music 在二代機型上由 Engine 內建的 Apple Music 播放；一代機型需要你自己執行的助手程式。",
-          "e": "Spotify is there for browsing and searching; the sound comes from another service you are signed in to. Apple Music plays through Engine's own Apple Music on the second-generation models; the first generation needs a helper program that you run yourself."
+          "s": "Spotify 用来浏览和搜索；播放时，声音来自你已登录的另一个服务。一代机型上的 Apple Music 也是这样；二代机型用 Engine 自带的 Apple Music 播放。",
+          "t": "Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。一代機型上的 Apple Music 也是這樣；二代機型用 Engine 內建的 Apple Music 播放。",
+          "e": "Spotify is there for browsing and searching; the sound comes from another service you are signed in to. So it is with Apple Music on the first-generation models; the second generation plays it through Engine's own Apple Music."
         },
         {
           "s": "WebDAV、NAS、OneDrive 与 Google Drive 就排在它们旁边。",
