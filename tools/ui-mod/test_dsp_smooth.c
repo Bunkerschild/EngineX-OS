@@ -1000,6 +1000,60 @@ static float hat_amplitude(const float *samples, unsigned frames, unsigned rate)
     return (float)(2.0 * hypot(re, im) / (double)frames);
 }
 
+/* #64 A song that fades out is not brought back up, and what is left behind it neither. A passage that stays quiet still is. */
+struct fade_run {
+    struct sc_gain g;
+    struct sc_lim lim;
+    unsigned long long t;
+    float most; /* the largest gain since it was last set to 0 */
+};
+/* `seconds` of a beat (a 55 Hz kick twice a second over a tone), its level gliding from `from` dB to `to` dB under 0.9 */
+static void fade_play(struct fade_run *f, double seconds, float from, float to)
+{
+    enum { RATE = 44100, B = 225 };
+    float l[B], r[B];
+    const int blocks = (int)(seconds * RATE / B);
+    for (int b = 0; b < blocks; b++) {
+        const float amp = 0.9f * powf(10.0f, (from + (to - from) * (float)b / (float)blocks) / 20.0f);
+        for (int i = 0; i < B; i++, f->t++) {
+            const unsigned beat = (unsigned)(f->t % (RATE / 2));
+            const float kick = beat < RATE / 8 ? sinf(6.2831853f * 55.0f * (float)beat / RATE) * (1.0f - (float)beat / (RATE / 8)) : 0.0f;
+            l[i] = r[i] = amp * (0.65f * kick + 0.35f * sinf(6.2831853f * 220.0f * (float)(f->t % RATE) / RATE));
+        }
+        sc_gain_set_rate(&f->g, RATE);
+        sc_lim_set_rate(&f->lim, RATE);
+        sc_gain_planar(&f->g, l, r, B);
+        sc_lim_planar(&f->lim, l, r, B);
+        if (f->g.gain > f->most) f->most = f->g.gain;
+    }
+}
+
+static void test_auto_gain_fade(void)
+{
+    static const float fade_seconds[] = { 8.0f, 15.0f, 30.0f, 60.0f };
+    for (unsigned k = 0; k < sizeof fade_seconds / sizeof *fade_seconds; k++) {
+        struct fade_run f = {0};
+        fade_play(&f, 20.0, 0.0f, 0.0f);
+        CHECK(f.g.gain < 1.01f); /* a loud song stays as it is */
+        f.most = 0.0f;
+        fade_play(&f, fade_seconds[k], 0.0f, -60.0f);
+        CHECK(f.most < 1.06f); /* not even half a dB, however long it takes */
+        fade_play(&f, 10.0, -60.0f, -60.0f);
+        CHECK(f.g.gain < 1.06f); /* and nothing of it stays for what is left */
+    }
+    /* A passage that stays 10 dB down is brought up as before, a few seconds later. */
+    struct fade_run q = {0};
+    fade_play(&q, 20.0, 0.0f, 0.0f);
+    fade_play(&q, 25.0, -10.0f, -10.0f);
+    CHECK(q.g.gain > 1.7f);
+    /* A song that begins quiet and grows: brought up, and down again as it grows. */
+    struct fade_run up = {0};
+    fade_play(&up, 15.0, -20.0f, -20.0f);
+    CHECK(up.g.gain > 2.5f);
+    fade_play(&up, 15.0, -20.0f, 0.0f);
+    CHECK(up.g.gain < 1.3f);
+}
+
 static void test_auto_gain_pumping(void)
 {
     enum { RATE = 44100, B = 882 };
@@ -1487,6 +1541,7 @@ int main(void)
     test_room_broken_sample();
     test_auto_gain();
     test_auto_gain_pumping();
+    test_auto_gain_fade();
     test_pioneer_fx();
     test_slip_roll_seam();
     test_color_fx_route();

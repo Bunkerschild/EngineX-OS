@@ -209,6 +209,10 @@ static inline void sc_room_planar(struct sc_room *s, float *l, float *r, unsigne
  * (instant rise, ~3 s fall) sets the target; the gain only ever boosts (at
  * most +9 dB), falls within ~200 ms when the music gets louder, rises over
  * ~2 s, and moves linearly sample by sample inside a block (no zipper noise).
+ * While the music is on its way down (its last two seconds quieter than the two
+ * before) the gain does not rise, and it goes by the greatest peak of these four
+ * seconds as long as that is over the follower's: a song that fades out fades
+ * out, and what is left behind it is not brought up.
  * A block whose peak is under -42 dBFS freezes everything, so silence, intros
  * and noise floors are never pulled up. Time constants are scaled to the
  * output rate Engine opened.
@@ -222,6 +226,8 @@ static inline void sc_room_planar(struct sc_room *s, float *l, float *r, unsigne
 #define SC_GAIN_FALL 288000.0f /* level follower release, frames (~3 s) */
 #define SC_GAIN_DOWN 19200.0f  /* gain decrease time constant, frames (~200 ms) */
 #define SC_GAIN_UP 192000.0f   /* gain increase time constant, frames (~2 s) */
+#define SC_GAIN_FALLING 0.92f  /* -0.7 dB from two seconds to the next: a fade of 0.4 dB a second or faster */
+enum { SC_GAIN_PARTS = 8 };    /* half a second each */
 
 struct sc_gain {
     float level, gain; /* 0 means not started: unity gain */
@@ -229,6 +235,8 @@ struct sc_gain {
     unsigned rate;
     float full;          /* where a full-level song comes out on this output; 0: at full scale, where the limiter holds a boost */
     float hold, release; /* below full scale: the recent peak that holds a boost under `full`, instant up, ~100 ms down */
+    float part[SC_GAIN_PARTS]; /* the greatest peak of each of the last half seconds of music, against `full` */
+    unsigned at, frames;       /* the one that is being filled, and how much of it */
 };
 
 static inline void sc_gain_set_rate(struct sc_gain *s, unsigned rate)
@@ -261,12 +269,29 @@ static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigne
     }
     float g0 = s->gain > 0.0f ? s->gain : 1.0f, g1 = g0;
     if (peak >= SC_GAIN_GATE * full) {
+        const float loud = peak / full; /* the follower is kept against `full`, so that a level knob does not move it */
         float n = (float)frames, fall = n / s->fall;
         if (fall > 1.0f) fall = 1.0f;
-        s->level = peak > s->level ? peak : s->level + (peak - s->level) * fall;
-        float target = SC_GAIN_TARGET * full / s->level;
+        s->level = loud > s->level ? loud : s->level + (loud - s->level) * fall;
+        if (loud > s->part[s->at]) s->part[s->at] = loud;
+        float now = 0.0f, before = 0.0f; /* the last two seconds of music, and the two before them */
+        for (unsigned k = 0; k < SC_GAIN_PARTS / 2; k++) {
+            const float near = s->part[(s->at + SC_GAIN_PARTS - k) % SC_GAIN_PARTS], far = s->part[(s->at + SC_GAIN_PARTS / 2 - k) % SC_GAIN_PARTS];
+            if (near > now) now = near;
+            if (far > before) before = far;
+        }
+        float most = now > before ? now : before;
+        if (s->level > most) most = s->level;
+        float target = SC_GAIN_TARGET / most;
         if (target > SC_GAIN_MAX) target = SC_GAIN_MAX;
         if (target < 1.0f) target = 1.0f;
+        if (target > g0 && now < SC_GAIN_FALLING * before) target = g0; /* on its way down: nothing is brought up */
+        s->frames += frames;
+        if (s->rate && s->frames >= s->rate / 2u) {
+            s->frames = 0u;
+            s->at = (s->at + 1u) % SC_GAIN_PARTS;
+            s->part[s->at] = 0.0f;
+        }
         float k = n / (target < g0 ? s->down : s->up);
         g1 = g0 + (target - g0) * (k > 1.0f ? 1.0f : k);
         if (g1 - target < 1e-4f && target - g1 < 1e-4f) g1 = target; /* float steps stall one ulp short of unity */
