@@ -232,14 +232,14 @@ SHADOW_TWIN_WORK=/var/tmp/<fresh> SHADOW_TWIN_BOARD=JC11 SHADOW_TWIN_CARD=card0 
 
 `SHADOW_TWIN_PANEL`: 270 on the players and PRIME GO, 90 on PRIME 4 and PRIME 4 G2; SYSTEM ONE takes 180 and `SHADOW_TWIN_HEADLESS=800x1280`.
 
-## Long-run bench
+## 9. After a restart, does every button still reach the deck on the screen? (`check_restart_keys.py`)
 
-The long-run helpers keep the soak outside `enginex-run` because a 24-hour job must not hold the host-exclusive lock. They pin the two-player run to two cores, lower its priority, and record resource samples once a minute.
+Two linked players, each with a drive of its own and the stand-in for its control surface. Both start as player 1 with Deck Role on Auto, as units nobody set; one gets number 2 while it runs; one restarts (by its service, after a changed setting, after a power cut, and while the other browses its drive) as the other plays; the cable is out for ten seconds. After each, on both units: BACK and the knob alone, then PLAY, CUE, SYNC, the platter's touch, the pad mode, a hot cue pad, LAYER, LOAD with the knob, Shift + Eject and BACK in the library. Every press has to reach the deck that the screen shows, the deck has to move where it plays, and the PLAY light has to belong to it.
 
 ```sh
-tools/shadow-twin/long2.sh <name> <ref> <minutes> <seed>
-tools/shadow-twin/long1.sh <name> <board> <minutes> <seed>
-python3 tools/shadow-twin/growth.py /root/build/v6p0/runs/long-<name>.tsv
+SHADOW_TWIN_WORK=/var/tmp/<fresh> SHADOW_TWIN_NO_DRAW=1 enginex-run sandbox -- python3 -I tools/shadow-twin/check_restart_keys.py
 ```
 
-`growth.py` reports the first value at or after ten minutes, the least-squares slope per hour, the spread of interval slopes, and the 24-hour projection. A missing post-ten-minute sample is reported as `n/a`.
+The `browse` case also judges what a unit shows once the other one has gone while its drive was browsed: the Source screen opens by itself; BACK, BACK has to leave the knob where it turns something (the official software can leave it in the empty list of the gone drive, `docs/OFFICIAL-BUGS.md`). Whether that list is left "updating" depends on the moment the other unit goes, so a passing run does not say the stuck list was there: the row prints it (`list updating=1, knob places=1` is the repair at work).
+
+`--linked-off`: Show Linked Player off on both. `--only 'one|number|service|setting|power|browse|cable'` picks scenarios. The single unit's side of the same question, every control of the panel across restarts, is `tools/az01-packer/restart-keys-probe.qml` (see the README there).

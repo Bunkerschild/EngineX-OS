@@ -1141,7 +1141,7 @@ func (j *Jobs) acquire(ctx context.Context, session string, t providers.Track, g
 		dl, err := j.acquireOfficial(ctx, session, t, guest, progress)
 		return t, dl, err
 	case "applemusic":
-		dl, err := j.fromAppleMusic(ctx, t)
+		dl, err := j.acquireAppleMusic(ctx, session, t, guest, progress)
 		return t, dl, err
 	case "deezer":
 		matched, err := deemixclient.Resolve(ctx, j.p.Catalog, t)
@@ -1212,6 +1212,44 @@ func (j *Jobs) fromNeteaseMode(ctx context.Context, session string, t providers.
 }
 
 const spotifyPlaybackHint = "spotify: direct Spotify playback is temporarily disabled; please log in to another streaming service (Deezer, NetEase, Beatport, Apple Music, or SoundCloud) on the deck to play Spotify tracks / Spotify 原生播放暂不可用，请先在碟机登录其他流媒体账号（Deezer、网易云、Beatport、Apple Music 或 SoundCloud）后再匹配播放"
+
+const appleMusicPlaybackHint = "applemusic: no sound for this track: sign in to Deezer, NetEase, Beatport or SoundCloud under Settings > Services (the same track is taken from there), or enter a download helper in the web console / 没有这首歌的声音来源：请在 设置 → 服务 登录 Deezer、网易云、Beatport 或 SoundCloud（会从那里获取同一首歌），或在网页控制台填写下载助手"
+
+// appleMusicHelper reports whether the owner runs a download helper (enginex-amd). EngineX does not come with one.
+func (j *Jobs) appleMusicHelper() bool {
+	if j == nil {
+		return false
+	}
+	j.mu.Lock()
+	lookup := j.applemusic
+	j.mu.Unlock()
+	if lookup == nil {
+		return false
+	}
+	am := lookup()
+	return am != nil && am.HelperConfig().URL != ""
+}
+
+// acquireAppleMusic takes a track from the download helper. Without one it goes the way of Spotify's: the same recording from another service
+// the owner is signed in to. The first generation's Engine has no Apple Music of its own, so nothing played there before (#323).
+func (j *Jobs) acquireAppleMusic(ctx context.Context, session string, t providers.Track, guest bool, progress func(deemixclient.QueueStatus)) (*deemixclient.Download, error) {
+	if j.appleMusicHelper() {
+		return j.fromAppleMusic(ctx, t)
+	}
+	name := "applemusic-" + t.ID
+	if cached := j.p.Deemix.Cached(name); cached != nil {
+		return cached, nil
+	}
+	for _, service := range []string{"deezer", "netease", "beatport", "soundcloud"} {
+		if dl, err := j.matchAudioSource(ctx, session, t, guest, name, service, progress); err == nil {
+			return dl, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return nil, errors.New(appleMusicPlaybackHint)
+}
 
 func (j *Jobs) fromAppleMusic(ctx context.Context, t providers.Track) (*deemixclient.Download, error) {
 	name := "applemusic-" + t.ID
@@ -1357,6 +1395,11 @@ func (j *Jobs) acquireSpotify(ctx context.Context, session string, t providers.T
 	return nil, errors.New(spotifyPlaybackHint)
 }
 
+// matchesByRecording: these services name a track's recording (ISRC), which is looked for before its title.
+func matchesByRecording(t providers.Track) bool {
+	return t.Provider == "spotify" || t.Provider == "applemusic" || t.Provider == officialProvider
+}
+
 // matchAudioSource never falls back outside the selected service.
 func (j *Jobs) matchAudioSource(ctx context.Context, session string, t providers.Track, guest bool, name, source string, progress func(deemixclient.QueueStatus)) (*deemixclient.Download, error) {
 	j.mu.Lock()
@@ -1387,7 +1430,7 @@ func (j *Jobs) matchAudioSource(ctx context.Context, session string, t providers
 		if netease != nil {
 			if n := netease(session, guest); n != nil {
 				matched := t
-				if t.Provider == "spotify" || t.Provider == officialProvider {
+				if matchesByRecording(t) {
 					var err error
 					matched, err = spotifySearchRecording(ctx, n.Search, t)
 					if err != nil {
@@ -1406,7 +1449,7 @@ func (j *Jobs) matchAudioSource(ctx context.Context, session string, t providers
 			if b := beatport(); b != nil {
 				var matched providers.Track
 				var err error
-				if t.Provider == "spotify" || t.Provider == officialProvider {
+				if matchesByRecording(t) {
 					matched, err = spotifySearchRecording(ctx, b.Search, t)
 				} else {
 					var found []providers.Track
@@ -1444,7 +1487,7 @@ func (j *Jobs) matchAudioSource(ctx context.Context, session string, t providers
 			if sc := soundcloud(); sc != nil && (sc.UserID != 0 || sc.Username != "" || sc.Token != "" || sc.Auth != nil && sc.Auth.HasUser()) {
 				var matched providers.Track
 				var err error
-				if t.Provider == "spotify" || t.Provider == officialProvider {
+				if matchesByRecording(t) {
 					matched, err = spotifySearchRecording(ctx, sc.Search, t)
 				} else {
 					var found []providers.Track

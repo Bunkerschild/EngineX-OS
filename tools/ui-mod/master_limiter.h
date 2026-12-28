@@ -209,20 +209,34 @@ static inline void sc_room_planar(struct sc_room *s, float *l, float *r, unsigne
  * (instant rise, ~3 s fall) sets the target; the gain only ever boosts (at
  * most +9 dB), falls within ~200 ms when the music gets louder, rises over
  * ~2 s, and moves linearly sample by sample inside a block (no zipper noise).
+ * While the music is on its way down (its last two seconds quieter than the two
+ * before) the gain does not rise, and it goes by the greatest peak of these four
+ * seconds as long as that is over the follower's: a song that fades out fades
+ * out, and what is left behind it is not brought up.
  * A block whose peak is under -42 dBFS freezes everything, so silence, intros
  * and noise floors are never pulled up. Time constants are scaled to the
- * output rate Engine opened. */
+ * output rate Engine opened.
+ *
+ * Both levels count against `full`, where a full-level song comes out on this output: on some units the mixer takes the master far under
+ * full scale (PRIME 4: 14.8 dB), and measured against full scale every song there was a quiet one and got all +9 dB. Below full scale a
+ * boost never puts a peak above `full`, so that nothing comes out louder than the official software plays a full-level song. */
 #define SC_GAIN_TARGET 0.600f /* -4.4 dBFS: about 2.9 dB below the limiter knee */
 #define SC_GAIN_MAX 2.82f     /* +9 dB */
 #define SC_GAIN_GATE 0.008f   /* -42 dBFS */
 #define SC_GAIN_FALL 288000.0f /* level follower release, frames (~3 s) */
 #define SC_GAIN_DOWN 19200.0f  /* gain decrease time constant, frames (~200 ms) */
 #define SC_GAIN_UP 192000.0f   /* gain increase time constant, frames (~2 s) */
+#define SC_GAIN_FALLING 0.92f  /* -0.7 dB from two seconds to the next: a fade of 0.4 dB a second or faster */
+enum { SC_GAIN_PARTS = 8 };    /* half a second each */
 
 struct sc_gain {
     float level, gain; /* 0 means not started: unity gain */
     float fall, down, up;
     unsigned rate;
+    float full;          /* where a full-level song comes out on this output; 0: at full scale, where the limiter holds a boost */
+    float hold, release; /* below full scale: the recent peak against `full` that holds a boost under it, instant up, ~100 ms down */
+    float part[SC_GAIN_PARTS]; /* the greatest peak of each of the last half seconds of music, against `full` */
+    unsigned at, frames;       /* the one that is being filled, and how much of it */
 };
 
 static inline void sc_gain_set_rate(struct sc_gain *s, unsigned rate)
@@ -238,6 +252,7 @@ static inline void sc_gain_set_rate(struct sc_gain *s, unsigned rate)
     s->fall = SC_GAIN_FALL * scale;
     s->down = SC_GAIN_DOWN * scale;
     s->up = SC_GAIN_UP * scale;
+    s->release = 1.0f - SC_LIM_RELEASE_INV_TAU / (float)rate;
 }
 
 static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigned frames)
@@ -245,6 +260,7 @@ static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigne
     if (!s || !l || !frames)
         return;
     sc_gain_set_rate(s, s->rate);
+    const float full = s->full > 0.0f && s->full < 1.0f ? s->full : 1.0f;
     float peak = 0.0f;
     for (unsigned i = 0; i < frames; i++) {
         float a = l[i] < 0.0f ? -l[i] : l[i], b = r ? (r[i] < 0.0f ? -r[i] : r[i]) : 0.0f;
@@ -252,26 +268,55 @@ static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigne
         if (b <= 3.0e38f && b > peak) peak = b;
     }
     float g0 = s->gain > 0.0f ? s->gain : 1.0f, g1 = g0;
-    if (peak >= SC_GAIN_GATE) {
+    if (peak >= SC_GAIN_GATE * full) {
+        const float loud = peak / full; /* the follower is kept against `full`, so that a level knob does not move it */
         float n = (float)frames, fall = n / s->fall;
         if (fall > 1.0f) fall = 1.0f;
-        s->level = peak > s->level ? peak : s->level + (peak - s->level) * fall;
-        float target = SC_GAIN_TARGET / s->level;
+        s->level = loud > s->level ? loud : s->level + (loud - s->level) * fall;
+        if (loud > s->part[s->at]) s->part[s->at] = loud;
+        float now = 0.0f, before = 0.0f; /* the last two seconds of music, and the two before them */
+        for (unsigned k = 0; k < SC_GAIN_PARTS / 2; k++) {
+            const float near = s->part[(s->at + SC_GAIN_PARTS - k) % SC_GAIN_PARTS], far = s->part[(s->at + SC_GAIN_PARTS / 2 - k) % SC_GAIN_PARTS];
+            if (near > now) now = near;
+            if (far > before) before = far;
+        }
+        float most = now > before ? now : before;
+        if (s->level > most) most = s->level;
+        float target = SC_GAIN_TARGET / most;
         if (target > SC_GAIN_MAX) target = SC_GAIN_MAX;
         if (target < 1.0f) target = 1.0f;
+        if (target > g0 && now < SC_GAIN_FALLING * before) target = g0; /* on its way down: nothing is brought up */
+        s->frames += frames;
+        if (s->rate && s->frames >= s->rate / 2u) {
+            s->frames = 0u;
+            s->at = (s->at + 1u) % SC_GAIN_PARTS;
+            s->part[s->at] = 0.0f;
+        }
         float k = n / (target < g0 ? s->down : s->up);
         g1 = g0 + (target - g0) * (k > 1.0f ? 1.0f : k);
         if (g1 - target < 1e-4f && target - g1 < 1e-4f) g1 = target; /* float steps stall one ulp short of unity */
     }
     s->gain = g1;
-    if (g0 == 1.0f && g1 == 1.0f)
+    if (g0 == 1.0f && g1 == 1.0f) {
+        s->hold = 0.0f;
         return; /* unity: leave the block untouched */
+    }
+    float hold = s->hold;
+    const float per_full = 1.0f / full;
     for (unsigned i = 0; i < frames; i++) {
         float g = g0 + (g1 - g0) * (float)(i + 1) / (float)frames;
+        if (full < 1.0f) { /* a loud part after a quiet one comes before the gain is down again */
+            float a = l[i] < 0.0f ? -l[i] : l[i], b = r ? (r[i] < 0.0f ? -r[i] : r[i]) : 0.0f;
+            hold *= s->release;
+            if (a <= 3.0e38f && a * per_full > hold) hold = a * per_full;
+            if (b <= 3.0e38f && b * per_full > hold) hold = b * per_full;
+            if (g > 1.0f && g * hold > 1.0f) g = hold < 1.0f ? 1.0f / hold : 1.0f;
+        }
         l[i] *= g;
         if (r)
             r[i] *= g;
     }
+    s->hold = hold;
 }
 
 #endif
