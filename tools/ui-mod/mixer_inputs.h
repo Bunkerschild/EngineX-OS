@@ -41,7 +41,8 @@ enum {
     MI_BACKS = 3,    /* times it is told to go back, one after the other. It is still heard in the second way: the decks play on there, and then */
     MI_BACK_MS = 30000, /* it is told once in this time, until it is seen to go */
     MI_LOSSES = 3,   /* times a minute it may go back by itself before DVS leaves it alone */
-    MI_UNPLAYED = 350 /* blocks (2 s) Engine may play without anything of it in the hardware's mix */
+    MI_UNPLAYED = 350, /* blocks (2 s) Engine may play without anything of it in the hardware's mix */
+    MI_STRAY = 50      /* blocks (0.3 s, longer than a change takes) before what is heard unasked counts for the journal */
 };
 
 /* The hardware takes 20 dB off, and full scale is the end. A song at full level comes out of Engine 15 dB below it (fader up, gain in the middle), two in a mix 7 to
@@ -70,6 +71,14 @@ static inline int mi_phones_more(int headphone_gain) {
     return more < 0 ? 0 : more > MI_PHONES_MORE ? MI_PHONES_MORE : more;
 }
 
+enum mi_way { MI_UNSEEN, MI_AS_ENGINE, MI_AS_CARD, MI_AS_RESET }; /* what the captured sound says: mi_watch */
+
+struct mi_journal { /* #506: only for the journal, and only its thread's */
+    int seen;       /* enum mi_way: what mi_watch said last */
+    int told;       /* the line about 3/4 is written */
+    unsigned lines; /* mi_watch's, so far */
+};
+
 struct mixer_inputs {
     /* set off the audio threads */
     int armed;                 /* 0: nothing here runs */
@@ -77,10 +86,15 @@ struct mixer_inputs {
     int sound;                 /* 0: fade out and stay silent */
     int anew;                  /* 1: Engine sets the hardware up */
     int phones;                /* so many dB more for the headphones (mi_phones_more) */
+    int still;                 /* 1: count what capture 3/4 carry (mi_silent) */
+    struct mi_journal journal;
     /* capture side */
     uint32_t second, first;    /* blocks in a row that show the second way, or the first */
     uint32_t unheard;          /* frames played since the last captured block: with none, nobody can say what the hardware does */
     uint32_t unplayed;         /* blocks since the hardware's mix was last heard, Engine playing */
+    int seven;                 /* capture 7/8 carries something: the hardware mixes by itself, as it does after a reset */
+    uint32_t still_frames;     /* counted while `still`, */
+    uint32_t still_most;       /* and the largest sample 3/4 had in them */
     /* playback side */
     int now;                   /* what the output is sorted for */
     float level;               /* the fade, 0 to 1 */
@@ -104,11 +118,24 @@ static inline uint32_t mi_heard(int32_t v) { return ((uint32_t)v + 8192u) >> 14;
 
 /* Before anything else touches a captured block. Returns 1 when it comes from a hardware in the second way. */
 static inline int mi_hear(struct mixer_inputs *m, const int32_t *in, uint32_t frames) {
-    uint32_t any = 0, mix = 0;
+    uint32_t any = 0, mix = 0, seven = 0;
+    if (MI_GET(m->still) && !MI_GET(m->want)) { /* to the last bit, and never once the other way is asked for */
+        uint32_t most = m->still_most;
+        for (uint32_t i = 0; i < frames; i++)
+            for (unsigned c = 2; c < 4; c++) {
+                const uint32_t v = (uint32_t)in[i * MI_CH + c], size = v >> 31 ? 0u - v : v;
+                if (size > most) most = size;
+            }
+        MI_SET(m->still_most, most);
+        MI_SET(m->still_frames, m->still_frames + frames);
+    }
     for (uint32_t i = 0; i < frames; i++, in += MI_CH) {
         any |= mi_heard(in[2]) | mi_heard(in[3]);
-        mix |= mi_heard(in[4]) | mi_heard(in[5]) | mi_heard(in[6]) | mi_heard(in[7]);
+        mix |= mi_heard(in[4]) | mi_heard(in[5]);
+        seven |= mi_heard(in[6]) | mi_heard(in[7]);
     }
+    mix |= seven;
+    MI_SET(m->seven, seven != 0);
     const uint32_t second = any ? m->second + (m->second < UINT32_MAX) : 0u;
     const uint32_t first = any ? 0u : m->first + (m->first < UINT32_MAX);
     MI_SET(m->second, second);
@@ -260,6 +287,8 @@ struct mi_change {
     enum mi_state state;
     int tries, losses, unseen; /* unseen: refused because nothing was captured */
     int stays;            /* times in a row it was told to go back and did not */
+    int left;             /* it went back by itself, and that is not written yet */
+    unsigned odd;         /* lines the journal has had about that */
     uint64_t since, lost; /* ms */
     const char *why;      /* MI_REFUSED: what the hardware did */
 };
@@ -331,6 +360,7 @@ static inline int mi_step(struct mi_change *c, struct mixer_inputs *m, int wante
         if (first) { /* it went back by itself: Engine's sorting at once, and then again */
             if (now - c->lost > 60000u) c->losses = 0;
             c->lost = c->since = now;
+            c->left = 1;
             if (++c->losses > MI_LOSSES) {
                 c->tries = MI_TRIES;
                 c->why = "goes back by itself";
@@ -380,6 +410,36 @@ static inline int mi_step(struct mi_change *c, struct mixer_inputs *m, int wante
         return MI_TELL_NONE;
     }
     return MI_TELL_NONE;
+}
+
+/* ---- the journal (#506): nothing below changes what is played or says anything to the hardware ---- */
+
+/* How the hardware works while the hook does not have it changed: the way, once when it is another than the last time, else MI_UNSEEN. The first is how it
+ * was found. */
+static inline enum mi_way mi_watch(struct mi_journal *j, const struct mixer_inputs *m) {
+    if (MI_GET(m->want)) { /* asked for: coming back from there is no news */
+        if (j->seen) j->seen = MI_AS_ENGINE;
+        return MI_UNSEEN;
+    }
+    const int way = MI_GET(m->second) >= MI_STRAY ? MI_AS_CARD : MI_GET(m->first) < MI_STRAY ? MI_UNSEEN : MI_GET(m->seven) ? MI_AS_RESET : MI_AS_ENGINE;
+    if (way == MI_UNSEEN || way == j->seen) return MI_UNSEEN;
+    j->seen = way;
+    return (enum mi_way)way;
+}
+
+/* Are capture 3/4 silent in Engine's way on a real unit? The first minute of it, from the samples as they come. engines: Engine's word for its own way is the
+ * last it said, some time ago, and the hook does not ask for the other. 1, once: still_frames and still_most are to be written. */
+static inline int mi_silent(struct mi_journal *j, struct mixer_inputs *m, int engines, unsigned rate) {
+    const uint32_t frames = MI_GET(m->still_frames);
+    if (j->told) return 0;
+    if (engines && frames < 60u * rate) {
+        MI_SET(m->still, 1);
+        return 0;
+    }
+    MI_SET(m->still, 0);
+    if (frames < rate) return 0; /* less than a second says nothing: it goes on when the hardware is Engine's again */
+    j->told = 1;
+    return 1;
 }
 
 #endif

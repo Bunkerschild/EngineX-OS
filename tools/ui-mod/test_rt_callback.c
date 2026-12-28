@@ -336,6 +336,8 @@ static void rt_mixer_inputs(int frames) {
     MI_SET(mi.want, k >= 2u && k < 7u);
     MI_SET(mi.sound, k != 1u && k != 6u);
     MI_SET(mi.anew, k == 4u);
+    MI_SET(mi.still, k == 0u || k == 7u); /* and 3/4 counted for the journal (#506), */
+    if (k == 7u) { MI_SET(mi.armed, 0); } /* heard while nothing is asked of the hardware */
     if (at == 1u || k == 0u) { mi.rise = MI_LOW; MI_SET(mi.rising, 1); } /* and on the slow way up after it */
     assert(snd_pcm_readi(&rt_mi_in, rt_mi_take, (unsigned long)frames) == frames);
     for (long done = 0; done < frames;) {
@@ -343,6 +345,7 @@ static void rt_mixer_inputs(int frames) {
         assert(n > 0);
         done += n;
     }
+    MI_SET(mi.armed, 1);
 }
 
 static void test_dvs_pair_gate(const char *product_path) {
