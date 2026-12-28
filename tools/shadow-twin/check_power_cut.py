@@ -134,6 +134,21 @@ def library_state(mnt: Path) -> dict:
     return out
 
 
+def pads(blob: bytes | None) -> list:
+    """The hot cue pads that are set, by position: the same cue written by another program is the same cue."""
+    try:
+        raw, at, got = zlib.decompress(blob[4:]), 8, []
+        for pad in range(struct.unpack_from(">Q", raw)[0]):
+            at += 1 + raw[at]
+            pos = struct.unpack_from(">d", raw, at)[0]
+            at += 12
+            if pos != -1:
+                got.append([pad + 1, round(pos)])
+        return got
+    except (zlib.error, struct.error, IndexError, TypeError):
+        return []
+
+
 def state_of_main(db, out: dict) -> None:
     ids = {}
     for row in db.execute(f"SELECT id, path, {', '.join(TRACK_FIELDS)} FROM Track"):
@@ -144,6 +159,7 @@ def state_of_main(db, out: dict) -> None:
     out["songs"] = len(ids)
     for row in db.execute(f"SELECT trackId, {', '.join(BLOBS)} FROM PerformanceData"):
         if row[0] in ids:
+            out["fields"][f"{ids[row[0]]} pads"] = pads(row[3])
             for field, value in zip(BLOBS, row[1:]):
                 out["fields"][f"{ids[row[0]]} {field}"] = None if value is None else sha(bytes(value))
                 if value is not None and not readable(field, bytes(value)):
@@ -406,7 +422,7 @@ def record(p: Player, power: Path, situation: str, run: Path, stock: str = "") -
     start = power / "seed.img"
     p.b.args.stock = stock
     p.fresh()
-    if situation in ("rbnew", "rbupdate"):
+    if situation in ("rbnew", "rbupdate", "rbengine"):
         start = rekordbox_card(p, power, situation)
     if situation in ("copy", "queued", "restore"):
         start = run.parent / f"{situation}-start.img"
@@ -424,8 +440,8 @@ def record(p: Player, power: Path, situation: str, run: Path, stock: str = "") -
     with Recording(run, start, p) as rec:
         rec.give(p.card)
         rec.mark("insert")
-        if situation == "engine":
-            dj_set_of_edits(p, rec, steps)
+        if situation in ("engine", "rbengine"):
+            dj_set_of_edits(p, rec, steps, warm=situation == "engine")
         else:
             p.b.tell("plug")
             ce.wait_for(p.b.mounted, timeout=60, interval=0.2, label="the card is in")
@@ -481,7 +497,7 @@ def prepare_insertion(situation: str, mnt: Path) -> None:
             f.truncate(5000)
 
 
-def dj_set_of_edits(p: Player, rec: Recording, seen: list) -> None:
+def dj_set_of_edits(p: Player, rec: Recording, seen: list, warm: bool = True) -> None:
     """A few minutes of a DJ: insert, load, cue, star, a new song that Engine analyses, play, a new playlist, songs into it."""
     b = p.b
     b.plug()
@@ -501,7 +517,7 @@ def dj_set_of_edits(p: Player, rec: Recording, seen: list) -> None:
         ("star 4 on song 1", lambda: p.star(3, 80)),
         ("cue pad 6", lambda: p.cue(3, 6, 44100 * 40)),
         ("load new song 7", lambda: (b.play(1, False), b.load(7, 1), p.analysed(1))),
-        ("more songs into Warm up", lambda: p.playlist_add("Warm up", [4, 5])),
+        *([("more songs into Warm up", lambda: p.playlist_add("Warm up", [4, 5]))] if warm else []),  # a rekordbox stick has no such list
     ]
     for what, do in steps:
         rec.mark(what)
@@ -528,6 +544,20 @@ def rekordbox_card(p: Player, power: Path, situation: str) -> Path:
             shutil.copytree(content, mnt, dirs_exist_ok=True, copy_function=shutil.copyfile)
     if situation == "rbnew":
         return image
+    if situation == "rbengine":  # the stick after its first conversion: the DJ plays from it
+        made = power / "rbconv.img"
+        if not made.is_file():
+            p.pull()
+            p.give_card(image)
+            p.b.tell("plug")
+            ce.wait_for(p.b.mounted, timeout=60, interval=0.2, label="the stick is in")
+            time.sleep(6)
+            p.b.select(ce.VOLUME, 8)
+            p.eject()
+            p.pull()
+            sh("cp", "--sparse=always", str(p.card), str(made))
+            p.fresh()
+        return made
     updated = power / "rbupdate.img"
     if not updated.is_file():
         p.pull()
@@ -568,7 +598,7 @@ def insert_again(p: Player, image: Path, rekordbox: bool) -> tuple[dict, str]:
     said = []
     try:
         if rekordbox:
-            r = sh(*twin.ns_chroot_cmd(A, "ENGINEX_HOOK_REMAINING_MS=17000 /usr/local/bin/rb-bridge --mount-path /media/CUT 2>&1"), check=False)
+            r = sh(*twin.ns_chroot_cmd(A, "ENGINEX_DRIVE_UNSEEN=1 ENGINEX_HOOK_REMAINING_MS=17000 /usr/local/bin/rb-bridge --mount-path /media/CUT 2>&1"), check=False)
             said.append(f"rb-bridge rc={r.returncode} {r.stdout.strip()[-1500:]}")
         r = sh(*twin.ns_chroot_cmd(A, "/usr/local/bin/engine-guardian --heal-mount /media/CUT --data-only --timeout 13715ms --ui-dir /data/enginex/cut-ui 2>&1"), check=False)
         said.append(f"guardian rc={r.returncode} {r.stdout.strip()[-1500:]}")
@@ -598,12 +628,13 @@ class OnThisHost:
         said = ""
         with mounted(image, self.at) as mnt:
             if rekordbox:  # first, as the mount hook does: rb-bridge lies beside the guardian
-                b = sh(str(self.guardian.with_name("rb-bridge")), "--mount-path", str(mnt), check=False, env={**os.environ, "ENGINEX_HOOK_REMAINING_MS": "17000"})
+                b = sh(str(self.guardian.with_name("rb-bridge")), "--mount-path", str(mnt), check=False, env={**os.environ, "ENGINEX_HOOK_REMAINING_MS": "17000", "ENGINEX_DRIVE_UNSEEN": "1"})
                 said = f"rb-bridge rc={b.returncode} {(b.stdout + b.stderr).strip()[-900:]} | "
             ui = self.at.with_name("cut-ui")
             ui.mkdir(exist_ok=True)
             t = time.monotonic()
-            r = sh(str(self.guardian), "--heal-mount", str(mnt), "--data-only", "--timeout", "13715ms", "--ui-dir", str(ui), check=False)
+            # The mount hook runs the guardian only on a drive without a rekordbox export.
+            r = sh(*(["true"] if rekordbox else [str(self.guardian), "--heal-mount", str(mnt), "--data-only", "--timeout", "13715ms", "--ui-dir", str(ui)]), check=False)
             took = time.monotonic() - t
             shutil.rmtree(out, ignore_errors=True)
             (out / DB).mkdir(parents=True)
@@ -612,8 +643,9 @@ class OnThisHost:
                     shutil.copyfile(f, out / DB / f.name)
             media, backup = media_hashes(mnt), backup_state(mnt)
             waiting = (mnt / DB / "enginex-pending.json").is_file()
+            aside = (mnt / DB / "m.db.damaged").is_file()
         state = library_state(out)
-        state.update(media=media, backup=backup, waiting=waiting, seconds=round(took, 3))
+        state.update(media=media, backup=backup, waiting=waiting, seconds=round(took, 3), aside=aside)
         return state, said + f"guardian rc={r.returncode} {(r.stdout + r.stderr).strip()[-1500:]}"
 
 
@@ -801,22 +833,33 @@ def engine_sample(p: Player, power: Path, run: Path, seed_: int, count: int, rek
     chosen = sorted(rng.sample(important, min(count, len(important))))
     failed_before = [r["cut"] for r in cheap if r["kind"] == "after" and r.get("problems")]
     chosen = sorted(set(chosen) | set(failed_before[:5]))
+    torn: dict[int, int] = {}  # --only 12:4 is write 12 cut in two, its first 4 sectors on the card
     if only:
-        chosen = sorted(int(c) for c in only.split(","))
+        parts = [c.partition(":") for c in only.split(",")]
+        torn = {int(n): int(k) for n, _, k in parts if k}
+        chosen = sorted(int(n) for n, _, _ in parts)
     replay = run / "replay.img"
     sh("cp", "--sparse=always", str(run / "start.img"), str(replay))
     card = cutlog.Card(replay, run / "log.bin")
     applied, bad_total = 0, 0
     lines = ["cut\tfile written last\tsongs listed\tdeck\tresult\tmeasured"]
     want = after["state"]["songs"]
+    again = run / "again.img"
     for i in chosen:
-        while applied <= i:
+        while applied < (i if i in torn else i + 1):
             card.put(writes[applied])
             applied += 1
         got: dict = {}
+        given = replay
+        if i in torn:
+            sh("cp", "--sparse=always", str(replay), str(again))
+            half = cutlog.Card(again, run / "log.bin")
+            half.put(writes[i], (0, torn[i]))
+            half.close()
+            given = again
         try:
             p.fresh()
-            p.give_card(replay)
+            p.give_card(given)
             p.b.plug() if not rekordbox else None
             if rekordbox:
                 p.b.tell("plug")
@@ -828,6 +871,14 @@ def engine_sample(p: Player, power: Path, run: Path, seed_: int, count: int, rek
             got["deck"] = p.b.state()["decks"][0][4]
             p.eject()
             got["engine"] = "runs" if p.engine_runs() else "ended"
+            if rekordbox:  # once more, as a DJ would
+                p.pull()
+                p.b.tell("plug")
+                ce.wait_for(p.b.mounted, timeout=60, interval=0.2, label="the stick is in again")
+                time.sleep(4)
+                p.b.select(ce.VOLUME, want)
+                got["listed again"] = browse_rows(A)["n"]
+                p.eject()
             p.pull()
             with mounted(p.card, power / "mnt") as mnt:
                 note = mnt / ".enginex-backup/verified"
@@ -853,7 +904,7 @@ def engine_sample(p: Player, power: Path, run: Path, seed_: int, count: int, rek
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", choices=("seed", "record", "cuts", "report", "engine"))
-    ap.add_argument("situation", nargs="?", default="engine", choices=("engine", "rbnew", "rbupdate", "copy", "queued", "restore"))
+    ap.add_argument("situation", nargs="?", default="engine", choices=("engine", "rbnew", "rbupdate", "rbengine", "copy", "queued", "restore"))
     ap.add_argument("--seed", type=int, default=1228)
     ap.add_argument("--most", type=int, default=0, help="of the cuts, a sample of this many (0: all)")
     ap.add_argument("--count", type=int, default=25, help="engine: how many cards go into the real Engine")
