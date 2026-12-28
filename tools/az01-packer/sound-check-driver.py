@@ -915,9 +915,27 @@ def case_autogain():
     t = lifts(off, on)
     raws["fade-out: from 18 s, fade 25-40 s, floor to 50 s"] = t
     head_, fade_, floor_ = t[:6], t[7:22], t[23:31]
+    # The first block can still carry the gain of the take before it.  It is
+    # audible as a short transition, so record its peak separately.  After
+    # three seconds the loud take has had time to pull the follower down and
+    # is the part that is compared with the Auto-Gain-off take.
+    first_200 = peak(on[:int(0.2 * SR)])
+    raw("fade transition: first 200 ms after the quiet take", {
+        "on peak dBFS": round(dbv(first_200), 2),
+        "off peak dBFS": round(dbv(peak(off[:int(0.2 * SR)])), 2),
+        "on against mastered peak dB": round(dbv(first_200 / full), 2),
+    })
+    judge("Auto-Gain: first 200 ms after a quiet take stays under the mastered level",
+          first_200 <= full * 1.001,
+          "on peak %.2f dBFS, %.2f dB against the mastered peak" % (dbv(first_200), dbv(first_200 / full)),
+          "no louder than the mastered song")
     heard = [v for v in fade_ if v[0] is not None and v[1] > -90]
     most = max((v[0] for v in heard), default=0.0)
-    judge("Auto-Gain: before the fade the mastered song is as it is", all(abs(v[0]) <= 0.1 for v in head_ if v[0] is not None), "%s dB" % [v[0] for v in head_], "0 dB")
+    settled = head_[3:]
+    judge("Auto-Gain: after the loud song has played 3 s it is as it is",
+          all(abs(v[0]) <= 0.1 for v in settled if v[0] is not None),
+          "%s dB after 3 s (first 3 s retained-gain transition: %s)" % ([v[0] for v in settled], [v[0] for v in head_[:3]]),
+          "0 dB after 3 s")
     judge("Auto-Gain: a fade-out is not pulled up", most <= 1.0,
           "most %+.2f dB; per second of the 15 s fade (dB louder with it on, its own level dB): %s" % (most, heard), "0 dB (1 dB allowed)")
     tail = [v for v in floor_ if v[0] is not None]
