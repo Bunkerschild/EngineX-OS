@@ -91,8 +91,9 @@ def pages() -> dict:
         if "payloadKey" in old or "function payloadContains" in old:
             track_list = bp.patch(track_list, old, new, "TrackList.qml")
     helper = re.search(r"\n\tfunction scExactId\([\s\S]*?\n\t\}", bp.SERVICES_MAIN)  # not there on the code before
+    keep = re.search(r"\n\tfunction scExactKeep\([\s\S]*?\n\t\}", bp.SERVICES_MAIN)
     return {
-        "HELPER": helper.group(0) if helper else "",
+        "HELPER": "const scExactUris = {}, scExactKeys = [];" + keep.group(0) + helper.group(0) if helper and keep else "",
         "UNTICK": block(select, "function scUntick") if "function scUntick" in select else "undefined",
         "CHANGED": block(select, "onCheckedChanged:").partition(":")[2],
         "SYNC": block(track_list, "function syncSongEditSelectionFromPayload"),
@@ -223,6 +224,250 @@ for (const how of ['gone', 'nothing']) {
     assert.deepEqual(s.dragged(), [songs[0]]);
 }
 """
+
+
+# --- what of ours starts, deletes or analyses a song --------------------------------------------------------------------
+
+def function(name: str) -> str:
+    """One function of the pack's root item; empty on a build that has none, which then fails where it is called."""
+    one = re.search(r"\n\tfunction " + name + r"\([^\n]*\}(?=\n)", bp.SERVICES_MAIN)
+    if one and one.group(0).count("{") == one.group(0).count("}"):
+        return one.group(0)
+    many = re.search(r"\n\tfunction " + name + r"\([^)]*\)\s*\{[\s\S]*?\n\t\}", bp.SERVICES_MAIN)
+    return many.group(0) if many else ""
+
+
+FUNCTIONS = ("scExactId", "scExactKeep", "scExactUri", "scExactParts", "scExactAddress", "scReParse", "scReUri", "scReRoute", "scReNorm",
+             "scStemState", "scStemPlace", "scOfficialUri", "scFileOfId", "scStemStream", "scReRemoved", "scStemByComputer", "scStemSrcTag", "scStemSlot")
+
+# Engine as it is: exact numbers inside, a double wherever a script asks by number; its selection alone answers in text.
+DECK = r"""
+const assert = require('node:assert/strict');
+const STRIDE = 1n << 48n;
+const exact = (library, song) => String(BigInt(library) * STRIDE + BigInt(song));
+const UUID = {usb: '11111111-2222-3333-4444-555555555555', sd: '66666666-7777-8888-9999-000000000000'};
+let drives = {};  // library number -> {name, uuid, songs: Set of the drive's own numbers}
+const address = (library, song) => {
+    const d = drives[library];
+    return d && d.songs.has(song) ? `file:///media/${d.name}/Music/${d.name}-${song}.mp3?databaseUuid=${d.uuid}&trackId=${song}%20${d.uuid}&uri=#` : '';
+};
+const split = id => [Number(BigInt(id) / STRIDE), Number(BigInt(id) % STRIDE)];
+let selected = [], list = [], selectionFails = false, byNumber = 0;
+const at = row => ({row, valid: row >= 0 && row < list.length});
+const controller = {
+    collectionModel: {index: at},
+    collectionSelectionModel: {
+        get selectedIndexes() { return selected.slice() },
+        select(index, how) { if (how & 1) selected = []; if (how & 2) selected.push(at(index.row)) },
+        isSelected(index) { return selected.some(i => i.row === index.row) },
+        clearSelection() { selected = [] },
+    },
+    getSelectedTrackUniversalIds() { return selectionFails ? '' : selected.map(i => list[i.row]).join(';') },
+    getSelectedTrackUris() { return selected.map(i => address(...split(list[i.row]))).join('\n') },
+    getTrackUrisFromUniversalIds(ids) {
+        byNumber++;
+        return ids.map(id => address(...split(BigInt(Number(id))))).filter(a => a).join('\n');
+    },
+};
+let notices = [], asked = [], renders = [], removals = [];
+const Planck = {librarianController: {collectionController: controller, stemsQueueManager: {startRenderTracks: ids => renders.push(ids)}}};
+let scScope = '', scTidalLoggedIn = false, scTidalSynthetic = false, scStemRows = {}, scStemTotal = 1, scStemDone = 0, scStemOfficialIds = {}, scStemFileKeys = {};
+let scReFlow = null, scReOpenAt = {}, scReStaleUid = '', scStemSlots = {}, scStemMade = null, scStemSrc = {}, scStemSrcVer = 0;
+let scExactUris = {}, scExactKeys = [], scPerfBlocksOptional = false;
+const finished = [];
+function scReFinishRemoval(f) { finished.push(f.uid) }
+function scReAsk(uid, render) { asked.push([uid, render]); return true }
+function scReNotice(text) { notices.push(text) }
+function scReChanged() { notices.push('changed') }
+function scPausedText() { return 'paused' }
+function scStemHand() {}
+function scStemPending() { return {} }
+"""
+
+ON_THE_DECK = r"""
+const root = {scScope: '', scExactId, scExactUri, scReRoute, scStemStream, scOfficialUri, scStemOfficial: () => false, scFileList: () => false,
+    scStemFile: () => false, scReNotice, scT: s => s, scReStreamed: uri => asked.push(['streamed', uri])};
+// a row of the list on the screen
+const row = (i, more) => Object.assign({index: i, isStreamingTrack: false, streamingProviderName: '', absolutePath: '', stemState: 0,
+    scExactNumber: () => scExactId(controller, i, Number(list[i])),
+    modelData: {trackId: Number(list[i]), uri: '', stems: 0}}, more);
+function put(library, songs, rows) {
+    drives = {[library]: {name: 'USB', uuid: UUID.usb, songs: new Set(songs)}};
+    list = (rows || songs).map(song => exact(library, song));
+    selected = []; selectionFails = false; asked = []; renders = []; removals = []; notices = [];
+}
+"""
+
+PINS = r"""
+// the two halves, against BigInt
+for (const library of [32, 33, 40, 63, 64, 127, 200, 1000, 65535]) for (const song of [1, 2, 3, 4095, 123456789, 281474976710655])
+    assert.deepEqual(scExactParts(exact(library, song)), {slot: library, tid: song}, `${library} ${song}`);
+for (const none of ['', 'x', '12x', 'gid:3']) assert.equal(scExactParts(none), null);
+
+// what is deleted is what the row is: odd and even songs, at every step a double can be apart
+for (const library of [32, 40, 63, 64, 200, 1000]) {
+    put(library, [1, 2, 3, 4, 5, 6, 7, 8, 16, 24, 32, 40]);
+    for (let i = 0; i < 8; i++) {
+        const id = scExactId(controller, i, Number(list[i]));
+        assert.equal(id, list[i]);
+        const pin = scReParse(id);
+        assert.ok(pin, `library ${library} row ${i}`);
+        assert.deepEqual([pin.uid, pin.tid, pin.uuid, pin.root, pin.uri],
+            [list[i], i + 1, UUID.usb, '/media/USB/Engine Library', `/media/USB/Music/USB-${i + 1}.mp3`]);
+    }
+}
+
+// never a neighbour: a rounded number names no song, also when the neighbour it reads like has been read from its row
+put(40, [2, 3, 4, 8]);
+scExactUris = {};
+assert.ok(scReParse(scExactId(controller, 2, Number(list[2]))), 'song four, read from its row');
+assert.equal(Number(list[1]), Number(list[2]), 'three and four read alike');
+assert.equal(scReParse(Number(list[1])), null);
+assert.equal(scReParse(exact(40, 3)), null, 'a text nobody read from a row');
+
+// the drive is gone between the question and the answer: nothing
+put(40, [1, 2, 3, 4]);
+let id = scExactId(controller, 2, Number(list[2]));
+assert.ok(scReParse(id));
+drives = {};
+assert.equal(scReParse(id), null);
+drives = {40: {name: 'USB', uuid: UUID.sd, songs: new Set([1, 2, 3, 4])}};
+assert.equal(scReParse(id), null, 'another library under that number');
+drives = {44: {name: 'USB', uuid: UUID.usb, songs: new Set([1, 2, 3, 4])}};
+assert.equal(scReParse(id), null, 'the same drive put in again has another number');
+
+// a witness far from the song (only the first ones are near a double), and none at all
+put(40, [2, 100001], [100001]);
+assert.ok(scReParse(scExactId(controller, 0, Number(list[0]))), 'one of the first songs speaks for the library');
+put(40, [1], [1]);
+assert.equal(scReParse(scExactId(controller, 0, Number(list[0]))), null, 'no song of this library a double holds: refused');
+put(200, [3, 5, 800], [3]);
+assert.ok(scReParse(scExactId(controller, 0, Number(list[0]))));
+"""
+
+STARTS = r"""
+// the swipe: exactly this song's text goes to the queue
+for (const library of [40, 200]) {
+    put(library, [1, 2, 3, 4, 5, 6, 7, 8]);
+    for (const i of [2, 4, 6]) swipe(row(i));
+    assert.deepEqual(renders, [list[2], list[4], list[6]], `library ${library}`);
+    assert.deepEqual(notices, []);
+}
+// below the limit as it always was, and nothing is asked
+put(31, [1, 2, 3]);
+swipe(row(2));
+assert.deepEqual(renders, [String(Number(list[2]))]);
+assert.deepEqual(selected, []);
+// Engine does not say which song it is: nothing starts, and the DJ is told
+put(40, [1, 2, 3, 4]);
+selectionFails = true;
+swipe(row(2));
+assert.deepEqual(renders, []);
+assert.deepEqual(notices, ['This track changed or could not be checked. Open it again from the list and try again.']);
+
+// a song with its Stems: Re-analyze asks about this very song
+put(40, [1, 2, 3, 4]);
+swipe(row(2, {stemState: 3, modelData: {trackId: Number(list[2]), uri: '', stems: 3}}));
+assert.deepEqual(asked, [[list[2], undefined]]);
+assert.deepEqual(renders, []);
+// ... and a row that cannot say is refused, not guessed
+put(40, [1, 2, 3, 4]);
+assert.equal(scReRoute({stemState: 3, modelData: {trackId: Number(list[2]), stems: 3}}, false, false), true);
+assert.deepEqual([asked, notices], [[], ['changed']]);
+// an exact text that comes in (the Folder view, a streamed song's copy) stays as it is
+put(31, [3]);
+scReRoute({stemState: 3, modelData: {trackId: list[0], stems: 3}}, false, false);
+assert.deepEqual(asked, [[list[0], false]]);
+
+// Engine's tracksRemoved carries rounded numbers: above the limit they name no song
+put(40, [3, 4]);
+scReFlow = {uid: list[0]};
+scReRemoved([Number(list[1])]);
+scReRemoved([Number(list[0])]);
+assert.deepEqual(finished, []);
+scReRemoved([list[0]]);
+assert.deepEqual(finished, [list[0]]);
+scReFlow = {uid: exact(3, 3)};
+scReRemoved([Number(exact(3, 3))]);
+assert.deepEqual(finished, [list[0], exact(3, 3)]);
+
+// marks and labels of a row drawn while scrolling: none is better than a neighbour's, and nothing is asked
+put(40, [2, 3, 4]);
+scStemRows = {77: 1}; scStemSrcVer = 1; scStemSrc = {[UUID.usb]: {2: 'htdemucs', 4: 'hpss'}}; scStemMade = {[UUID.usb]: {4: true}};
+drives[40].songs.add(4);
+byNumber = 0;
+assert.equal(scStemState(Number(list[1])), '');
+assert.equal(scStemSrcTag(Number(list[1])), '');
+assert.equal(scStemByComputer(Number(list[1])), false);
+assert.equal(scOfficialUri(Number(list[1])), '');
+assert.equal(scFileOfId(Number(list[1])), '');
+assert.equal(byNumber, 0);
+// with the song's exact text its address is the one read from the row
+const three = scExactId(controller, 1, Number(list[1]));
+assert.equal(scFileOfId(three), '/media/USB/Music/USB-3.mp3');
+"""
+
+
+def analyze_row_id() -> str:
+    """scAnalyzeRowId of the Analyze Playlist button, as the pack writes it."""
+    for change in bp.edits(False).values():
+        for text in ([change] if isinstance(change, str) else [new for _, new in change]):
+            found = re.search(r"function scAnalyzeRowId\(.*?\n    \}", text, re.S)
+            if found:
+                return found.group(0)
+    raise AssertionError("no scAnalyzeRowId")
+
+
+@unittest.skipUnless(shutil.which("node"), "Node is required to run the screens' JavaScript")
+class OurStarts(unittest.TestCase):
+    def node(self, script: str):
+        source = "\n".join([DECK, *(function(n) for n in FUNCTIONS), ON_THE_DECK, script])
+        result = subprocess.run(["node", "-e", source], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+
+    def test_a_deletion_is_about_exactly_the_song_of_the_row_above_the_limit(self):
+        self.node(PINS)
+
+    def test_the_swipe_and_what_it_starts(self):
+        for side in ("Left", "Right"):
+            name = side.lower() + "Actions"
+            body = next(new for _, new in bp.edits(False)[COMPONENTS + f"Components/Swipe{side}Item.qml"] if "root.scStemStream(row.modelData.trackId)" in new)
+            swipe = """
+function swipe(row) {
+    const scLabel = s => s, scStem = true, scStemLabel = 'Stems', scStemsRow = false, scDeck = 0;
+    const %s = [], actionIndex = 0, actionCommitMessages = ['Stems'];
+    let scStemBusy = false, textCommitValid;
+%s
+}
+""" % (name, body)
+            with self.subTest(side=side):
+                self.node(swipe + STARTS)
+
+    def test_analyze_playlist_and_the_track_screen_send_the_exact_number(self):
+        track_list = "\n".join(new for _, new in bp.edits(False)[COMPONENTS + "TrackList.qml"])
+        number = re.search(r"function scExactNumber\(\) \{[^\n]*\}", track_list)
+        self.assertTrue(number, "a list row cannot say its exact number")
+        screen = "\n".join(t if isinstance(t, str) else "\n".join(new for _, new in t) for t in bp.edits(False).values())
+        stream = block(screen, "function scStemsStreamAt(index)")
+        self.node(analyze_row_id() + "\n" + stream + r"""
+put(40, [1, 2, 3, 4]);
+const delegate = i => { const modelData = {trackId: Number(list[i])}, index = i, trackList = {collectionController: controller};
+""" + number.group(0) + r"""
+    return {objectName: 'EmbeddedTracklistRowDelegate', modelData, scExactNumber, children: []} };
+assert.equal(scAnalyzeRowId({children: [delegate(2)]}, 0), list[2]);
+selectionFails = true;
+assert.equal(scAnalyzeRowId({children: [delegate(2)]}, 0), '');
+selectionFails = false;
+// the held streamed song's screen
+const showTrackInfoFromList = true, showTrackInfoFromDeck = false, AbstractCollectionModel = {IsStreamingTrack: 1, ProviderName: 2, TrackId: 3};
+const currentCollectionController = controller, collectionModel = {data: (index, role) => role === 3 ? Number(list[index.row]) : role === 1};
+Planck.librarianController.devicesController = {};
+scExactUris = {}; drives = {};
+const asked_ = [];
+root.scOfficialUri = id => { asked_.push(id); return 'streaming://TIDAL/Track/7' };
+assert.equal(scStemsStreamAt({row: 2}), 'streaming://TIDAL/Track/7');
+assert.deepEqual(asked_, [list[2]]);
+""")
 
 
 @unittest.skipUnless(shutil.which("node"), "Node is required to run the screens' JavaScript")

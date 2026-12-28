@@ -1874,16 +1874,58 @@ SERVICES_MAIN = """
 		const at = m.index(row, 0), before = []
 		if (!at || !at.valid) return ""
 		for (let i = 0; i < s.selectedIndexes.length; i++) before.push(s.selectedIndexes[i])
-		let id = ""
+		let id = "", address = ""
 		try {
 			s.select(at, 1 | 2 | 32) // this row alone; the current row and the knob stay
 			// A selection that did not take the row (a model that is not the controller's) would answer for another song.
-			if (s.isSelected(at) && s.selectedIndexes.length === 1) id = String(controller.getSelectedTrackUniversalIds())
+			if (s.isSelected(at) && s.selectedIndexes.length === 1) {
+				id = String(controller.getSelectedTrackUniversalIds())
+				if (controller.getSelectedTrackUris) address = String(controller.getSelectedTrackUris())
+			}
 		} finally {
 			if (!before.length) s.clearSelection()
 			for (let i = 0; i < before.length; i++) s.select(before[i], i ? 2 | 32 : 1 | 2 | 32)
 		}
-		return /^\\d+$/.test(id) && Number(id) === number ? id : ""
+		if (!/^\\d+$/.test(id) || Number(id) !== number) return ""
+		scExactKeep(id, address)
+		return id
+	}
+	// Above 2^53 - 1 Engine cannot be asked for a song by its number (it goes through a double there, too: an odd song would get a
+	// neighbour's address). An address is known only as scExactId read it from the row. A library number is never used again.
+	property var scExactUris: ({}) // exact number as text -> the address Engine's selection gave for it
+	property var scExactKeys: []
+	function scExactKeep(id, address) {
+		if (!address) return
+		if (!Object.prototype.hasOwnProperty.call(scExactUris, id) && scExactKeys.push(id) > 1000) delete scExactUris[scExactKeys.shift()]
+		scExactUris[id] = address
+	}
+	// Only the exact text finds one: a number here has been rounded.
+	function scExactUri(id) { return typeof id === "string" && Object.prototype.hasOwnProperty.call(scExactUris, id) ? scExactUris[id] : "" }
+	// The library number and the song's own number of an exact text, in two halves (there is no BigInt).
+	function scExactParts(id) {
+		const digits = String(id)
+		if (!/^\\d+$/.test(digits)) return null
+		let slot = 0, tid = 0
+		for (let i = 0; i < digits.length; i++) {
+			tid = tid * 10 + Number(digits[i])
+			slot = slot * 10 + Math.floor(tid / 281474976710656)
+			tid %= 281474976710656
+		}
+		return {slot: slot, tid: tid}
+	}
+	// The address of a song above 2^53 while Engine still has its library, "" otherwise. Asked anew at every check: by the songs of the
+	// same library number whose numbers a double holds (those near this one and the first ones), which name library and drive.
+	function scExactAddress(id) {
+		const line = /^file:\\/\\/(\\/media\\/[^\\/]+\\/)[^?#]*\\?databaseUuid=([0-9a-f-]+)&/i
+		const address = scExactUri(id), own = line.exec(address), at = own ? scExactParts(id) : null
+		if (!at) return ""
+		let step = 1
+		for (let n = at.slot; n >= 32; n = Math.floor(n / 2)) step *= 2
+		const ids = [], base = at.slot * 281474976710656, near = at.tid - at.tid % step
+		for (let i = -256; i <= 256; i++) if (near + i * step > 0) ids.push(base + near + i * step)
+		for (let i = 1; i <= 256; i++) ids.push(base + i * step)
+		const there = String(Planck.librarianController.collectionController.getTrackUrisFromUniversalIds(ids) || "").split("\\n")
+		return there.some(other => { const m = line.exec(other); return !!m && m[1] === own[1] && m[2] === own[2] }) ? address : ""
 	}
 	property string scWave: "denon"
 	property string scQuality: "flac"
@@ -11398,7 +11440,7 @@ SERVICES_MAIN = """
 			if (gid) return scStemPlace(rows[gid], total, done)
 			if (root.scScope === "tidal" && root.scTidalLoggedIn) return ""
 		}
-		const m = /(?:^|[?&\\r\\n])uri=streaming:\\/\\/TIDAL\\/Track\\/(\\d+)(?:#streaming%3A%2F%2FTIDAL%2FTrack%2F\\1)?(?:$|[\\r\\n])/.exec(Planck.librarianController.collectionController.getTrackUrisFromUniversalIds([uid]) || "")
+		const m = /(?:^|[?&\\r\\n])uri=streaming:\\/\\/TIDAL\\/Track\\/(\\d+)(?:#streaming%3A%2F%2FTIDAL%2FTrack%2F\\1)?(?:$|[\\r\\n])/.exec((uid > 9007199254740991 ? scExactUri(uid) : Planck.librarianController.collectionController.getTrackUrisFromUniversalIds([uid])) || "")
 		return m ? scStemPlace(rows[m[1]], total, done) : ""
 	}
 	// What is left at the speed seen so far; nothing before 10 s and 1 % of it.
@@ -11458,7 +11500,7 @@ SERVICES_MAIN = """
 	// The file of a row whose path is not at hand (a dropped one): Engine names it in the row's uri.
 	function scFileOfId(uid) {
 		const c = Planck.librarianController.collectionController
-		const m = /^file:\\/\\/(\\/[^?#\\r\\n]*)\\?/.exec(String(c.getTrackUrisFromUniversalIds([uid]) || ""))
+		const m = /^file:\\/\\/(\\/[^?#\\r\\n]*)\\?/.exec(String((uid > 9007199254740991 ? scExactUri(uid) : c.getTrackUrisFromUniversalIds([uid])) || ""))
 		try { return m ? decodeURIComponent(m[1]) : "" } catch (e) { return "" }
 	}
 	// Returns true when the tap is taken, false when there is no file to go by. A file that is on its way or in the queue is not taken twice.
@@ -11538,7 +11580,7 @@ SERVICES_MAIN = """
 	property var scStemOfficialIds: ({}) // uri -> gateway id, plus `any` once there is one
 	function scOfficialUri(uid) {
 		const c = Planck.librarianController && Planck.librarianController.collectionController
-		const m = c && c.getTrackUrisFromUniversalIds ? /(?:^|[?&\\r\\n])uri=(streaming:\\/\\/[^#&\\r\\n]*)/i.exec(String(c.getTrackUrisFromUniversalIds([uid]) || "")) : null
+		const m = c && c.getTrackUrisFromUniversalIds ? /(?:^|[?&\\r\\n])uri=(streaming:\\/\\/[^#&\\r\\n]*)/i.exec(String((uid > 9007199254740991 ? scExactUri(uid) : c.getTrackUrisFromUniversalIds([uid])) || "")) : null
 		try { return m ? decodeURIComponent(m[1]) : "" } catch (e) { return m[1] }
 	}
 	// Why a tap or a drop on Stems came to nothing: one prompt for a burst of rows that fail alike.
@@ -11589,7 +11631,7 @@ SERVICES_MAIN = """
 	}
 	function scStemStream(uid) {
 		const lib = Planck.librarianController.collectionController
-		const m = /^gid:(\\d+)$/.exec(String(uid)) || /(?:^|[?&\\r\\n])uri=streaming:\\/\\/TIDAL\\/Track\\/(\\d+)(?:#streaming%3A%2F%2FTIDAL%2FTrack%2F\\1)?(?:$|[\\r\\n])/.exec(lib.getTrackUrisFromUniversalIds([uid]) || "")
+		const m = /^gid:(\\d+)$/.exec(String(uid)) || /(?:^|[?&\\r\\n])uri=streaming:\\/\\/TIDAL\\/Track\\/(\\d+)(?:#streaming%3A%2F%2FTIDAL%2FTrack%2F\\1)?(?:$|[\\r\\n])/.exec((uid > 9007199254740991 ? scExactUri(uid) : lib.getTrackUrisFromUniversalIds([uid])) || "")
 		if (!m) return false
 		if (root.scPerfBlocksOptional) { root.scReNotice(root.scPausedText(), false); return true }
 		if (typeof root !== "undefined" && root && root.scScope === "tidal" && root.scTidalLoggedIn && !/^gid:/.test(String(uid))) return true
@@ -11675,7 +11717,8 @@ SERVICES_MAIN = """
 	// Split the query before decoding. A file path may itself contain '&' or an escaped '#'.
 	function scReParse(uid) {
 		try {
-			const raw = String(Planck.librarianController.collectionController.getTrackUrisFromUniversalIds([uid]) || "")
+			const high = uid > 9007199254740991 // then only the exact text counts, and its library is asked for by another song (scExactAddress)
+			const raw = String((high ? scExactAddress(uid) : Planck.librarianController.collectionController.getTrackUrisFromUniversalIds([uid])) || "")
 			if (/[\\r\\n]/.test(raw)) return null
 			// Engine 5.4.0 names the audio file, not m.db. The track number is local and
 			// its second UUID must agree with the library. The path supplies the volume.
@@ -11684,7 +11727,7 @@ SERVICES_MAIN = """
 				const uuid = file[2].toLowerCase(), tid = Number(file[3]), id = Number(uid)
 				const stride = 281474976710656
 				if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(uuid) || file[4].toLowerCase() !== uuid) return null
-				if (!(id > 0 && id <= 9007199254740991) || id % stride !== tid) return null
+				if (high ? scExactParts(uid).tid !== tid : !(id > 0 && id <= 9007199254740991) || id % stride !== tid) return null
 				if (/%2f/i.test(file[1])) return null
 				const uri = decodeURIComponent(file[1]).normalize("NFC")
 				if (/[\\x00-\\x1f]|\\/(?:\\.{1,2})?(?:\\/|$)/.test(uri)) return null
@@ -11699,7 +11742,7 @@ SERVICES_MAIN = """
 			}
 			// Earlier form: the database path precedes the query, the audio is in uri=.
 			const old = /^([^?#]*)\\?databaseUuid=([^&#]+)&trackId=([1-9]\\d*)&uri=([^&#]+)(?:#.*)?$/.exec(raw)
-			if (!old) return null
+			if (!old || high) return null
 			const dir = /^(?:file:\\/\\/)?(.*)\\/Database2\\/m\\.db$/i.exec(old[1])
 			const uri = scReNorm(old[4])
 			if (!uri) return null
@@ -11835,7 +11878,10 @@ SERVICES_MAIN = """
 		const stemmed = !!row && (row.stemState === 3 || (!!row.modelData && row.modelData.stems === 3))
 		if (!stemmed || row.isStreamingTrack || row.streamingProviderName || !(row.modelData && row.modelData.trackId > 0)) return base
 		if (scPerfBlocksOptional) { scReNotice(scPausedText(), false); return true }
-		const uid = String(row.modelData.trackId)
+		const number = row.modelData.trackId
+		// Above 2^53 the row (or whoever stands for it) says which song it is, as text; a text given here is exact already.
+		const uid = typeof number !== "string" && number > 9007199254740991 ? (row.scExactNumber ? row.scExactNumber() : "") : String(number)
+		if (!uid) { scReChanged("", false); return true }
 		if (scReUri(uid).indexOf("streaming:") === 0) return base
 		return scReAsk(uid, render)
 	}
@@ -12096,11 +12142,11 @@ SERVICES_MAIN = """
 		if (!f) {
 			// A late answer of a flow that already timed out: it is spent here, so a retry of that track does not wait for it
 			// and take its own answer for this one (scReStaleUid).
-			for (let i = 0; i < ids.length; ++i) if (typeof ids[i] === "number" || typeof ids[i] === "string") delete scReOpenAt[String(ids[i])]
+			for (let i = 0; i < ids.length; ++i) if (typeof ids[i] === "number" && !(ids[i] > 9007199254740991) || typeof ids[i] === "string") delete scReOpenAt[String(ids[i])]
 			return
 		}
 		let named = false
-		for (let i = 0; i < ids.length; ++i) if ((typeof ids[i] === "number" || typeof ids[i] === "string") && String(ids[i]) === f.uid) named = true
+		for (let i = 0; i < ids.length; ++i) if ((typeof ids[i] === "number" && !(ids[i] > 9007199254740991) || typeof ids[i] === "string") && String(ids[i]) === f.uid) named = true
 		if (!named) return
 		if (scReStaleUid === f.uid) {
 			// The late answer of an earlier, timed-out removal of this track: this flow's own removal is still unanswered.
@@ -12468,7 +12514,7 @@ SERVICES_MAIN = """
 	property var scStemMade: null
 	function scStemByComputer(uid) {
 		const id = Number(uid), all = scStemMade
-		if (!all || !(id > 0)) return false
+		if (!all || !(id > 0) || id > 9007199254740991) return false
 		const s = scStemSlot(id), lib = s.uuid ? all[s.uuid] : null
 		return !!lib && lib[String(id - s.base)] === true
 	}
@@ -12546,7 +12592,7 @@ SERVICES_MAIN = """
 	function scStemSrcTag(uid) {
 		const ver = scStemSrcVer
 		const id = Number(uid)
-		if (!(ver > 0) || !(id > 0)) return ""
+		if (!(ver > 0) || !(id > 0) || id > 9007199254740991) return ""
 		const s = scStemSlot(id)
 		const lib = s.uuid ? scStemSrc[s.uuid] : null
 		return lib ? String(lib[String(id - s.base)] || "") : ""
@@ -19018,7 +19064,7 @@ def _craylist_analyze_ui(files_ui):
     function scAnalyzeRowId(item, depth) {
         if (!item || depth > 12) return ""
         if (item.objectName === "EmbeddedTracklistRowDelegate" && item.modelData && item.modelData.trackId > 0)
-            return String(item.modelData.trackId)
+            return item.modelData.trackId > 9007199254740991 ? (item.scExactNumber ? item.scExactNumber() : "") : String(item.modelData.trackId)
         const kids = item.children || []
         for (let i = 0; i < kids.length; i++) {
             const id = scAnalyzeRowId(kids[i], depth + 1)
@@ -21785,6 +21831,13 @@ def edits(dev: bool):
             "                    const payloadKey = dragHandle.payloadKey(row.modelData.trackId, index)\n"
             "                    const isSelected = payloadKey !== \"\" && dragHandle.payloadContains(payloadKey)\n",
         ),
+        # The row's number as text, for what starts, deletes or analyses its song (the swipe, Analyze Playlist): above 2^53 the number in
+        # the row's data can be a neighbour's.
+        (
+            "                function syncSongEditSelectionFromPayload() {\n",
+            "                function scExactNumber() { return root.scExactId(trackList.collectionController, index, modelData.trackId) }\n"
+            "                function syncSongEditSelectionFromPayload() {\n",
+        ),
         (
             "        function payloadContains(trackId) {\n",
             "        function payloadKey(trackId, rowIndex) {\n"
@@ -22197,7 +22250,7 @@ def edits(dev: bool):
              '        if (/^streaming:\\/\\//i.test(u)) return u\n'
              '        const c = Planck.librarianController && Planck.librarianController.collectionController\n'
              '        if (!c || !c.getTrackUrisFromUniversalIds || !(row.modelData && row.modelData.trackId > 0)) return ""\n'
-             '        const m = /(?:^|[?&\\r\\n])uri=(streaming:\\/\\/[^#&\\r\\n]*)/i.exec(String(c.getTrackUrisFromUniversalIds([row.modelData.trackId]) || ""))\n'
+             '        const m = /(?:^|[?&\\r\\n])uri=(streaming:\\/\\/[^#&\\r\\n]*)/i.exec(String((row.modelData.trackId > 9007199254740991 ? root.scExactUri(row.scExactNumber ? row.scExactNumber() : "") : c.getTrackUrisFromUniversalIds([row.modelData.trackId])) || ""))\n'
              '        return m ? m[1] : ""\n'
              '    }\n'
              # #451: a TIDAL-slot row is a real TIDAL row only in the EngineX TIDAL scope with the real account signed in (the carrier is real
@@ -22205,11 +22258,14 @@ def edits(dev: bool):
              # settled scope (scRowScope, noted when its data arrives): the same streaming://TIDAL/Track/N of Deezer, Beatport or any other
              # EngineX service, or a row left over from before a scope switch, keeps the EngineX import.
              '    property string scRowScope: ""\n'
+             '    property string scAsked: ""\n'
              '    function scNoteRowScope() { scRowScope = typeof root !== "undefined" && root && !root.scScopePending ? String(root.scScope || "") : "" }\n'
              '    Component.onCompleted: scNoteRowScope()\n'
              '    Connections {\n'
              '        target: row\n'
-             '        function onModelDataChanged() { scNoteRowScope() }\n'
+             '        function onModelDataChanged() { scAsked = ""; scNoteRowScope() }\n'
+             # Above 2^53 the list cannot be asked for a streamed row's address by its number: it is asked for the row under the finger.
+             '        function onPressedChanged() { if (row.pressed && row.modelData && row.modelData.trackId > 9007199254740991 && (row.isStreamingTrack || row.streamingProviderName) && row.scExactNumber) scAsked = row.scExactNumber() }\n'
              '    }\n'
              '    function scRealTidalRow() {\n'
              '        return typeof root !== "undefined" && !!root && root.scScope === "tidal" && !!root.scTidalLoggedIn && !root.scTidalSynthetic && !root.scScopePending && scRowScope === "tidal"\n'
@@ -22236,7 +22292,7 @@ def edits(dev: bool):
              '    }\n'
              # Engine's own TIDAL Offline Library: its rows are real TIDAL tracks whatever EngineX service was open last, and there is no
              # audio file to render from (#332, #513). The EngineX offline list is a view of its own.
-             '    readonly property bool scStem: !' + scs_is + ' && !(' + idle + ') && !(typeof trackList !== "undefined" && trackList && trackList.isStemsList) && !Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive && ((row.isStreamingTrack || row.streamingProviderName || /^streaming:\\/\\//i.test(String(row.modelData && row.modelData.uri || ""))) ? typeof scOfficialRow === "function" && scOfficialRow() || !(typeof CollectionCategoryOfflineLibrary !== "undefined" && typeof trackList !== "undefined" && trackList && trackList.currentCollectionCategory === CollectionCategoryOfflineLibrary) && !(typeof root !== "undefined" && root && (root.scUiLoaded === false || root.scScope === "tidal" && root.scTidalLoggedIn)) && (row.modelData && row.modelData.uri ? /^streaming:\\/\\/TIDAL\\/Track\\/\\d+$/.test(String(row.modelData.uri)) : !!(row.modelData && row.modelData.trackId > 0 && Planck.librarianController && Planck.librarianController.collectionController && Planck.librarianController.collectionController.getTrackUrisFromUniversalIds && /(?:^|[?&\\r\\n])uri=streaming:\\/\\/TIDAL\\/Track\\/(\\d+)(?:#streaming%3A%2F%2FTIDAL%2FTrack%2F\\1)?(?:$|[\\r\\n])/.test(String(Planck.librarianController.collectionController.getTrackUrisFromUniversalIds([row.modelData.trackId]) || "")))) : !(' + az04_official_stems + ') && !!(row.modelData && row.modelData.trackId > 0)) && !leftActions.some(action => /stem/i.test(String(action.display && action.display.label || "")))\n'
+             '    readonly property bool scStem: !' + scs_is + ' && !(' + idle + ') && !(typeof trackList !== "undefined" && trackList && trackList.isStemsList) && !Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive && ((row.isStreamingTrack || row.streamingProviderName || /^streaming:\\/\\//i.test(String(row.modelData && row.modelData.uri || ""))) ? typeof scOfficialRow === "function" && scOfficialRow() || !(typeof CollectionCategoryOfflineLibrary !== "undefined" && typeof trackList !== "undefined" && trackList && trackList.currentCollectionCategory === CollectionCategoryOfflineLibrary) && !(typeof root !== "undefined" && root && (root.scUiLoaded === false || root.scScope === "tidal" && root.scTidalLoggedIn)) && (row.modelData && row.modelData.uri ? /^streaming:\\/\\/TIDAL\\/Track\\/\\d+$/.test(String(row.modelData.uri)) : !!(row.modelData && row.modelData.trackId > 0 && Planck.librarianController && Planck.librarianController.collectionController && Planck.librarianController.collectionController.getTrackUrisFromUniversalIds && /(?:^|[?&\\r\\n])uri=streaming:\\/\\/TIDAL\\/Track\\/(\\d+)(?:#streaming%3A%2F%2FTIDAL%2FTrack%2F\\1)?(?:$|[\\r\\n])/.test(String((row.modelData.trackId > 9007199254740991 ? root.scExactUri(scAsked) : Planck.librarianController.collectionController.getTrackUrisFromUniversalIds([row.modelData.trackId])) || "")))) : !(' + az04_official_stems + ') && !!(row.modelData && row.modelData.trackId > 0)) && !leftActions.some(action => /stem/i.test(String(action.display && action.display.label || "")))\n'
              # The Stems list (Engine's own list of tracks that have Stems) has no "Stems" action; its stemmed local rows get one of
              # ours instead: left Analyze Again, right Delete Stems. Both ask first (scReRoute -> scReAsk) and then use Engine's own removal.
              '    readonly property bool scStemsRow: !(' + idle + ') && typeof trackList !== "undefined" && trackList && trackList.isStemsList && !Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive && !!(row.modelData && row.modelData.trackId > 0 && row.modelData.stems === 3) && !row.isStreamingTrack && !row.streamingProviderName && !/^streaming:\\/\\//i.test(String(row.modelData && row.modelData.uri || "")) && leftActions.every(action => !/stem/i.test(String(action.display && action.display.label || "")))\n'
@@ -22255,6 +22311,9 @@ def edits(dev: bool):
              "        else if (actionIndex >= leftActions.length || /stem/i.test(String(leftActions[actionIndex].display && leftActions[actionIndex].display.label || \"\"))) {\n"
              "            // streamed rows go through the gateway; local USB/SD tracks are rendered by Engine itself (also via the stock Stem entry)\n"
              "            scStemBusy = false\n"
+             # Above 2^53 the row's number can be a neighbour's: the song's exact number, "" when Engine does not say (nothing starts then).
+             "            const scHigh = !!row.modelData && row.modelData.trackId > 9007199254740991\n"
+             "            const scExact = scHigh && row.scExactNumber ? row.scExactNumber() : \"\"\n"
              # The Stems list's own extra action (scStemsRow) shares this branch for the one message line. It only asks its question
              # (nothing is removed until the DJ accepts it) and counts as handled, like a started stream, so no stream, second
              # question or render start below runs for it.
@@ -22262,16 +22321,20 @@ def edits(dev: bool):
              f"            if (scStemsAction && root.scReRoute) root.scReRoute(row, false, {scs_render})\n"
              # #545: a service's Stems list: the same question as on the held song's screen.
              f"            const scServiceDelete = {scs_is} && actionIndex >= leftActions.length\n"
-             "            if (scServiceDelete) root.scReStreamed(root.scOfficialUri(row.modelData.trackId))\n"
+             "            if (scServiceDelete) root.scReStreamed(root.scOfficialUri(scHigh ? scExact : row.modelData.trackId))\n"
              "            const scOfficial = !scStemsAction && !scServiceDelete && typeof scOfficialRow === \"function\" && scOfficialRow()\n"
              # #592: a row of the Folder view is no library's row (root.scStemFile).
-             "            const scStemmed = scStemsAction || scServiceDelete ? true : scOfficial ? root.scStemOfficial(scRowStreamUri(), row.modelData.song, row.modelData.artist, row.modelData.length) : !row.isStreamingTrack && !row.streamingProviderName && !/^streaming:/i.test(String(row.modelData.uri || \"\")) && typeof trackList !== \"undefined\" && root.scFileList && root.scFileList(trackList) && root.scStemFile(row.absolutePath) || root.scStemStream(row.modelData.trackId)\n"
+             "            const scStemmed = scStemsAction || scServiceDelete ? true : scOfficial ? root.scStemOfficial(scRowStreamUri(), row.modelData.song, row.modelData.artist, row.modelData.length) : !row.isStreamingTrack && !row.streamingProviderName && !/^streaming:/i.test(String(row.modelData.uri || \"\")) && typeof trackList !== \"undefined\" && root.scFileList && root.scFileList(trackList) && root.scStemFile(row.absolutePath) || (scHigh ? !!scExact && root.scStemStream(scExact) : root.scStemStream(row.modelData.trackId))\n"
              "            if (scOfficial && !scStemmed) root.scReNotice(root.scT(\"Download failed\"), false)\n"
              "            const scReAsked = !scStemmed && !!root.scReRoute && !!root.scReRoute(row, false)\n"
              "            scStemBusy = scStemmed === \"busy\"\n"
              # Stock read the message before the trigger, when the answer was not known yet.
              "            textCommitValid = actionCommitMessages[actionIndex]\n"
-             '            if (!scStemmed && !scReAsked && !(row.isStreamingTrack || row.streamingProviderName || /^streaming:\\/\\//i.test(String(row.modelData && row.modelData.uri || "")) || /uri=streaming:\\/\\//i.test(String(Planck.librarianController && Planck.librarianController.collectionController && Planck.librarianController.collectionController.getTrackUrisFromUniversalIds ? Planck.librarianController.collectionController.getTrackUrisFromUniversalIds([row.modelData.trackId]) : "")))) Planck.librarianController.stemsQueueManager.startRenderTracks(String(row.modelData.trackId))\n'
+             '            if (!scStemmed && !scReAsked && !(row.isStreamingTrack || row.streamingProviderName || /^streaming:\\/\\//i.test(String(row.modelData && row.modelData.uri || "")) || /uri=streaming:\\/\\//i.test(String(Planck.librarianController && Planck.librarianController.collectionController && Planck.librarianController.collectionController.getTrackUrisFromUniversalIds ? (scHigh ? root.scExactUri(scExact) : Planck.librarianController.collectionController.getTrackUrisFromUniversalIds([row.modelData.trackId])) : "")))) {\n'
+             '                if (!scHigh) Planck.librarianController.stemsQueueManager.startRenderTracks(String(row.modelData.trackId))\n'
+             '                else if (scExact) Planck.librarianController.stemsQueueManager.startRenderTracks(scExact)\n'
+             '                else root.scReNotice("This track changed or could not be checked. Open it again from the list and try again.")\n'
+             '            }\n'
              f"        }} else if (scDeck > 0 && /\\d/.test({a}[actionIndex].display.label)) {{\n"
              "            trackList.pCurrentIndex.translator.unnormalized = row.index\n"
              "            Planck.getProperty(\"/Client/Librarian/LoadToDeck%1\".arg(scDeck)).translator.state = true\n"
@@ -26896,7 +26959,7 @@ def edits(dev: bool):
         const role = AbstractCollectionModel
         if (!(collectionModel.data(index, role.IsStreamingTrack) || collectionModel.data(index, role.ProviderName))) return ""
         const track = collectionModel.data(index, role.TrackId)
-        const uri = track > 0 ? root.scOfficialUri(track) : ""
+        const uri = track > 0 ? root.scOfficialUri(track > 9007199254740991 ? root.scExactId(currentCollectionController, index.row, track) : track) : ""
         return /^streaming:\\/\\/(?!dropbox\\/|eaas\\/)/i.test(uri) ? uri : ""
     }
 
@@ -27287,7 +27350,7 @@ def edits(dev: bool):
                             anchors.fill: parent
                             onClicked: {
                                 const track = trackInfo.scStemsTrack
-                                if (track !== null) root.scReRoute({stemState: 3, modelData: {stems: 3, trackId: track}}, false, false)
+                                if (track !== null) root.scReRoute({stemState: 3, modelData: {stems: 3, trackId: track}, scExactNumber: () => root.scExactId(trackInfo.currentCollectionController, trackInfo.currentModelIndex.row, track)}, false, false)
                                 else if (trackInfo.scStemsStream !== "") root.scReStreamed(trackInfo.scStemsStream)
                             }
                         }
