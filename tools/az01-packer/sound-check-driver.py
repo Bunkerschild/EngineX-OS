@@ -21,14 +21,14 @@ cases: eq       Output EQ: tones at 30 Hz, 866 Hz and 16 kHz through each band a
        sampler  a sample on a pad: output, volume, one-shot and loop
 
 Additional cases, only when named:
-       peaks    compare the source and Main over the same seconds (SFX_CARD_LAST=1 SFX_CARD_NAMES=1)
+       peaks    compare the source and Main over the same seconds (SFX_CARD_LAST=1 SFX_CARD_NAMES=1, SC_PEAKS_AUTO_GAIN=1 to enable Auto-Gain)
        localstreams    local copies of the 24-second stand-in streams (SFX_SONGS with plain.flac and deezer.flac)
        pad      JC11 sampler Trigger and Hold via controller notes, also with SFX_STOCK=1
        eqboot   JP24/RMZ2 with output_eq=1 and low/high +12/-12 in SFX_SETTINGS and
                 SFX_BEFORE='cat /data/enginex/ui/settings.conf'
        layers   both player layers with the same test signal (same sound card settings as players)
        autotune isolated 452 Hz note on both sides of the knob, SFX_CARD_CLOCK=44100 on JP24 and RMZ2
-       moves    record the edges of a 420 Hz tone as Slip Roll and Dub Echo start and end
+       moves    record the edges of a 420 Hz tone on the official filter, Slip Roll and five effects with tails
 """
 import os
 import sys
@@ -966,6 +966,9 @@ def case_peaks():
             mixer(path, 0.5)
     names += ["Channel1/Trim/Knob", "Channel1/Volume/Level", "Master/Volume/Level", "Output/Volume/Level"]
     config = a.root + "/data/enginex/"
+    gain = os.environ.get("SC_PEAKS_AUTO_GAIN") == "1"
+    if gain and (STOCK or not setting("autoGain=1", 1.0) or "auto_gain=1" not in open(config + "ui/settings.conf").read().splitlines()):
+        raise RuntimeError("could not enable Auto-Gain for the peak check")
     raw("peak settings", {"stock": STOCK, "mixer": {p: mixer(p) for p in names if has("/Engine/Mixer/" + p)},
                           "settings": open(config + "ui/settings.conf").read().splitlines(),
                           "disabled": open(config + "hook-disable.conf").read().splitlines() if STOCK else []})
@@ -978,6 +981,13 @@ def case_peaks():
         load_song(song)
         length = 3 if song == "sc-0db" else 14
         x = play_from(19, length + 1)[:, :2]
+        if gain:
+            # Include the onset and the gaps between the matched excerpts.
+            maximum = peak(x.astype(float)) / 2**31
+            clipped = int(np.count_nonzero((x == -2**31) | (x == 2**31 - 1)))
+            raw("Auto-Gain peak " + song, dict(frames=len(x), peak=maximum, dBFS=dbv(maximum), full_scale_samples=clipped))
+            judge("Auto-Gain: Main stays below full scale throughout " + song, maximum > 0 and not clipped,
+                  "%.3f dBFS, %d full-scale samples in %d stereo frames" % (dbv(maximum), clipped, len(x)), "sound without clipping")
         with wave.open(MUSIC + "/" + song + ".wav", "rb") as w:
             assert (w.getframerate(), w.getsampwidth(), w.getnchannels()) == (SR, 3, 2)
             w.setpos(19 * SR)
@@ -996,7 +1006,7 @@ def case_peaks():
             np.savez(a.out + "/%s-%d.npz" % (song, start), source=ref, main=out)
             row("%s %d-%d s" % (song, start, start + seconds),
                 "file peak/rms/crest %.3f %.3f %.3f dB, Main %.3f %.3f %.3f dB, corr %.3f" %
-                (*file_levels.values(), *main.values(), corr), "Auto-Gain off", "INFO")
+                (*file_levels.values(), *main.values(), corr), "Auto-Gain on" if gain else "Auto-Gain off", "INFO")
         forget()
 
 
@@ -1440,6 +1450,7 @@ def case_tglive():
 CFX_STYLES = ("spiral", "pitch_echo", "slip_roll", "dub_echo", "space", "filter", "jet", "crush", "echo", "noise", "pitch", "reverb", "sweep", "gate_comp", "auto_tune",
               "low_cut_echo", "mobius_saw")
 SWEEP = {"filter": 1, "wash": 2, "echo": 3, "noise": 5, "reverb": 6}  # Engine's number of each Sweep FX button
+MOVE_STYLES = ("off", "slip_roll", "dub_echo", "echo", "low_cut_echo", "reverb", "space")
 
 
 def beat_loop(seconds, sr=44100):
@@ -1613,7 +1624,7 @@ def case_moves():
     knob(0.5)
     if plays("Color FX moves", song="sc-low"):
         for steps in (1, 10):
-            measure_moves(("off", "slip_roll", "dub_echo"), steps)
+            measure_moves(MOVE_STYLES, steps, check_steps=True)
 
 
 def move_samples(x, marks, style, steps):
@@ -1634,7 +1645,7 @@ def move_samples(x, marks, style, steps):
     return max(out[k]["step"] for k in ("out", "back")) / max(out["dry_step"], 1e-12)
 
 
-def measure_moves(styles, steps=1):
+def measure_moves(styles, steps=1, check_steps=False):
     load_song("sc-low")
     go_to(5)
     play_deck(1)
@@ -1662,9 +1673,13 @@ def measure_moves(styles, steps=1):
         stands = hf[int(0.65 / 0.005):int(0.9 / 0.005)]  # the effect stands
         moments = np.concatenate([hf[int(0.2 / 0.005):int(0.55 / 0.005)], hf[int(0.95 / 0.005):int(1.4 / 0.005)]])
         table[style] = [round(dbv(moments.max()), 1), round(dbv(stands.max()), 1), round(dbv(hf[:30].max()), 1)]
-        edge = move_samples(x, marks, style, steps) if style in ("off", "dub_echo", "slip_roll") else 0
+        edge = move_samples(x, marks, style, steps) if style in MOVE_STYLES else 0
         # A single discontinuity at the edge of a Hann window can vanish from the high-band test.
         table[style].append(round(edge, 2))
+        if check_steps:
+            label = "official filter" if style == "off" else style
+            judge("Color FX: %s, %s" % (label, "one jump" if steps == 1 else "ten steps"),
+                  edge <= 1.5, "largest step %.3f times dry" % edge, "at most 1.5 times the dry step")
         if edge > 10 ** (10 / 20) or moments.max() > max(3 * stands.max(), 3 * hf[:30].max(), 0.001):
             clicked.append(style)
     raw("color fx: above 9 kHz in dB (moves, standing, dry), peak step / dry step", table)
