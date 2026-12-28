@@ -998,6 +998,82 @@
       "downloadUrl": "mods/packages/automix-go-3.3.2.tar.gz",
       "size": 872418,
       "sha256": "5f11ce7c8dc9e3dc017d6060886d2670083518b13efab1d2f2c6a84d4b63807e"
+    },
+    {
+      "id": "track-tags",
+      "version": "1.0.1",
+      "category": "ui",
+      "issueNumber": 603,
+      "supportedBoards": [
+        "jp07",
+        "jp08",
+        "jp11",
+        "jp13",
+        "jp14",
+        "jc11",
+        "jc16",
+        "nh08",
+        "jp20",
+        "jp21",
+        "jc11s",
+        "jp11s",
+        "nh08s",
+        "nh10",
+        "jp24"
+      ],
+      "author": "xBlain",
+      "tags": [
+        "Tags",
+        "Colours",
+        "Track List",
+        "Comments",
+        "Control Center"
+      ],
+      "models": "All except SYSTEM ONE · tried: SC5000, PRIME GO, SC LIVE 4, PRIME 4, PRIME 4 G2, Mixstream Pro, PRIME 2, SC6000",
+      "name": {
+        "s": "Track Tags 曲目标签",
+        "t": "Track Tags 曲目標籤",
+        "e": "Track Tags"
+      },
+      "summary": {
+        "s": "按曲目备注里的标签给曲目列表上色，直接在碟机上打标签、按标签搜索、记下合拍的两首歌。",
+        "t": "依曲目備註裡的標籤為曲目清單上色，直接在播放器上加標籤、依標籤搜尋、記下合拍的兩首歌。",
+        "e": "Colours your track list from tags in each song's comment, lets you tag songs and search by tag on the deck, and saves pairs of songs that mix well."
+      },
+      "description": {
+        "s": "社区 Mod（#603，作者 xBlain，GPL-3.0-or-later 协议）：按曲目备注中的标签（如 `#peak`、`[deep]`）或流派，在曲目列表每一行左侧显示色条与淡色底，或显示图标。点控制中心里的 Track Tags 磁贴设置标签、分组与颜色；长按曲目打开曲目信息，点 `Tags` 给这首歌打标签；搜索时点 `Tags` 按标签查找；两首合拍的歌可存为一对，第一首播放时第二首带白色标记。设置可以跟着每个 U 盘走。备注通过 EngineX 自己的曲目信息保存写入，一次一首；U 盘在使用时先排队，弹出并重新插入后写进曲库。曲库很大（数千首）时，滚动列表会比不装时稍有卡顿。需要 EngineX OS 5.4.0.5 r2 或更新。启用或停用后需重启 Engine。「CPU 与内存负载显示」从 5.4.0.5 r8 起可以同时启用；「Open Decks Manager」和 Automix DJ 在 5.4.0.6 之前请勿同时启用。界面为英文。rekordbox 相关选项是测试功能。不支持 SYSTEM ONE。作者在 SC LIVE 4 真机使用；我们试过 SC5000、PRIME GO、SC LIVE 4、PRIME 4、PRIME 4 G2、Mixstream Pro、PRIME 2 与 SC6000。",
+        "t": "社群 Mod（#603，作者 xBlain，GPL-3.0-or-later 授權）：依曲目備註中的標籤（如 `#peak`、`[deep]`）或曲風，在曲目清單每一行左側顯示色條與淡色底，或顯示圖示。點控制中心裡的 Track Tags 磁貼設定標籤、群組與顏色；長按曲目開啟曲目資訊，點 `Tags` 為這首歌加標籤；搜尋時點 `Tags` 依標籤尋找；兩首合拍的歌可存為一對，第一首播放時第二首帶白色標記。設定可以跟著每個隨身碟走。備註透過 EngineX 自己的曲目資訊儲存寫入，一次一首；隨身碟使用中時先排隊，退出並重新插入後寫進曲庫。曲庫很大（數千首）時，捲動清單會比不裝時稍有停頓。需要 EngineX OS 5.4.0.5 r2 或更新。啟用或停用後需重新啟動 Engine。「CPU 與記憶體負載顯示」從 5.4.0.5 r8 起可以同時啟用；「Open Decks Manager」和 Automix DJ 在 5.4.0.6 之前請勿同時啟用。介面為英文。rekordbox 相關選項是測試功能。不支援 SYSTEM ONE。作者在 SC LIVE 4 真機使用；我們試過 SC5000、PRIME GO、SC LIVE 4、PRIME 4、PRIME 4 G2、Mixstream Pro、PRIME 2 與 SC6000。",
+        "e": "Community Mod by xBlain (#603, GPL-3.0-or-later): tags in a song's comment (such as `#peak` or `[deep]`) or its genre colour each row in the track list with a stripe and a light tint, or show icons. The Track Tags tile in Control Center sets up tags, groups and colours; tap and hold a song and tap `Tags` to tag it; tap `Tags` in the search to find songs by tag; save two songs that mix well as a pair, and while the first plays the second carries a white mark. The settings can travel on each USB stick. Comments are saved through EngineX's own Track Info save, one song at a time; while the stick is in use they wait on it and are written into its library after it has been ejected and put back in. With a library of several thousand songs the list scrolls a little less smoothly than without it. Needs EngineX OS 5.4.0.5 r2 or later. Restart Engine after switching it on or off. `CPU & RAM Load` can be on beside it from EngineX OS 5.4.0.5 r8; before EngineX OS 5.4.0.6, do not use it together with `Open Decks Manager` or Automix DJ. The panel is in English. The rekordbox options are BETA. Not for SYSTEM ONE. The author uses it on an SC LIVE 4; we tried SC5000, PRIME GO, SC LIVE 4, PRIME 4, PRIME 4 G2, Mixstream Pro, PRIME 2 and SC6000."
+      },
+      "hardwareValidation": {
+        "s": "作者在 SC LIVE 4 上测试；我们试过 SC5000、PRIME GO、SC LIVE 4、PRIME 4、PRIME 4 G2、Mixstream Pro、PRIME 2 与 SC6000。",
+        "t": "作者在 SC LIVE 4 上測試；我們試過 SC5000、PRIME GO、SC LIVE 4、PRIME 4、PRIME 4 G2、Mixstream Pro、PRIME 2 與 SC6000。",
+        "e": "Tested by the author on an SC LIVE 4; we tried SC5000, PRIME GO, SC LIVE 4, PRIME 4, PRIME 4 G2, Mixstream Pro, PRIME 2 and SC6000."
+      },
+      "sourceUrl": "https://github.com/Cd1s/EngineX-OS/tree/main/docs/mods/src/track-tags",
+      "initialComments": [
+        {
+          "author": "xBlain",
+          "body": "It colours the songs in your track list, so you see at a glance what fits.",
+          "date": "2026-12-28",
+          "issueNumber": 603,
+          "url": "https://github.com/Cd1s/EngineX-OS/issues/603"
+        }
+      ],
+      "official": false,
+      "downloadUrl": "mods/packages/track-tags-1.0.1.tar.gz",
+      "sha256": "6c089a1a002c8d5845436be3f91861682d13fd17ddbdd5f6568ee33489dad824",
+      "size": 4551991,
+      "compatibility": "EngineX OS 5.4.0.5 r2 and later",
+      "stars": 0,
+      "downloads": 0,
+      "license": "GPL-3.0-or-later",
+      "runtimeStatus": "background-helper",
+      "helperArch": [
+        "armv7",
+        "arm64"
+      ],
+      "requiresPython": false
     }
   ]
 }
