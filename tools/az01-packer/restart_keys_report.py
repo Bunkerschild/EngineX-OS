@@ -120,7 +120,8 @@ def start_of(log: Path, trace: Path) -> dict:
         tag, rest = m.groups()
         if tag == "READY":
             plan = re.search(r"plan=(.*?)\|s=", rest)
-            start["kinds"] = sorted(set((plan.group(1) if plan else "").split(",")) & {"held", "twice", "shift", "layer"})
+            words = (plan.group(1) if plan else "").split(",")
+            start["kinds"] = sorted(set(words) & {"held", "twice", "shift", "layer"}) + ["a choice"] * any(w.startswith("only=") for w in words)
         elif tag == "CTX":
             start["ctx"] = rest.rstrip("|")
         elif tag == "END":
@@ -289,7 +290,8 @@ def main() -> None:
                 # The speed slider and the knob of a layer also set the other deck while it is empty; Instant Double copies from it.
                 # After LAYER the screen shows the other deck: judged against what it shows once the press is over.
                 deck = press["shows"] if "after LAYER" in name else m.group(1) if m else ""
-                if deck.isdigit() and reached and int(deck) not in reached and not re.search(r"^Layer\.", name):
+                # (An all-in-one has a deck under each hand, its controls are named "Left." and "Right.": no one screen deck to judge by.)
+                if deck.isdigit() and reached and int(deck) not in reached and not re.search(r"^(Layer|Left|Right)\.", name):
                     astray.append("%s: screen deck %s, reached %s" % (name, deck, "".join(map(str, sorted(reached)))))
             row["astray"] = astray
             for a in astray:

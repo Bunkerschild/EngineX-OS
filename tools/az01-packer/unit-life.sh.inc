@@ -41,6 +41,8 @@ power_cut_leftovers() {
     rm -rf "$R/tmp/engine-quit-reason" "$R/tmp/engine_runguard.lock" "$R/tmp/enginex-engine-home"
     mkdir -p "$R/tmp/enginex-engine-home"
 }
+# The other players' sound cards have the SC5000's name; with another one Engine opens none, and no song gets onto a deck.
+case $BOARD in JP08 | JP13 | JP14) FXLED_CARD=${FXLED_CARD:-JP07} ;; esac
 start_watch
 n=0
 while [ "$n" -lt "${#starts[@]}" ]; do

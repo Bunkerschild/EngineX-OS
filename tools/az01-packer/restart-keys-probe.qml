@@ -141,6 +141,7 @@ Item {
         if (root.dialogOpen || on("/GUI/HasOpenDialogs")) a.push("dialog")
         if (on("/GUI/ControlCenterOpen")) a.push("controlcenter")
         if (root.currentOverlay) a.push("overlay")
+        if (on("/GUI/ShowRemoteDeckPicker")) a.push("instantdouble")
         return a.join("+")
     }
     function backButton() { return panel.buttons.filter(function (x) { return x[2].indexOf("Back.note") >= 0 })[0] }
@@ -150,7 +151,9 @@ Item {
         const a = []
         for (const g of ["", "Left", "Right"]) a.push(val(tr("/GUI/Decks/Deck" + g + "/ActiveDeck")) + "/" + val(tr("/GUI/Decks/Deck" + g + "/Layer")))
         const f = tr("/Qml/ControlFocus/FocusArea")
-        return clean("deck=" + screenDeck() + " " + a.join(" ") + " focus=" + (f ? f.string : "-") + " lib=" + val(tr("/GUI/ShowBrowseView")))
+        const to = leads("Index"), turned = to ? tr(to) : null
+        return ("deck=" + screenDeck() + " " + a.join(" ") + " focus=" + (f ? f.string : "-") + " lib=" + val(tr("/GUI/ShowBrowseView"))
+                + " turn=" + (to || "-") + "=" + val(turned)).replace(/[|;\n\r]/g, " ")
     }
 
     function add(id, library, steps, moves) { actions.push({id: id, library: library, steps: steps, moves: !!moves}) }
@@ -251,6 +254,8 @@ Item {
                 probe.moved = []
                 probe.positions = [1, 2, 3, 4].map(probe.position)
                 probe.at_context = probe.context()
+                probe.turnTo = probe.leads("Index")
+                probe.turnWas = probe.turnTo ? probe.val(probe.tr(probe.turnTo)) : "-"
                 probe.http("/mark?l=" + encodeURIComponent("A " + probe.current.id), true)
                 probe.step = 0; probe.stepWait = 0; probe.waited = 0
                 probe.stage = 2
@@ -288,6 +293,9 @@ Item {
             if (probe.current.moves) {
                 for (let d = 1; d <= 4; d++) if (probe.position(d) !== probe.positions[d - 1] || probe.playing(d)) moving += d
             }
+            // Where the knob led when the press began, and what stands there now: the value may belong to no file that names it.
+            const at = probe.turnTo ? probe.val(probe.tr(probe.turnTo)) : "-"
+            if (at !== probe.turnWas) out.push("knob:" + probe.turnTo + " " + probe.turnWas + " > " + at)
             probe.log("P|" + probe.current.id + "|" + probe.at_context + "|" + out.join(";") + "|" + moving + "|" + probe.screenDeck() + "|")
             probe.http("/mark?l=" + encodeURIComponent("Z " + probe.current.id), true)
             probe.stage = 0
@@ -300,6 +308,8 @@ Item {
     }
     property string at_context: ""
     property string wasOpen: ""
+    property string turnTo: ""
+    property string turnWas: "-"
 
     Timer {
         id: quitter
