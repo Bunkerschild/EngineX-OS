@@ -28199,6 +28199,18 @@ def legacy_qml_fixes():
             "		}\n"
             "	}\n",
         )],
+        # Official fault, repaired for linked players only (docs/OFFICIAL-BUGS.md): the other player restarts while its drive is being browsed, the
+        # job reading that drive's list may never end, and Engine keeps an empty track list among the knob's places for as long as one "is updating".
+        # The knob went back into that list when the Source screen was closed, where it turns and presses nothing. A drive's own list has nothing to
+        # wait for once no drive is selected; streaming lists, the search and a computer's library keep the official rule, as do all-in-ones and a
+        # player without Show Linked Player.
+        ROOT + "StateNodes/EmbeddedFocusAreaStateProperty.qml": [(
+            "    readonly property bool trackListAvailable: collectionController.isUpdating ||\n",
+            "    readonly property bool scDriveGone: !hasDeviceSelected && !!(typeof root !== \"undefined\" && root && root.scFourDeckRole) &&\n"
+            "        [CollectionNameCraylist, CollectionNamePreparelist, CollectionNameHistory, CollectionNameFiles].indexOf(currentCollection) >= 0 &&\n"
+            "        collectionController !== Planck.librarianController.streamingCollectionController\n"
+            "    readonly property bool trackListAvailable: (collectionController.isUpdating && !scDriveGone) ||\n",
+        )],
         ROOT + "StateNodes/States/SourceScreenState.qml": [(
             '		index: "/GUI/Views/BrowserSource/Index"\n		action: "/GUI/Views/BrowserSource/Select"\n		back: "/Qml/CloseCurrentDialog"\n		forward: "/Qml/CloseCurrentDialog"\n',
             '		index: "/Qml/ControlFocus/ScSourceIndex"\n		action: "/Qml/ControlFocus/ScSourceSelect"\n		back: "/GUI/CloseDialogs"\n		forward: "/GUI/CloseDialogs"\n',
