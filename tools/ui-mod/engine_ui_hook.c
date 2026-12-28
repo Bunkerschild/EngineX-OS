@@ -4690,10 +4690,12 @@ static int headphone_pair_of(const char *code) {
 /* #64 Auto-Gain: where a full-level song comes out on an output pair (sc_gain.full), 1 being full scale. One number for each model that takes its output
  * down, measured in its real 5.4.0 Engine with a full-level tone, the trim at its 0 mark, fader and MASTER up; a model that is not listed has nothing to
  * spare. PRIME GO, GO+ and SYSTEM ONE take the Main output down but not the headphones: there the headphones stay against full scale. The Mixstream Pro Go
- * takes only its speakers down, which are its third pair. */
+ * takes only its speakers down, which are its third pair. SYSTEM ONE's number is a song's, not a tone's: a tone comes out at 0.349, but the mixer turns the
+ * phases of the bands against each other, and a mastered song's peaks come out 4.5 dB higher than that against its average (official software alike; 1.2 dB
+ * on the PRIME 2). Auto-Gain goes by peaks: with the tone's number a quiet song came up by 1 dB where the others give it 4. */
 static float auto_gain_full_of(const char *code, int pair) {
     static const struct { char code[6]; float full; char phones_too; } boards[] = {
-        {"JC11", 0.1810f, 1}, {"JC11S", 0.1810f, 1}, {"JC16", 0.4006f, 1}, {"JP11", 0.4006f, 0}, {"JP11S", 0.4006f, 0}, {"RMZ2", 0.3490f, 0},
+        {"JC11", 0.1810f, 1}, {"JC11S", 0.1810f, 1}, {"JC16", 0.4006f, 1}, {"JP11", 0.4006f, 0}, {"JP11S", 0.4006f, 0}, {"RMZ2", 0.5000f, 0},
     };
     if (!strcmp(code, "NH10")) return pair == 2 ? 0.4006f : 1.0f;
     for (unsigned i = 0; i < sizeof boards / sizeof *boards; i++)

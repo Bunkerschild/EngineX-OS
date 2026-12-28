@@ -144,7 +144,7 @@ int main(void) {
     static const struct { const char *code; int pair; float full; const char *name; } headroom[] = {
         {"JC11\n", 0, 0.1810f, "PRIME 4 Main"}, {"JC11\n", 2, 0.1810f, "PRIME 4 headphones"}, {"JC11S\n", 0, 0.1810f, "PRIME 4+ Main"},
         {"JC16\n", 0, 0.4006f, "PRIME 2 Main"}, {"JC16\n", 1, 0.4006f, "PRIME 2 headphones"}, {"JP11\n", 0, 0.4006f, "PRIME GO Main"},
-        {"JP11S\n", 0, 0.4006f, "PRIME GO+ Main"}, {"RMZ2\n", 0, 0.3490f, "SYSTEM ONE Main"},
+        {"JP11S\n", 0, 0.4006f, "PRIME GO+ Main"}, {"RMZ2\n", 0, 0.5000f, "SYSTEM ONE Main"},
         {"NH10\n", 2, 0.4006f, "Mixstream Pro Go speakers"},
     };
     for (unsigned k = 0; k < sizeof headroom / sizeof *headroom; k++) {
@@ -243,7 +243,7 @@ int main(void) {
         {"JP20", "JP20\n", 0, 0, 1.0f, 0.9f, "SC LIVE 2 MASTER"}, {"NH08", "NH08\n", 0, 0, 1.0f, 0.9f, "Mixstream Pro MASTER"},
         {"NH08S", "NH08S\n", 0, 0, 1.0f, 0.9f, "Mixstream Pro+ MASTER"}, {"NH10", "NH10\n", 0, 0, 1.0f, 0.9f, "Mixstream Pro Go MASTER"},
         {"JP24", "JP24\n", 0, 0, 1.0f, 0.9f, "PRIME 4 G2 MASTER"}, {"JP24", "JP24\n", 1, 2, 1.0f, 0.9f, "PRIME 4 G2 Booth"},
-        {"RMZ2", "RMZ2\n", 0, 0, 0.3490f, 0.3490f, "SYSTEM ONE MASTER"}, {"RMZ2", "RMZ2\n", 1, 2, 0.3490f, 0.3490f, "SYSTEM ONE Booth"},
+        {"RMZ2", "RMZ2\n", 0, 0, 0.5000f, 0.5000f, "SYSTEM ONE MASTER"}, {"RMZ2", "RMZ2\n", 1, 2, 0.5000f, 0.5000f, "SYSTEM ONE Booth"},
         {"JP21", "JP21\n", 2, 3, 1.0f, 0.9f, "SC LIVE 4 speakers"}, {"JP20", "JP20\n", 2, 3, 1.0f, 0.9f, "SC LIVE 2 speakers"},
     };
     for (unsigned k = 0; k < sizeof masters / sizeof *masters; k++) {
@@ -338,9 +338,9 @@ int main(void) {
     got = peak_of(1, NULL) / 0.4006f;
     CHECK(fabsf(got - 0.6f / 0.4006f) < 0.01f, "PRIME GO headphones: against full scale, as before (%.3f)", got);
     board("RMZ2\n");
-    play(0.3490f, 14);
-    got = peak_of(1, NULL) / 0.3490f;
-    CHECK(fabsf(got - 0.6f / 0.3490f) < 0.01f, "SYSTEM ONE headphones: against full scale, as before (%.3f)", got);
+    play(0.5000f, 14);
+    got = peak_of(1, NULL) / 0.5000f;
+    CHECK(fabsf(got - 0.6f / 0.5000f) < 0.01f, "SYSTEM ONE headphones: against full scale, as before (%.3f)", got);
 
     /* The units with nothing to spare are as before. */
     static const char *const flat[] = {"JP21\n", "JP20\n", "NH08\n", "NH08S\n", "NH10\n", "JP24\n"};
