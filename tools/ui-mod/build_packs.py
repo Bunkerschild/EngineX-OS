@@ -11550,8 +11550,9 @@ SERVICES_MAIN = """
 	}
 	// Above library number 31 (a drive's fifth insertion) Engine cannot be asked for every song by its number. It can be asked for the
 	// library: by songs whose numbers a double holds, which name library and drive. Every number from 32 to 1023 at once, halved until the
-	// one that answers is left; [{slot, mount}], two when the library is there twice.
-	function scHighSlots(uuid, tid) {
+	// one that answers is left; [{slot, mount}], two when the library is there twice. near and first: how many songs beside this one and
+	// from the library's start are asked for (a library can have gaps where songs were deleted).
+	function scHighSlots(uuid, tid, near_, first_) {
 		const line = /^file:\\/\\/(\\/media\\/[^\\/]+\\/)[^?#]*\\?databaseUuid=([0-9a-f-]+)&/i, found = []
 		const ask = function(first, end) {
 			const ids = []
@@ -11559,8 +11560,8 @@ SERVICES_MAIN = """
 				let step = 1
 				for (let n = slot; n >= 32; n = Math.floor(n / 2)) step *= 2
 				const base = slot * 281474976710656, near = tid - tid % step
-				for (let i = -1; i <= 2; i++) if (near + i * step > 0) ids.push(base + near + i * step)
-				for (let i = 1; i <= 3; i++) ids.push(base + i * step)
+				for (let i = 1 - near_; i <= near_; i++) if (near + i * step > 0) ids.push(base + near + i * step)
+				for (let i = 1; i <= first_; i++) ids.push(base + i * step)
 			}
 			const there = String(Planck.librarianController.collectionController.getTrackUrisFromUniversalIds(ids) || "").split("\\n")
 			const hit = there.map(a => line.exec(a)).find(m => !!m && m[2].toLowerCase() === uuid)
@@ -11580,7 +11581,9 @@ SERVICES_MAIN = """
 		try {
 			// Only a drive's library can lie above number 31: without a drive's folder or file there is nothing to ask for.
 			if (typeof file === "string" ? file.indexOf("/media/") !== 0 : !file.some(p => /^\\/media\\/[^\\/]+\\/Engine Library$/.test(p.root))) return null
-			const want = String(uuid).toLowerCase(), hits = scHighSlots(want, tid)
+			const want = String(uuid).toLowerCase()
+			let hits = scHighSlots(want, tid, 2, 3)
+			if (!hits.length) hits = scHighSlots(want, tid, 8, 16) // nothing near: once more with more songs
 			if (hits.length !== 1) return null
 			const mount = hits[0].mount, place = typeof file === "string" ? {uri: file} : file.find(p => p.root === mount + "Engine Library")
 			const path = place ? String(place.uri).normalize("NFC") : ""

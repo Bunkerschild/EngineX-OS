@@ -155,6 +155,13 @@ def flush_zero(engine):
     return "%d instructions that set it: read them" % sets if sets else "warned of, and nothing in the program sets it: the bug is still there"
 
 
+def song_numbers(engine):
+    """A line of an official screen, not a place in the code: the list hands a ticked song on by a number that a script cannot hold exactly."""
+    if b"uniqueID: row.modelData.trackId" in engine.file:
+        return "Select.qml still hands the row's number on: the bug is still there"
+    return "that line is gone: read Select.qml, then tick songs at library number 40 with the official screens"
+
+
 def main():
     more = "-v" in sys.argv
     if len(sys.argv) != 3 + more:
@@ -185,6 +192,7 @@ def main():
         if more and same < n:
             print("           " + " ".join("+%#x:%08x>%08x" % (4 * k, old[k], now[k]) for k in np.flatnonzero(differ)))
     print("  row #506 %-57s %s" % ("silence costs more than music: flush to zero", flush_zero(new)))
+    print("  row 1483 %-57s %s" % ("fifth insertion: a neighbour of the ticked song is taken", song_numbers(new)))
 
 
 if __name__ == "__main__":

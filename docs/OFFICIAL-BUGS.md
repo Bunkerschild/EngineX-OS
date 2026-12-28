@@ -166,6 +166,7 @@ Nothing in the last column yet means: never seen repaired up to 5.4.0.
 
 | What the DJ notices | Seen in | Row, issue | Switch | What we change | How to see it in a new version | Repaired officially in |
 | --- | --- | --- | --- | --- | --- | --- |
+| From a drive's fifth insertion on, a neighbour of the ticked or dropped song goes into the playlist or the Stems queue | measured 5.4.0 (3 of 8 songs wrong, SC LIVE 4 image, official program alone); the same lines in the three 5.4.0 programs | 1483, #606 | UI `Select.qml`, `TrackList.qml` | above 2^53 the row's exact number is read from Engine's selection (`root.scExactId`); below nothing changes | code check; `tools/shadow-twin/check_song_numbers.py` | - |
 | "Database corrupted" in the middle of a set, playlists empty | reported 2017 to 2026, *not proven* what damages it | 465, #336 | runs when a drive is mounted | `pkg/dbhealer/snapshot.go`: a copy that was checked, put back when the library is damaged | no check yet | - |
 | The unit restarts when a drive goes while one of its playlists is being removed | measured 5.4.0 (5 of 6, SC5000); read 5.3.0 (same line) | 955, #336 | UI `Craylist.qml`, `Historylist.qml` | the list is only removed while its drive is there | pack build | - |
 | The unit restarts when a drive goes while one of its playlists is dragged | measured 5.4.0 (up to 10 of 24) | 956, #336 | UI `Craylist.qml` | the dragged row is let go of | pack build | - |

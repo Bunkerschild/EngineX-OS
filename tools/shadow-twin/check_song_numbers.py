@@ -14,6 +14,8 @@ place are what they were.
 stems: "Stems" swiped on three neighbouring songs, Re-analyze swiped on one of them, Delete Stems swiped in the Stems list and on the held
 song's screen: each time exactly the Stems file named after that song's own number comes, goes or is written anew. A stand-in takes the
 songs apart, as in check_eject.py.
+manager, folder: the same files after Make Stems, Recalculate and Delete from the Web Console's Stems Manager, and after "Stems" swiped on a
+file in the Folder view.
 waiting (#593, by itself: --cases waiting --numbers 16): a song waits for its new Stems (the stand-in does not answer). Its old Stems stay
 aside while the Stems list is on the screen, and are back after the drive was out and in, and after the unit was switched off."""
 import argparse
@@ -399,6 +401,76 @@ class Numbers(buttons.Banks):
         listed = self.stems_list()
         self.say(self.back(old) and title in listed, f"library {number}: switched off while the song waits: the old Stems are back and listed", self.stem_files())
 
+    # --- the Web Console's Stems Manager and the Folder view: no row on the screen says which song -------------------------
+
+    def console(self, path: str, body: dict | None = None):
+        code = (twin.WORK / SIDE / "data/enginex/state/access-token").read_text().strip()
+        cmd = ["nsenter", "-t", str(twin.init_pid_of(SIDE)), "-n", "--", "curl", "-s", "--max-time", "90", f"http://127.0.0.1:8080{path}", "-H", f"Authorization: Bearer {code}"]
+        if body is not None:
+            cmd += ["-H", "Content-Type: application/json", "-d", json.dumps(body)]
+        return json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+
+    def request(self, action: str, tid: int) -> tuple:
+        """What the Console's page posts for one song of its list, and how that ends."""
+        listed = self.console("/api/stems/missing" if action == "render" else "/api/stems/files")["files"]
+        row = next((f for f in listed if f.get("trackId") == tid), None)
+        if row is None:
+            return ("not listed", [f.get("trackId") for f in listed][:8])
+        self.console("/api/stems/requests", {"action": action, "items": [{k: row.get(k) for k in ("libraryUuid", "trackId", "token")}]})
+        end = time.time() + 120
+        while time.time() < end:
+            mine = [r for r in self.console("/api/stems/requests")["requests"] if r.get("trackId") == tid]
+            if mine and mine[-1]["status"] in ("done", "failed", "skipped"):
+                return (mine[-1]["status"], mine[-1].get("reason", ""))
+            time.sleep(1)
+        return ("still", "")
+
+    def case_manager(self, wanted: int) -> None:
+        number = self.raise_to(wanted)
+        own = dict(self.on_drive("SELECT title, id FROM Track"))
+        self.view()
+        index = 2 + 6 * self.args.numbers.index(wanted) + 3  # an odd and an even number further down
+        a, b_ = own[self.title(index)], own[self.title(index + 1)]
+        for tid in (a, b_):
+            before = self.stems()
+            made = self.request("render", tid)
+            now = self.made(set(before) | {tid}, before)
+            self.say(made[0] == "done" and set(now) == set(before) | {tid}, f"library {number}: Make Stems from the Web Console makes song {tid}'s and no other",
+                     {"request": made, "before": sorted(before), "after": sorted(now)})
+        before = self.stems()
+        again = self.request("recalculate", a)
+        now = self.made(set(before), before, {a})
+        self.say(again[0] == "done" and now.get(a) != before.get(a) and all(now[n] == before[n] for n in before if n != a),
+                 f"library {number}: Recalculate from the Web Console writes only song {a}'s anew", {"request": again, "before": before, "after": now})
+        before = self.stems()
+        gone = self.request("delete", b_)
+        now = self.made(set(before) - {b_}, before)
+        self.say(gone[0] == "done" and set(now) == set(before) - {b_} and all(now[n] == before[n] for n in now),
+                 f"library {number}: Delete from the Web Console removes only song {b_}'s", {"request": gone, "before": sorted(before), "after": sorted(now)})
+
+    def case_folder(self, wanted: int) -> None:
+        number = self.raise_to(wanted)
+        own = {Path(p).name: i for p, i in self.on_drive("SELECT path, id FROM Track")}
+        self.view()
+        self.tap("find(top, o => o.visible && typeof o.text === 'string' && o.text === 'Folder' && box(o)[0] < 90)", 2.0)
+        self.tap("find(top, o => o.visible && o.width > 0 && o.text === 'Music' && box(o)[0] < p.width * 0.4)", 2.5)
+        names = self.value("Array.from({length: cm().rowCount()}, (_, i) => String(cm().data(cm().index(i, 0), 274)))")
+        assert names and names[0] in own, ("the folder is not on the screen", names[:4], self.value("String(g('/Client/Librarian/Collections').string)"))
+        index = 2 + 6 * self.args.numbers.index(wanted) + 1
+        for i in (index, index + 1):
+            tid = own[names[i]]
+            before = self.stems()
+            self.scroll_to(i)
+            tapped = self.swipe_here(i, "Stems")
+            now = self.made(set(before) | {tid}, before)
+            self.say(tapped and set(now) == set(before) | {tid}, f"library {number}: Stems swiped in the Folder view makes song {tid}'s and no other",
+                     {"tapped": tapped, "file": names[i], "before": sorted(before), "after": sorted(now)})
+
+    def swipe_here(self, index: int, label: str) -> bool:
+        """swipe_button without leaving the view."""
+        self.swipe(row(index), 330, 0, wait=1.5, grab=(0.3, 0.5))
+        return self.tap(f"find({row(index)}, o => o.text === {json.dumps(label)} && o.visible && o.width > 0)", 2.5)
+
     def run(self) -> int:
         self.up()
         self.plug(FIRST)
@@ -415,7 +487,7 @@ class Numbers(buttons.Banks):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--numbers", default="16,40,200", type=lambda v: [int(x) for x in v.split(",")], help="library numbers, rising")
-    ap.add_argument("--cases", default="ticks,stems", type=lambda v: v.split(","), help="ticks, stems, waiting")
+    ap.add_argument("--cases", default="ticks,stems", type=lambda v: v.split(","), help="ticks, stems, manager, folder, waiting")
     ap.add_argument("--reuse", action="store_true", help="take what an earlier run of this work directory built")
     args = ap.parse_args()
     for name, value in {"card": "demo", "drive": [], "same_name": False, "pair": False, "stock": "", "mount_hook": "", "states": "making", "seconds": 150.0, "fs": "exfat", "engine_env": "",

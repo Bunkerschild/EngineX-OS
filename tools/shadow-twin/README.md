@@ -231,3 +231,12 @@ SHADOW_TWIN_WORK=/var/tmp/<fresh> SHADOW_TWIN_BOARD=JC11 SHADOW_TWIN_CARD=card0 
 ```
 
 `SHADOW_TWIN_PANEL`: 270 on the players and PRIME GO, 90 on PRIME 4 and PRIME 4 G2; SYSTEM ONE takes 180 and `SHADOW_TWIN_HEADLESS=800x1280`.
+
+## Song numbers after many insertions (#606)
+
+`check_song_numbers.py` puts a drive in until its library has a high number inside Engine (16, 40, 200: the fifth insertion is 32, the first
+that a screen's script cannot hold) and then ticks, drags, swipes and deletes with a finger, checked on the drive:
+
+    SHADOW_TWIN_WORK=/var/tmp/numbers SHADOW_TWIN_BOARD=JP21 enginex-run sandbox -- python3 tools/shadow-twin/check_song_numbers.py
+    ... --cases manager,folder --numbers 40    a request of the Web Console's Stems Manager, and Stems from the Folder view
+    ... --cases waiting --numbers 16           #593: old Stems wait while Engine's Stems list is on screen, the drive goes, the unit goes off

@@ -459,6 +459,9 @@ assert.deepEqual(scMgrMaps(request(3)), {why: 'identity'});
 world([[40, 'SD', UUID.sd, [1, 2, 3, 4]]]);
 assert.equal(scStemRowId(UUID.usb, 3, file(3)), null);
 assert.deepEqual(scMgrMaps(request(3)), {why: 'identity'});
+// a library with gaps: nothing near the song and nothing of its first three, a song further on speaks for it
+world([[40, 'USB', UUID.usb, [1, 14, 4001]]]);
+assert.equal(scStemRowId(UUID.usb, 4001, file(4001)).uid, exact(40, 4001));
 world([[40, 'USB', UUID.usb, [1]]]);
 assert.equal(scStemRowId(UUID.usb, 1, file(1)), null);
 world([[40, 'USB', UUID.usb, [1, 2, 3, 4]]]);
