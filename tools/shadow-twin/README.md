@@ -243,3 +243,15 @@ SHADOW_TWIN_WORK=/var/tmp/<fresh> SHADOW_TWIN_NO_DRAW=1 enginex-run sandbox -- p
 The `browse` case also judges what a unit shows once the other one has gone while its drive was browsed: the Source screen opens by itself; BACK, BACK has to leave the knob where it turns something (the official software can leave it in the empty list of the gone drive, `docs/OFFICIAL-BUGS.md`). Whether that list is left "updating" depends on the moment the other unit goes, so a passing run does not say the stuck list was there: the row prints it (`list updating=1, knob places=1` is the repair at work).
 
 `--linked-off`: Show Linked Player off on both. `--only 'one|number|service|setting|power|browse|cable'` picks scenarios. The single unit's side of the same question, every control of the panel across restarts, is `tools/az01-packer/restart-keys-probe.qml` (see the README there).
+
+## Long-run bench
+
+The long-run helpers keep the soak outside `enginex-run` because a 24-hour job must not hold the host-exclusive lock. They pin the two-player run to two cores, lower its priority, and record resource samples once a minute.
+
+```sh
+tools/shadow-twin/long2.sh <name> <ref> <minutes> <seed>
+tools/shadow-twin/long1.sh <name> <board> <minutes> <seed>
+python3 tools/shadow-twin/growth.py /root/build/v6p0/runs/long-<name>.tsv
+```
+
+`growth.py` reports the first value at or after ten minutes, the least-squares slope per hour, the spread of interval slopes, and the 24-hour projection. A missing post-ten-minute sample is reported as `n/a`.

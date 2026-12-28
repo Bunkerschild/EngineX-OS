@@ -401,14 +401,15 @@ snd_pcm_sframes_t snd_pcm_readi(snd_pcm_t *pcm, void *buf, snd_pcm_uframes_t fra
 
 /* SBX_PCM=<file>: everything the outputs play is appended to it as it is written (interleaved S32_LE, all channels).
  * <file>.t gets one record per block, three 64-bit numbers: the block's first frame, its length, and the CLOCK_MONOTONIC ns at
- * which its last frame has left the card. Two units on one host have that clock in common: check_link_phase.py. */
+ * which its last frame has left the card. Two units on one host have that clock in common: check_link_phase.py. O_LARGEFILE: without it a 32-bit
+ * Engine's recording ends at 2 GB, which is 25 minutes of eight channels. */
 static void record_time(snd_pcm_uframes_t frames) {
     static int fd = -2;
     static uint64_t first;
     if (fd == -2) {
         const char *path = getenv("SBX_PCM");
         char name[512];
-        fd = path && *path && snprintf(name, sizeof name, "%s.t", path) < (int)sizeof name ? open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
+        fd = path && *path && snprintf(name, sizeof name, "%s.t", path) < (int)sizeof name ? open(name, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_LARGEFILE, 0644) : -1;
     }
     const uint64_t rec[3] = {first, frames, stream_next_ns[0]};
     if (fd >= 0) (void)!write(fd, rec, sizeof rec);
@@ -420,7 +421,7 @@ static void record_pcm(snd_pcm_t *pcm, const void *buf, snd_pcm_uframes_t frames
     static snd_pcm_sframes_t (*to_bytes)(snd_pcm_t *, snd_pcm_sframes_t);
     if (fd == -2) {
         const char *path = getenv("SBX_PCM");
-        fd = path && *path ? open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
+        fd = path && *path ? open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_LARGEFILE, 0644) : -1;
         to_bytes = dlsym(RTLD_NEXT, "snd_pcm_frames_to_bytes");
     }
     if (fd >= 0 && to_bytes) (void)!write(fd, buf, (size_t)to_bytes(pcm, (snd_pcm_sframes_t)frames));
