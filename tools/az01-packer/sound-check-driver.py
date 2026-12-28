@@ -25,7 +25,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _head = open(os.path.join(HERE, "stem-fx-driver.py")).read()  # the probe, the sound card's recording, PASS and FAIL
-SC_CASES = ("probe", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
+SC_CASES = ("probe", "layers", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
 _mine = [x for x in sys.argv[1:] if x in SC_CASES]
 sys.argv[1:] = [x for x in sys.argv[1:] if x not in SC_CASES]
 exec(compile(_head[:_head.index("if not until(lambda: seen[0], bool, 150, 1):")], "stem-fx-driver.py", "exec"), globals())
@@ -2298,10 +2298,19 @@ def case_players():
     if src != "sinc":
         play_deck(1, False)
         return
-    # Line levels and the PHONO curve, on layer A
-    load_song("sc-phono")
-    go_to(5)
-    play_deck(1)
+    case_layers()
+
+
+def case_layers():
+    """Drive both layers so silence on B cannot pass or fail a relative level test."""
+    if B not in PLAYERS:
+        return
+    rate = SR
+    setting("phonoA=line&phonoB=line", 2.5)
+    for d in (1, 2):
+        load_song("sc-phono", d)
+        go_to(5, d)
+        play_deck(d)
     time.sleep(1.0)
 
     def amps():
@@ -2312,6 +2321,9 @@ def case_players():
             z = np.frombuffer(fh.read(rate * 4 * a.channels), dtype="<i4").reshape(-1, a.channels) / 2147483648.0
         return [amp(z[:, 0], hz, rate) for hz in (100, 1000, 10000)], [amp(z[:, 2], hz, rate) for hz in (100, 1000, 10000)]
     base, baseB = amps()
+    raw("Line amplitudes, layers A and B at 100/1000/10000 Hz", [base, baseB])
+    if min(base + baseB) < 0.001:
+        raise RuntimeError("missing Line reference on A or B")
     table = {}
     for mode in ("1.228v", "0.316v", "2mv", "5mv", "10mv", "20mv", "line"):
         setting("phonoA=%s" % mode, 2.5)
@@ -2331,6 +2343,7 @@ def case_players():
     judge("Layer B stays at Line while layer A has another level", all(max(abs(v) for v in t[1]) < 0.05 for t in table.values()), "worst %.2f dB" % max(max(abs(v) for v in t[1]) for t in table.values()), "0 dB")
     setting("phonoA=line", 2.0)
     play_deck(1, False)
+    play_deck(2, False)
 
 
 # ---- main ----
@@ -2353,7 +2366,7 @@ def run_cases():
     if os.environ.get("SC_HOLD"):
         held()
     else:
-        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob")])
+        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "layers", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob")])
     check(os.path.exists(a.root + "/proc/%d" % a.engine), "Engine is still running")
     sys.exit(1 if failures else 0)
 
