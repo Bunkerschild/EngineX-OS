@@ -231,3 +231,13 @@ SHADOW_TWIN_WORK=/var/tmp/<fresh> SHADOW_TWIN_BOARD=JC11 SHADOW_TWIN_CARD=card0 
 ```
 
 `SHADOW_TWIN_PANEL`: 270 on the players and PRIME GO, 90 on PRIME 4 and PRIME 4 G2; SYSTEM ONE takes 180 and `SHADOW_TWIN_HEADLESS=800x1280`.
+
+## 9. After a restart, does every button still reach the deck on the screen? (`check_restart_keys.py`)
+
+Two linked players, each with a drive of its own and the stand-in for its control surface. Both start as player 1 with Deck Role on Auto, as units nobody set; one gets number 2 while it runs; one restarts (by its service, after a changed setting, after a power cut, and while the other browses its drive) as the other plays; the cable is out for ten seconds. After each, on both units: BACK and the knob alone, then PLAY, CUE, SYNC, the platter's touch, the pad mode, a hot cue pad, LAYER, LOAD with the knob, Shift + Eject and BACK in the library. Every press has to reach the deck that the screen shows, the deck has to move where it plays, and the PLAY light has to belong to it.
+
+```sh
+SHADOW_TWIN_WORK=/var/tmp/<fresh> SHADOW_TWIN_NO_DRAW=1 enginex-run sandbox -- python3 -I tools/shadow-twin/check_restart_keys.py
+```
+
+`--linked-off`: Show Linked Player off on both. `--only 'one|number|service|setting|power|browse|cable'` picks scenarios. The single unit's side of the same question, every control of the panel across restarts, is `tools/az01-packer/restart-keys-probe.qml` (see the README there).

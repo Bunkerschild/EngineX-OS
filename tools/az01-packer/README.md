@@ -77,3 +77,16 @@ python3 tools/az01-packer/az01_packer.py repack \
 ```bash
 python3 -m unittest discover -s tools/az01-packer -v 2>&1 | cut -c1-200 | head -40
 ```
+
+## Every button of a panel, start after start (`restart-keys-probe.qml`)
+
+`fx-led-sandbox.sh` with `FXLED_STARTS` keeps one unit alive through several starts of Engine, made as on a deck: `engine-ui-guard pre`, `launch` and `stop` with `watch` beside it (`unit-life.sh.inc`), a restart by the service, one after a changed setting (Engine quits by itself) or a power cut. `restart-keys-probe.qml` takes the list of controls from the board's own button file (`restart_keys_panel.py`), presses each, and writes down what changed on all four decks, where the knob and BACK lead, and whether BACK leaves what a press opened; the panel trace has the lights. `restart_keys_report.py` compares the starts of one unit.
+
+```sh
+FXLED_BOARD=JP07 FXLED_STARTS='first:quick,lib,role=off setting:quick,role=13 restart:quick,role=13 kill:quick,role=13' \
+    FXLED_PACKS=<build_packs output> FXLED_SUITE=<armhf enginex-suite> FXLED_SECONDS=900 \
+    enginex-run sandbox -- bash tools/az01-packer/fx-led-sandbox.sh <new-dir> tools/az01-packer/restart-keys-probe.qml
+python3 tools/az01-packer/restart_keys_report.py <new-dir>/run
+```
+
+A start is `first|restart|setting|kill:<plan>`. In the plan: `quick` presses each button once; `held`, `twice`, `shift` add those; `lib` repeats the browse controls with the library open; `layer` presses each again after LAYER; `only=<regex>` picks controls; `role=<off|auto|13|24|12|34|1|2|3|4>` is Show Linked Player and Deck Role for this start; `number=<n>` gives the unit that player number. JP14 needs `FXLED_ENGINE_ARGS=-skipFirmwareUpdate`. The report's `--against <arm>` lists the controls that do less in any start than in the first start of that arm (a player without the linked layout), `--dead` those that did nothing, `--lights` every blink caught differently.
