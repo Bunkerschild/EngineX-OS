@@ -41,6 +41,7 @@ BOARDS = {  # image in the lab, 64-bit, audio outputs of its card
     "JC11": ("fw-5.4.0/PRIME4-5.4.0-Update.img", False, 8),
     "JP11": ("fw-5.4.0/SC5000-5.4.0-Update.img", False, 8),
     "JP21": ("fw-5.4.0/SCLIVE4-5.4.0-Update.img", False, 8),
+    "NH08": ("fw-5.4.0/MIXSTREAMPRO-5.4.0-Update.img", False, 4),  # its Engine writes four channels
     "JP24": ("fw-5.4.0-gen2/PRIME4G2-5.4.0-Update.img", True, 8),
     "RMZ2": ("fw-5.4.0-gen2/SYSTEMONE-5.4.0-Update.img", True, 8),
 }

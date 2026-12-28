@@ -7044,6 +7044,9 @@ SERVICES_MAIN = """
 	property bool scStemsEqMode: false
 	// #463: the 1 EQ / 1 ST channel mode badges in the status bar, off unless eq_mode_badges=1.
 	property bool scEqModeBadges: false
+	// #601: the on-screen Playlist Bank buttons A B C of the library (playlist_buttons=1); PRIME 4 G2 and SYSTEM ONE have real ones.
+	property bool scPlaylistButtons: false
+	readonly property bool scHasBankKeys: ["JP24", "RMZ2"].indexOf(scBoard) >= 0
 	property bool scShowStemsSource: true // #594: what made a track's Stems, beside the Stems icon in the lists (Web Console; StemsIcon.qml)
 	property bool scInstantStems: false
 	// #383: opt-in Parameter arrows in Hot Cue mode trigger the active stem override.
@@ -9274,6 +9277,7 @@ SERVICES_MAIN = """
 			}
 			else if (key === "stemsEqMode") scStemsEqMode = on
 			else if (key === "eqModeBadges") scEqModeBadges = on
+			else if (key === "playlistButtons") scPlaylistButtons = on
 			else if (key === "instantStems") scInstantStems = on
 			else if (key === "fxOffOnLoad") scFxOffOnLoad = on
 			else if (key === "hotCueParameterStems") scHotCueParameterStems = on
@@ -9986,6 +9990,8 @@ SERVICES_MAIN = """
 			else if (v.show_stems_source !== undefined) scShowStemsSource = v.show_stems_source !== "0" && v.show_stems_source !== 0 && v.show_stems_source !== false
 			if (v.eqModeBadges !== undefined) scEqModeBadges = !!v.eqModeBadges
 			else if (v.eq_mode_badges !== undefined) scEqModeBadges = v.eq_mode_badges === "1" || v.eq_mode_badges === 1 || v.eq_mode_badges === true
+			if (v.playlistButtons !== undefined) scPlaylistButtons = !!v.playlistButtons
+			else if (v.playlist_buttons !== undefined) scPlaylistButtons = v.playlist_buttons === "1" || v.playlist_buttons === 1 || v.playlist_buttons === true
 			if (v.stemsEqMode !== undefined) scStemsEqMode = !!v.stemsEqMode
 			else if (v.stems_eq_mode !== undefined) scStemsEqMode = v.stems_eq_mode === "1" || v.stems_eq_mode === 1 || v.stems_eq_mode === true
 			if (v.fxOffOnLoad !== undefined) scFxOffOnLoad = !!v.fxOffOnLoad
@@ -10143,6 +10149,7 @@ SERVICES_MAIN = """
 		scTapWaveformToPreview = false
 		root.scSoundSwitchQuickAccess = false
 		root.scEqModeBadges = false
+		root.scPlaylistButtons = false
 		root.scShowStemsSource = true // only an explicit show_stems_source=0 hides it
 		root.scRbLibraryView = "folders"
 		root.scReadOnlyMedia = "normal"
@@ -10231,6 +10238,7 @@ SERVICES_MAIN = """
 			else if (key === "stems_eq_mode") root.scStemsEqMode = val === "1"
 			else if (key === "show_stems_source") root.scShowStemsSource = val !== "0" && val.toLowerCase() !== "false" // as Go reads it
 			else if (key === "eq_mode_badges") root.scEqModeBadges = val === "1" || val.toLowerCase() === "true" // as Go reads it
+			else if (key === "playlist_buttons") root.scPlaylistButtons = val === "1" || val.toLowerCase() === "true"
 			else if (key === "fx_off_on_load") root.scFxOffOnLoad = val === "1" || val === "true"
 			else if (key === "hot_cue_parameter_stems") root.scHotCueParameterStems = val === "1" || val === "true"
 			else if (key === "stems_fx") root.scStemsFx = val === "1"
@@ -14726,6 +14734,20 @@ DUAL_COLUMN_ENTRY = switch_entry("Dual-Column Browser", "scDualColumn", "browser
 TRACKLIST_WAVEFORM_ENTRY = switch_entry("Tracklist Waveform", "scTracklistWaveform", "tracklistWaveform")
 TAP_WAVEFORM_PREVIEW_ENTRY = switch_entry("Tap waveform to preview", "scTapWaveformToPreview", "tapWaveformToPreview")
 
+# #601: hidden where the unit has the buttons themselves (PRIME 4 G2, SYSTEM ONE).
+PLAYLIST_BUTTONS_ENTRY = switch_entry("Playlist Buttons (A B C)", "scPlaylistButtons", "playlistButtons", '\t\t\tvisible: !root.scHasBankKeys\n') + """
+		Text {
+			Layout.fillWidth: true
+			Layout.preferredHeight: implicitHeight
+			visible: !root.scHasBankKeys
+			leftPadding: 24; rightPadding: 24
+			wrapMode: Text.WordWrap
+			color: "#9a9a9a"
+			font.pixelSize: 16
+			text: "Playlist Bank at the top of the library: tap opens, hold saves, SHIFT + tap clears"
+		},
+"""
+
 RB_LIBRARY_VIEW_ENTRY = """
 			EntryBase.ListEntry {
 				id: scRbLibraryViewEntry
@@ -14815,7 +14837,7 @@ APFS_SHADOW_ENTRY = switch_entry("APFS drives (read-only, experimental)", "scApf
     1,
 )
 
-LIBRARY_ENTRIES = switch_entry("OmniSource (Drives in Streaming)", "scOmniSource", "omniSource") + TRACKLIST_WAVEFORM_ENTRY + TAP_WAVEFORM_PREVIEW_ENTRY + RB_LIBRARY_VIEW_ENTRY + READ_ONLY_MEDIA_ENTRY + APFS_SHADOW_ENTRY + ANALYZER_ENTRY + ANALYZE_PLAYLIST_ENTRY
+LIBRARY_ENTRIES = switch_entry("OmniSource (Drives in Streaming)", "scOmniSource", "omniSource") + TRACKLIST_WAVEFORM_ENTRY + TAP_WAVEFORM_PREVIEW_ENTRY + PLAYLIST_BUTTONS_ENTRY + RB_LIBRARY_VIEW_ENTRY + READ_ONLY_MEDIA_ENTRY + APFS_SHADOW_ENTRY + ANALYZER_ENTRY + ANALYZE_PLAYLIST_ENTRY
 
 CUE_COUNTDOWN_ENTRY = switch_entry("Cue Countdown", "scCueCountdown", "cueCountdown")
 
@@ -20141,6 +20163,158 @@ SOUNDSWITCH_BUTTON = """            Compounds.StatusBarButton {
             }
 """
 
+# #601: the Playlist Bank buttons A B C of PRIME 4 G2 and SYSTEM ONE, on the screen for the other models, behind the Library and search
+# buttons of the library's bar. They only press the official ones (PlaylistBank.qml is what the hardware buttons do): nothing here
+# remembers or finds a list. Measured in the real 5.4.0 Engine: Loaded{A,B,C} is the hardware light and says "something is saved"; which
+# button's list is on the screen is the official bank tag of the list that is shown (as ListName.qml reads it), which tells nobody when it
+# changes, so it is read again when the official software says that a list, the view or a bank changed. Off: the Loader makes nothing.
+PLAYLIST_BUTTONS = """            Loader {
+                id: scBankLoader
+                objectName: "EngineX_PlaylistButtons"
+                active: typeof root !== "undefined" && !!root && !!root.scPlaylistButtons && !root.scHasBankKeys && !!Planck.librarianController.playlistBankController
+                visible: active
+                // three thumb-wide buttons; a bar with many buttons of its own takes some of their width before anything leaves the screen
+                Layout.fillWidth: true
+                Layout.preferredWidth: 170
+                Layout.maximumWidth: 170
+                Layout.minimumWidth: 122
+                Layout.preferredHeight: statusBar.height
+                sourceComponent: Row {
+                    id: scBankRow
+                    readonly property var scController: Planck.librarianController.playlistBankController
+                    readonly property var scViewProp: Planck.getProperty("/Client/Librarian/Collections")
+                    readonly property string scView: scViewProp && scViewProp.translator ? scViewProp.translator.string : ""
+                    property int scOpen: 0       // 1 to 3: the button whose list is on the screen
+                    property int scAsked: 0      // the button that was just told to save
+                    signal scSaved(int bank)
+                    function scOpenBank(view) {
+                        const l = Planck.librarianController
+                        const c = view === CollectionNameCraylist ? l.craylistController
+                            : view === CollectionNamePreparelist ? l.preparelistController
+                            : view === CollectionNameHistory ? l.historylistsController : null
+                        return c ? c.lastSelectedBankTag || 0 : 0
+                    }
+                    function scRead() { scBankRow.scOpen = scBankRow.scOpenBank(scBankRow.scView) }
+                    function scLater() { Qt.callLater(scBankRow.scRead) }
+                    // The official software says that a bank changed: after a button was told to save, that is the moment it is saved. A save that
+                    // it refuses changes nothing and it says so with a message of its own.
+                    function scBankMoved() {
+                        scBankRow.scRead()
+                        if (scBankRow.scAsked) scBankRow.scSaved(scBankRow.scAsked)
+                        scBankRow.scAsked = 0
+                    }
+                    // A tap opens, holding saves. With SHIFT held, a tap saves to an empty button and clears a full one.
+                    function scGesture(saved, shift, held) {
+                        if (shift) return saved ? "Remove" : "Store"
+                        return held ? "Store" : "Recall"
+                    }
+                    // Passed on while a recall runs, too, as the hardware buttons do (PlaylistBank.qml never asks). Measured in the real Engine: the
+                    // recall of an empty Prepare list from another drive leaves playlistBankRecallInProgress on until the next recall, so a
+                    // button that waited for it would be dead from then on.
+                    function scBankDo(bank, saved, shift, held) {
+                        const what = scBankRow.scGesture(saved, shift, held)
+                        const p = Planck.getProperty("/Client/Librarian/PlaylistBank/" + what + "ABC"[bank - 1])
+                        if (!p || !p.translator) return
+                        scBankRow.scAsked = what === "Store" ? bank : 0
+                        p.translator.trigger()
+                    }
+                    onScViewChanged: { scBankRow.scAsked = 0; scBankRow.scLater() }
+                    Component.onCompleted: scBankRow.scRead()
+                    Connections {
+                        target: scBankRow.scController
+                        ignoreUnknownSignals: true
+                        function onBankChanged() { Qt.callLater(scBankRow.scBankMoved) }
+                        function onPlaylistBankRecallInProgressChanged() { scBankRow.scLater() }
+                        function onUnsupportedPlaylistStored() { scBankRow.scAsked = 0 }
+                        function onRejectedPlaylistBankAssignment() { scBankRow.scAsked = 0 }
+                    }
+                    Connections {
+                        target: Planck.librarianController.craylistController
+                        ignoreUnknownSignals: true
+                        function onSelectedPathChanged() { scBankRow.scLater() }
+                        function onLastSelectedIndexChanged() { scBankRow.scLater() }
+                    }
+                    Connections {
+                        target: Planck.librarianController.historylistsController
+                        ignoreUnknownSignals: true
+                        function onSelectedPathChanged() { scBankRow.scLater() }
+                        function onLastSelectedIndexChanged() { scBankRow.scLater() }
+                    }
+                    Connections {
+                        target: Planck.librarianController.currentCollectionController
+                        ignoreUnknownSignals: true
+                        function onTrackCollectionComplete() { scBankRow.scLater() }
+                    }
+                    Connections {
+                        target: Planck.librarianController.devicesController
+                        ignoreUnknownSignals: true
+                        function onCurrentDeviceChanged() { scBankRow.scLater() }
+                        function onDeviceRemoved() { scBankRow.scLater() }
+                    }
+                    Repeater {
+                        model: 3
+                        Item {
+                            id: scBank
+                            objectName: "EngineX_PlaylistButton" + "ABC"[index]
+                            readonly property int bank: index + 1
+                            readonly property var loadedProp: Planck.getProperty("/Client/Librarian/PlaylistBank/Loaded" + "ABC"[index])
+                            readonly property bool saved: !!(loadedProp && loadedProp.translator && loadedProp.translator.state)
+                            readonly property bool open: saved && scBankRow.scOpen === bank
+                            property bool shift: false
+                            property bool held: false
+                            width: Math.floor((scBankLoader.width - 2) / 3)
+                            height: statusBar.height
+                            Rectangle {
+                                anchors { fill: parent; topMargin: 8; bottomMargin: 8; leftMargin: 2; rightMargin: 2 }
+                                radius: 8
+                                color: Style.base01Color
+                                visible: scTouch.pressed && scTouch.containsMouse
+                            }
+                            Rectangle {
+                                id: scFlash
+                                objectName: "EngineX_PlaylistButtonFlash"
+                                anchors { fill: parent; topMargin: 8; bottomMargin: 8; leftMargin: 2; rightMargin: 2 }
+                                radius: 8
+                                color: Style.active01Color
+                                opacity: 0
+                                NumberAnimation on opacity { id: scFlashFade; running: false; from: 0.85; to: 0; duration: 900; easing.type: Easing.InQuad }
+                            }
+                            // Engine's own letters of a bank, one and a half times their size in a list's header
+                            Elements.BankTag {
+                                anchors.centerIn: parent
+                                index: scBank.bank
+                                scale: 1.5
+                                colour: scBank.open ? Style.active01Color : scBank.saved ? Style.icon02Color : Style.disabled01Color
+                            }
+                            Rectangle {
+                                objectName: "EngineX_PlaylistButtonOpen"
+                                anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 12 }
+                                width: 33
+                                height: 4
+                                radius: 2
+                                color: Style.active01Color
+                                visible: scBank.open
+                            }
+                            Connections {
+                                target: scBankRow
+                                function onScSaved(bank) { if (bank === scBank.bank) scFlashFade.restart() }
+                            }
+                            MouseArea {
+                                id: scTouch
+                                anchors.fill: parent
+                                pressAndHoldInterval: 500 // Engine's hold on the hardware button (ComboActionOutput)
+                                onPressed: { scBank.shift = !!root.scShiftHeld; scBank.held = false }
+                                onPressAndHold: if (containsMouse) { scBank.held = true; scBankRow.scBankDo(scBank.bank, scBank.saved, scBank.shift, true) }
+                                onClicked: if (!scBank.held) scBankRow.scBankDo(scBank.bank, scBank.saved, scBank.shift, false)
+                            }
+                        }
+                    }
+                    Elements.DividerBar {}
+                }
+            }
+"""
+
+
 EQ_BADGES = """            Grid {
                 objectName: "EngineX_ChannelModes"
                 // #463: off by default; Settings -> Show EQ/Stems Mode Badges (eq_mode_badges=1) shows them, live.
@@ -22095,7 +22269,10 @@ def edits(dev: bool):
             ("            ChannelSoftTakeOverIndicator {\n                stemsView: PlanckGUI.views.stems || null",
              EQ_BADGES + "            ChannelSoftTakeOverIndicator {\n                stemsView: PlanckGUI.views.stems || null"),
             ("            BluetoothIndicator {\n                dividerVisible: statusBar.dividersVisible\n            }\n            WifiIndicator {",
-             "            BluetoothIndicator {\n                dividerVisible: statusBar.dividersVisible\n            }\n" + SOUNDSWITCH_BUTTON + "            WifiIndicator {")],
+             "            BluetoothIndicator {\n                dividerVisible: statusBar.dividersVisible\n            }\n" + SOUNDSWITCH_BUTTON + "            WifiIndicator {"),
+            ("            Elements.DividerBar {}\n            Item {\n                height: statusBar.height\n",
+             "            Elements.DividerBar {}\n" + PLAYLIST_BUTTONS + "            Item {\n                height: statusBar.height\n"),
+            ("            ListName {}\n", "            ListName { clip: scBankLoader.active }\n")],
         v + "StatusBar/SideScreenStatusBar.qml": [
             ("            ChannelSoftTakeOverIndicator {\n                stemsView: PlanckGUI.views.stemsLeft || null",
              EQ_BADGES + "            ChannelSoftTakeOverIndicator {\n                stemsView: PlanckGUI.views.stemsLeft || null")],
