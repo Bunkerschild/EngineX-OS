@@ -226,7 +226,7 @@ TIDAL、网易云音乐、Spotify、Deezer、SoundCloud、Beatport 与 Apple Mus
 **音乐来源**
 
 - TIDAL、网易云音乐、Spotify、Deezer、SoundCloud、Beatport、Apple Music
-- 原厂的 SoundCloud、Apple Music 与 Amazon Music 仍可使用
+- 原厂自带的流媒体仍可使用：全部机型有 SoundCloud，二代机型还有 Apple Music 与 Amazon Music
 - WebDAV、NAS、OneDrive、Google Drive
 - 离线曲库：放过的曲目断网也能放
 - 音质可选 FLAC 或 320 kbps
