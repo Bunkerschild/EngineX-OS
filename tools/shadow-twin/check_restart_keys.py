@@ -62,7 +62,9 @@ STATE_JS = r"""(() => {
         view: d.map(n => String(t("/Engine/Deck" + n + "/Pads/View").string || "")),
         loop: d.map(n => !!t("/Engine/Deck" + n + "/Track/LoopEnableState").state),
         uri: d.map(n => String(t("/Engine/Deck" + n + "/Track/TrackUri").string || "").slice(-14)),
-        focus: String(t("/Qml/ControlFocus/FocusArea").string || ""), library: !!t("/GUI/ShowBrowseView").state })
+        focus: String(t("/Qml/ControlFocus/FocusArea").string || ""), library: !!t("/GUI/ShowBrowseView").state,
+        collection: String(t("/Client/Librarian/Collections").string || ""),
+        rows: (m => m ? m.rowCount() : -1)(Planck.librarianController.currentCollectionController.collectionModel) })
 })()"""
 
 
@@ -318,6 +320,60 @@ def panel_alive(s, what):
     time.sleep(0.5)
 
 
+def browse_and_lose(s, other):
+    """s browses the drive that sits in the other unit, and that unit goes while the list is being read and the knob stands in it: the other one
+    is stopped in its tracks, its drive is chosen (nobody answers, so the list stays "updating"), the knob is put into the list, then the other
+    one ends. On a unit all this depends on the moment the other one goes."""
+    clo.select_source(s, ids.VOLS[s], 1, "")
+    time.sleep(1.5)
+    row = next(x["i"] for x in clo.list_sources(s) if ids.VOLS[other] in json.dumps(x))
+    sh(other, KILL.format(sig="STOP"))
+    twin.ev(s, "const b = Planck.librarianController.browserSourceControllerPtr(); b.select(b.connectedSourceModel().index(%d, 0)); "
+               "root.rtTr('/GUI/ShowBrowseView').state = true; 'sel'" % row, name="sel")
+    time.sleep(0.4)
+    twin.ev(s, "root.rtTr('/Qml/ControlFocus/FocusArea').string = 'Tracklist'; 'f'", name="focus")
+    time.sleep(0.4)
+    print(f"     {s} browses {other}'s silent drive: focus {state(s)['focus']}, {knob.goes(s)}", flush=True)
+    sh(other, KILL.format(sig="KILL"))
+    clo.wait_for(lambda: knob.goes(s)["window"], timeout=30, interval=1.0, label=f"{s} opens Source by itself")
+    time.sleep(2)
+
+
+def gone_drive(s, what):
+    """The Source screen opened by itself. BACK, BACK: at every step the knob and BACK lead somewhere, and in the library the knob stands where
+    it turns something. The official software puts it on the sidebar when the list of the gone drive is empty."""
+    bad, seen = [], []
+
+    def step(name):
+        goes, st = knob.goes(s), state(s)
+        seen.append(f"{name}->{st['focus'] or ('window' if goes['window'] else 'decks')}")
+        if any(goes[k] in ("", "-") for k in ("press", "back", "turn")):
+            bad.append(f"{name}: the knob or BACK lead nowhere: {goes}")
+        return st
+
+    step("source")
+    press(s, NOTE["back"])
+    time.sleep(1.5)
+    step("BACK")
+    press(s, NOTE["back"])
+    time.sleep(3)
+    st = step("BACK")
+    if not st["library"]:
+        bad.append("the library did not open")
+    elif st["focus"] == "Tracklist" and st["rows"] == 0:
+        bad.append(f"the knob stands in the empty list of the gone drive ({st['collection']})")
+    was = st["collection"]
+    knob.panel(s, "/cc?ch=0&cc=6&val=1")
+    time.sleep(1.0)
+    now = state(s)["collection"]
+    if now == was:
+        bad.append(f"the knob turns nothing ({was}, focus {st['focus']})")
+    line = f"{what:34} {s}: {' '.join(seen)} turn {was}->{now}"
+    ROWS.append(line + ("" if not bad else " | FAIL: " + "; ".join(bad)))
+    print(("ok   " if not bad else "FAIL ") + ROWS[-1], flush=True)
+    FAILS.extend(f"{what} {s}: {b}" for b in bad)
+
+
 def both_units(what):
     for s in twin.SIDES:
         try:
@@ -480,15 +536,9 @@ def main():
             numbers(f"B restarted ({how})")
             both_units(f"3 B restarted ({how}), A played")
         if want("browse"):
-            # A browses the drive that sits in B, and B restarts under it: what the owner's "it works at first" could be.
-            clo.select_source("A", ids.VOLS["B"], 1, "")
-            time.sleep(1.5)
-            for _ in range(3):
-                if state("A")["focus"] == "Tracklist":
-                    break
-                press("A", NOTE["push"])
-                time.sleep(1.2)
-            print(f"     A browses B's drive: focus {state('A')['focus']}, {knob.goes('A')}", flush=True)
+            # A browses the drive that sits in B, and B restarts under it.
+            browse_and_lose("A", "B")
+            gone_drive("A", "5 B went while A browsed it")
             restart("B", "service", src)
             time.sleep(6)
             numbers("B restarted while A browsed its drive")

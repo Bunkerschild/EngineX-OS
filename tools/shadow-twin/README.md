@@ -240,4 +240,6 @@ Two linked players, each with a drive of its own and the stand-in for its contro
 SHADOW_TWIN_WORK=/var/tmp/<fresh> SHADOW_TWIN_NO_DRAW=1 enginex-run sandbox -- python3 -I tools/shadow-twin/check_restart_keys.py
 ```
 
+The `browse` case also judges what the unit shows once the other one has gone while its drive was browsed: the other unit is stopped first, the list is fetched again, then it ends, so the list is left "updating" every time (otherwise that is a matter of the moment). The Source screen opens by itself; BACK, BACK has to leave the knob on the sidebar, where it turns (the official software leaves it in the empty list, `docs/OFFICIAL-BUGS.md`).
+
 `--linked-off`: Show Linked Player off on both. `--only 'one|number|service|setting|power|browse|cable'` picks scenarios. The single unit's side of the same question, every control of the panel across restarts, is `tools/az01-packer/restart-keys-probe.qml` (see the README there).
