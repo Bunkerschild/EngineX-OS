@@ -25,7 +25,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _head = open(os.path.join(HERE, "stem-fx-driver.py")).read()  # the probe, the sound card's recording, PASS and FAIL
-SC_CASES = ("probe", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
+SC_CASES = ("probe", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
 _mine = [x for x in sys.argv[1:] if x in SC_CASES]
 sys.argv[1:] = [x for x in sys.argv[1:] if x not in SC_CASES]
 exec(compile(_head[:_head.index("if not until(lambda: seen[0], bool, 150, 1):")], "stem-fx-driver.py", "exec"), globals())
@@ -136,6 +136,7 @@ SONGS = {
     "sc-hot": (91, lambda s: np.clip(3.0 * music(s, 2), -1, 1)),
     "sc-loud": (92, lambda s: 0.6 * music(s, 3)),
     "sc-quiet": (93, lambda s: 0.6 * 10 ** (-10 / 20) * music(s, 3)),
+    "sc-0db": (124, lambda s: tones(((1000, 1.0),), s)),
     "sc-1k": (94, lambda s: tones(((1000, 0.25),), s)),
     "sc-10k": (95, lambda s: tones(((10000, 0.25),), s)),
 }
@@ -893,6 +894,50 @@ def lifts(off, on, window=1.0):
         a_, b_ = rms(u[i:i + n]), rms(v[i:i + n])
         out.append((round(dbv(b_ / a_), 2) if a_ > 1e-6 else None, round(dbv(a_), 1)))
     return out
+
+
+def case_peaks():
+    """Measure the sound card against the same stretch of the actual 24-bit input, with no gain features."""
+    if SR != 44100:
+        raise RuntimeError("need the source rate for sample alignment")
+    names = ["Channel1/Equalizer/Eq" + band for band in ("High", "Mid", "Low")]
+    for path in names:
+        if has("/Engine/Mixer/" + path):
+            mixer(path, 0.5)
+    names += ["Channel1/Trim/Knob", "Channel1/Volume/Level", "Master/Volume/Level", "Output/Volume/Level"]
+    config = a.root + "/data/enginex/"
+    raw("peak settings", {"stock": STOCK, "mixer": {p: mixer(p) for p in names if has("/Engine/Mixer/" + p)},
+                          "settings": open(config + "ui/settings.conf").read().splitlines(),
+                          "disabled": open(config + "hook-disable.conf").read().splitlines() if STOCK else []})
+
+    def levels(x):
+        pk, avg = dbv(peak(x)), dbv(rms(x))
+        return dict(peak=pk, rms=avg, crest=pk - avg)
+
+    for song in ("sc-0db", "sc-master", "sc-master-10"):
+        load_song(song)
+        length = 3 if song == "sc-0db" else 14
+        x = play_from(19, length + 1)[:, :2]
+        with wave.open(MUSIC + "/" + song + ".wav", "rb") as w:
+            assert (w.getframerate(), w.getsampwidth(), w.getnchannels()) == (SR, 3, 2)
+            w.setpos(19 * SR)
+            u = np.frombuffer(w.readframes((length + 1) * SR), np.uint8).reshape(-1, 2, 3).astype(np.int32)
+            y = (u[:, :, 0] << 8) | (u[:, :, 1] << 16) | (u[:, :, 2] << 24)
+        # The sine is periodic. Use its onset, then skip a second as for both music files.
+        shift = int(np.argmax(np.abs(x[:, 0].astype(float)) > 1e5)) if song == "sc-0db" else align(y, x, skip=1)
+        if shift is None or shift < -SR or len(x) < len(y) + shift:
+            raise RuntimeError("missing matching audio for " + song)
+        for start, seconds in ([(20, 3)] if song == "sc-0db" else [(20, 6), (30, 4)]):
+            i, n = (start - 19) * SR, seconds * SR
+            ref, out = y[i:i + n], x[i + shift:i + shift + n]
+            file_levels, main = [levels(v.astype(float) / 2**31) for v in (ref, out)]
+            corr = float(np.corrcoef(ref[:, 0], out[:, 0])[0, 1])
+            raw(song, dict(start=start, frames=n, shift=shift, correlation=corr, file=file_levels, main=main))
+            np.savez(a.out + "/%s-%d.npz" % (song, start), source=ref, main=out)
+            row("%s %d-%d s" % (song, start, start + seconds),
+                "file peak/rms/crest %.3f %.3f %.3f dB, Main %.3f %.3f %.3f dB, corr %.3f" %
+                (*file_levels.values(), *main.values(), corr), "Auto-Gain off", "INFO")
+        forget()
 
 
 def case_autogain():
@@ -2164,7 +2209,7 @@ def run_cases():
     if os.environ.get("SC_HOLD"):
         held()
     else:
-        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "autogain", "speakers", "agknob")])
+        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "peaks", "autogain", "speakers", "agknob")])
     check(os.path.exists(a.root + "/proc/%d" % a.engine), "Engine is still running")
     sys.exit(1 if failures else 0)
 
