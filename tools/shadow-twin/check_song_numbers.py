@@ -11,7 +11,7 @@ its library has each of the given numbers, then does with a finger what a DJ doe
 ticks: in edit mode, four neighbouring songs ticked by finger, the list scrolled away and back, one tick taken off again, the rest dragged
 onto a playlist: the playlist holds exactly the ticked songs, the ticks show on their rows and on no other, the selection and the knob's
 place are what they were.
-stems: "Stems" swiped on three neighbouring songs, then Delete Stems and Re-analyze swiped in the Stems list, and Delete Stems on the held
+stems: "Stems" swiped on three neighbouring songs, Re-analyze swiped on one of them, Delete Stems swiped in the Stems list and on the held
 song's screen: each time exactly the Stems file named after that song's own number comes, goes or is written anew. A stand-in takes the
 songs apart, as in check_eject.py."""
 import argparse
@@ -237,28 +237,30 @@ class Numbers(buttons.Banks):
         self.say(set(got) == set(start) | {a, b_, c}, f"library {number}: the Stems files are those of the three swiped songs ({SONGS - shared} rows share a number with another)",
                  {"wanted": sorted(set(start) | {a, b_, c}), "there": sorted(got)})
 
+        # Re-analyze from the collection: from the Stems list this bench's Engine keeps the old file at every library number, also on the code
+        # before the exact numbers (the deck then says "Engine did not remove the old Stems"), so nothing could be told from it.
+        self.view()
+        assert self.swipe_button(first + 2, "Re-analyze"), "no Re-analyze on the song with its Stems"
+        self.say(self.answer("Analyze Again"), f"library {number}: Re-analyze swiped asks first")
+        again = self.made(set(got), got, {c})
+        self.say(set(again) == set(got) and again.get(c) != got.get(c) and all(again[n] == got[n] for n in again if n != c),
+                 f"library {number}: only the file of {titles[2]} is written anew", {"own": c, "before": got, "after": again})
+
         self.open_tree("Stems")
         assert self.swipe_button(self.row_of(titles[1]), "Delete Stems"), "no Delete Stems in the Stems list"
         self.say(self.answer("Delete Stems"), f"library {number}: Delete Stems swiped in the Stems list asks first")
-        now = self.made(set(got) - {b_}, got)
-        self.say(set(now) == set(got) - {b_} and all(now[n] == got[n] for n in now), f"library {number}: the file of {titles[1]} is gone and no other touched",
-                 {"wanted gone": b_, "before": sorted(got), "after": sorted(now)})
-
-        self.open_tree("Stems")
-        assert self.swipe_button(self.row_of(titles[2]), "Re-analyze", right=False), "no Re-analyze in the Stems list"
-        self.say(self.answer("Analyze Again"), f"library {number}: Re-analyze swiped in the Stems list asks first")
-        again = self.made(set(now), now, {c})
-        self.say(set(again) == set(now) and again.get(c) != now.get(c) and all(again[n] == now[n] for n in again if n != c),
-                 f"library {number}: only the file of {titles[2]} is written anew", {"own": c, "before": now, "after": again})
+        now = self.made(set(again) - {b_}, again)
+        self.say(set(now) == set(again) - {b_} and all(now[n] == again[n] for n in now), f"library {number}: the file of {titles[1]} is gone and no other touched",
+                 {"wanted gone": b_, "before": sorted(again), "after": sorted(now)})
 
         self.open_tree("Collection")
         self.scroll_to(first)
         self.tap(row(first), 4.0, grab=(0.6, 0.5), held=1300)
         self.say(self.tap("find(top, o => o.objectName === 'TrackInfo_DeleteStems' && o.visible)", 2.5) and self.answer("Delete Stems"),
                  f"library {number}: Delete Stems on the held song's screen asks first")
-        last = self.made(set(again) - {a}, again)
-        self.say(set(last) == set(again) - {a} and all(last[n] == again[n] for n in last), f"library {number}: the file of {titles[0]} is gone and no other touched",
-                 {"wanted gone": a, "before": sorted(again), "after": sorted(last)})
+        last = self.made(set(now) - {a}, now)
+        self.say(set(last) == set(now) - {a} and all(last[n] == now[n] for n in last), f"library {number}: the file of {titles[0]} is gone and no other touched",
+                 {"wanted gone": a, "before": sorted(now), "after": sorted(last)})
         self.view()
 
 
