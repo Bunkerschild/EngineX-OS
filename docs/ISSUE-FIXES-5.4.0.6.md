@@ -112,6 +112,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **The wrong song in a playlist from a drive's fifth insertion on** | `tools/ui-mod/build_packs.py` (`root.scExactId`, `Select.qml`, `TrackList.qml`) | 1483 | dfacb39eb | played in the software of the SC LIVE 4 and the SC5000 at library numbers 16, 40 (and 200); not yet on a unit |
 | **Stems, Re-analyze and Delete Stems hit a neighbouring song from a drive's fifth insertion on** | `tools/ui-mod/build_packs.py` (`scExactNumber`, `scExactAddress`, `scReParse`) | 1484 | 942a193fd | played with a finger in the software of the SC LIVE 4 and the PRIME 4 at library numbers 16 and 40, 20 of 20 each; Analyze Playlist and streamed rows by unit tests only; not yet on a unit |
 | **The Mod Track Tags 1.0.1 (#603) in the Mod list** | `docs/mods/src/track-tags`, `docs/mods/registry.json`, `tools/mods/build_official_mods.py` | 1485 | 21fe22cbf | on a unit by its author only (SC LIVE 4) |
+| **A library that was being written when its drive went is made whole at the next insertion (#336, official fault)** | `pkg/dbhealer/indexes.go`, `pkg/dbhealer/rowcopy.go`, `internal/cli/guardian.go`, `tools/edisksd-hook/edisksd_hook.c`; how Engine writes is unchanged, rekordbox sticks and the unit's internal library are not covered | 1486–1487 | 06d9b932a, 45485d6fe, b9b49420b, ea1f7ab88 | 294 cards cut at every write of one session: 26 damaged before, 2 after one insertion, no value older than before; on a unit not tried yet |
 
 ## 1b. Deferred to the next update
 
