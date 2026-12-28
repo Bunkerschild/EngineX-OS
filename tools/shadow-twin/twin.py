@@ -67,6 +67,9 @@ BATTERY = BOARD in ("JP11", "JP11S", "NH10")  # without mains power and a full b
 SCREEN64 = BOARD in ("JP24", "RMZ2") and bool(os.environ.get("SHADOW_TWIN_CARD"))
 # SHADOW_TWIN_GEN2_DRAW=1: a 32-bit second-generation model draws on the card with its own Mesa, as stem-fx-sandbox.sh has it.
 SCREEN32 = GEN2 and not ARM64 and os.environ.get("SHADOW_TWIN_GEN2_DRAW") == "1"
+# The others of the second generation draw offscreen: on the screen the unit has (SHADOW_TWIN_OFFSCREEN=<width>x<height> for another one). Without it Qt gives them
+# a square of 800 x 800: two rows less in a list, and a finger that is meant for a star lands beside it.
+OFFSCREEN = GEN2 and not (SCREEN64 or SCREEN32)
 CC = "gcc" if ARM64 else "arm-linux-gnueabihf-gcc"
 # SHADOW_TWIN_FW / SHADOW_TWIN_QRC select the Engine under test (image and qrc dir). The hook no longer knows 5.3.0.
 FW_IMG = Path(os.environ.get("SHADOW_TWIN_FW", str(LAB / BOARD_IMG)))
@@ -600,6 +603,10 @@ def start_namespace_holder(side: str, src_dir: Path) -> int:
         (sdir / "tmp/panel-rotation").write_bytes(panel.to_bytes(4, "big"))
         screen_cfg["outputs"] = [{"name": "qt_Headless", "rotation": "/tmp/panel-rotation", "primary": True, "virtualIndex": 0}]
     (sdir / "ScreenConfiguration.json").write_text(json.dumps(screen_cfg, indent=2))
+    if OFFSCREEN:
+        w, h = map(int, os.environ.get("SHADOW_TWIN_OFFSCREEN", "800x1280" if BOARD == "RMZ2" else "1280x800").split("x"))
+        (sdir / "tmp/screen.json").write_text(json.dumps({"screens": [
+            {"name": "panel", "x": 0, "y": 0, "width": w, "height": h, "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1}]}))
     irqs = {41: "ttyS0", 42: "dwc3", 43: "fea10000.dma-controller"} if ARM64 else {41: "ttyS0"}
     (sdir / "interrupts").write_text("           CPU0\n" + "".join(f" {n}:        100     GICv2  32 Level     {name}\n" for n, name in irqs.items()))
     # A second-generation rootfs draws offscreen, or with its own Mesa (engine_command): the host's stays out of it.
@@ -762,7 +769,7 @@ def engine_command(sdir: Path, extra_env: str = "", extra_args: str = "") -> str
         f"SBX_CARD='{CARD_NAME}' SBX_OUT={SBX_OUT} SBX_IN=2 SBX_CLOCK_HZ=48000 SBX_HEADLESS_VSYNC=1 "
         f"SBX_NO_DRAW={os.environ.get('SHADOW_TWIN_NO_DRAW', '0')} "
         # A second-generation rootfs draws offscreen, as in release-gate-gen2.sh (no screenshots, SCREEN64 aside).
-        + ("QT_QPA_PLATFORM=offscreen " if GEN2 and not (SCREEN64 or SCREEN32) else "QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_INTEGRATION=eglfs_kms ") +
+        + ("QT_QPA_PLATFORM=offscreen:configfile=/tmp/screen.json " if OFFSCREEN else "QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_INTEGRATION=eglfs_kms ") +
         "LIBGL_ALWAYS_SOFTWARE=1 "
         + ("" if ARM64 else "GALLIUM_DRIVER=llvmpipe ") +  # the 64-bit rootfs's Mesa draws in software with softpipe only
         "LP_NUM_THREADS=2 "
