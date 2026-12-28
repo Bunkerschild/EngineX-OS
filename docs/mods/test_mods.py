@@ -39,7 +39,7 @@ class ModTests(unittest.TestCase):
     def test_registry_and_archive_members(self):
         registry = json.loads((BASE / "registry.json").read_text())
         self.assertEqual(registry["updatedAt"], "2026-12-26")
-        self.assertEqual(len(registry["mods"]), 20)
+        self.assertEqual(len(registry["mods"]), 21)
         open_decks = next(m for m in registry["mods"] if m["id"] == "open-decks")
         self.assertEqual((open_decks["version"], open_decks["models"], open_decks["helperArch"], open_decks["license"], open_decks["official"]), ("1.1.0", "All 16 Models", ["armv7", "arm64"], "MIT", False))
         for mod in registry["mods"]:
@@ -217,6 +217,7 @@ class ModTests(unittest.TestCase):
                     "open-decks-helper" if mod["id"] == "open-decks"
                     else "dual-os-helper" if mod["id"] == "dual-os-switch"
                     else "splash-server" if mod["id"] == "splash-manager"
+                    else "track-tags" if mod["id"] == "track-tags"
                     else "enginex-mod-helper"
                 )
                 for arch_key, (ei_class, machine) in (("armv7", (1, 40)), ("arm64", (2, 183))):

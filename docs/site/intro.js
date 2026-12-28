@@ -200,9 +200,9 @@ window.ENGINEX_INTRO = {
           "e": "Playlists, likes and search in the unit's own browser. Tracks you have played stay on the unit and play again without a network."
         },
         {
-          "s": "Spotify 用来浏览和搜索；播放时，声音来自你已登录的另一个服务。",
-          "t": "Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。",
-          "e": "Spotify is there for browsing and searching; the sound comes from another service you are signed in to."
+          "s": "Spotify 用来浏览和搜索；播放时，声音来自你已登录的另一个服务。一代机型上的 Apple Music 也是这样；二代机型用 Engine 自带的 Apple Music 播放。",
+          "t": "Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。一代機型上的 Apple Music 也是這樣；二代機型用 Engine 內建的 Apple Music 播放。",
+          "e": "Spotify is there for browsing and searching; the sound comes from another service you are signed in to. So it is with Apple Music on the first-generation models; the second generation plays it through Engine's own Apple Music."
         },
         {
           "s": "WebDAV、NAS、OneDrive 与 Google Drive 就排在它们旁边。",
@@ -231,9 +231,9 @@ window.ENGINEX_INTRO = {
       },
       "points": [
         {
-          "s": "用网线连接 CDJ-3000、XDJ-AZ 或电脑上的 rekordbox：互相浏览磁盘、交接 MASTER，并看到对方的波形。",
-          "t": "用網路線連接 CDJ-3000、XDJ-AZ 或電腦上的 rekordbox：互相瀏覽磁碟、交接 MASTER，並看到對方的波形。",
-          "e": "Connect a CDJ-3000, an XDJ-AZ or rekordbox on a computer with a network cable: browse each other's drives, hand over MASTER and see the other side's waveforms."
+          "s": "用网线连接 CDJ-3000、XDJ-AZ 或电脑上的 rekordbox：互相浏览磁盘、交接 MASTER。播放器、PRIME 4、PRIME 4+、PRIME 4 G2 与 SC LIVE 4 还会显示对方的波形。",
+          "t": "用網路線連接 CDJ-3000、XDJ-AZ 或電腦上的 rekordbox：互相瀏覽磁碟、交接 MASTER。播放機、PRIME 4、PRIME 4+、PRIME 4 G2 與 SC LIVE 4 還會顯示對方的波形。",
+          "e": "Connect a CDJ-3000, an XDJ-AZ or rekordbox on a computer with a network cable: browse each other's drives and hand over MASTER. The players, PRIME 4, PRIME 4+, PRIME 4 G2 and SC LIVE 4 also show the other side's waveforms."
         },
         {
           "s": "Pro DJ Link 默认关闭，在 `设置 → 服务 → Pro DJ Link` 开启。",
@@ -361,9 +361,9 @@ window.ENGINEX_INTRO = {
       "nav": { "s": "保护", "t": "保護", "e": "Safe & fast" },
       "t": { "s": "保护你的磁盘，演出时反应更快", "t": "保護你的磁碟，演出時反應更快", "e": "Careful with your drives, quick on stage" },
       "d": {
-        "s": "借来的 U 盘可以用只读方式打开：照常播放，盘上什么都不会写入。插盘时设备会问你一次。",
-        "t": "借來的隨身碟可以用唯讀方式開啟：照常播放，碟上什麼都不會寫入。插碟時設備會問你一次。",
-        "e": "Open a borrowed stick read-only: it plays as usual and nothing is written to it. The unit asks when you plug one in."
+        "s": "借来的 U 盘可以用只读方式打开：照常播放，盘上什么都不会写入。想在每次插盘时被询问，请选 `配置 → 曲库 → 只读媒体 → 插入时询问`。",
+        "t": "借來的隨身碟可以用唯讀方式開啟：照常播放，碟上什麼都不會寫入。想在每次插碟時被詢問，請選 `設定檔 → 曲庫 → 唯讀媒體 → 插入時詢問`。",
+        "e": "Open a borrowed stick read-only: it plays as usual and nothing is written to it. To be asked for every stick, choose `Profile → Library → Read-only media → Ask when inserted`."
       },
       "points": [
         {
@@ -454,7 +454,7 @@ window.ENGINEX_INTRO = {
         "t": { "s": "音乐来源", "t": "音樂來源", "e": "Music sources" },
         "items": [
           { "s": "TIDAL、网易云音乐、Spotify、Deezer、SoundCloud、Beatport、Apple Music", "t": "TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport、Apple Music", "e": "TIDAL, NetEase Cloud Music, Spotify, Deezer, SoundCloud, Beatport, Apple Music" },
-          { "s": "原厂的 SoundCloud、Apple Music 与 Amazon Music 仍可使用", "t": "原廠的 SoundCloud、Apple Music 與 Amazon Music 仍可使用", "e": "Engine's own SoundCloud, Apple Music and Amazon Music stay" },
+          { "s": "原厂自带的流媒体仍可使用：全部机型有 SoundCloud，二代机型还有 Apple Music 与 Amazon Music", "t": "原廠內建的串流仍可使用：全部機型有 SoundCloud，二代機型還有 Apple Music 與 Amazon Music", "e": "Engine's own streaming stays: SoundCloud on all models, Apple Music and Amazon Music on the second generation" },
           { "s": "WebDAV、NAS、OneDrive、Google Drive", "t": "WebDAV、NAS、OneDrive、Google Drive", "e": "WebDAV, NAS, OneDrive, Google Drive" },
           { "s": "离线曲库：放过的曲目断网也能放", "t": "離線曲庫：播過的曲目斷網也能播", "e": "Offline Library: played tracks without a network" },
           { "s": "音质可选 FLAC 或 320 kbps", "t": "音質可選 FLAC 或 320 kbps", "e": "FLAC or 320 kbps" },
