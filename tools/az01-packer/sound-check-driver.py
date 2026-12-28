@@ -25,7 +25,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _head = open(os.path.join(HERE, "stem-fx-driver.py")).read()  # the probe, the sound card's recording, PASS and FAIL
-SC_CASES = ("probe", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
+SC_CASES = ("probe", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
 _mine = [x for x in sys.argv[1:] if x in SC_CASES]
 sys.argv[1:] = [x for x in sys.argv[1:] if x not in SC_CASES]
 exec(compile(_head[:_head.index("if not until(lambda: seen[0], bool, 150, 1):")], "stem-fx-driver.py", "exec"), globals())
@@ -1960,6 +1960,67 @@ def sounding(x, pair_=0):
     return (round(at[0] / SR, 2), round(at[-1] / SR, 2)) if len(at) else None
 
 
+def case_pad():
+    """Real controller note-on and note-off, with Trigger as a control for the sample's uncut length."""
+    if B != "JC11":
+        return
+    if not until(lambda: has("/Engine/Sampler1/Loaded") and sampler("Loaded"), bool, 20):
+        raise RuntimeError("no sample on pad 1")
+    pads_mode("SAMPLER")
+    view = tr(deck_path(1, "Pads/View"), field="string")
+    if view != "SAMPLER":
+        raise RuntimeError("pad mode " + str(view))
+    tr("/Engine/Sampler/VolumeLevel", 1.0)
+    name = sampler("TrackName", field="string")
+    data = []
+    for mode, seconds in ((0, 1), (1, 1), (1, 2)):
+        if not sampler("Loaded") or sampler("TrackName", field="string") != name:
+            raise RuntimeError("sample no longer on pad 1")
+        sampler("PlayMode", mode, "unnormalized")
+        time.sleep(0.5)
+        label = sampler("PlayMode", field="string")
+        if label != ("Trigger", "Hold")[mode]:
+            raise RuntimeError("unexpected sampler mode " + str(label))
+        if peak(pair(record(0.25), 0)) > 1e-4:
+            raise RuntimeError("audio before down")
+        events = {}
+
+        def hit_pad():
+            events["down"] = frames()
+            note(panel[1] + 1, 127)
+            try:
+                until(frames, lambda n: n >= events["down"] + seconds * SR, 30, 0.005)
+            finally:
+                events["up"] = frames()
+                note(panel[1] + 1, 0)
+
+        at = frames()
+        x = record(7.0, hit_pad)
+        release = events["up"] - at
+        data.append(dict(mode=label, loaded=sampler("Loaded"), view=tr(deck_path(1, "Pads/View"), field="string"),
+                         held_frames=events["up"] - events["down"], release=release / SR, heard=sounding(x),
+                         peaks=pair_peaks(x), after=peak(pair(x[release + SR // 4:], 0))))
+        forget()
+    # An explicit Stop after the sample has already ended ejects it. Check that only in an isolated probe.
+    if os.environ.get("SC_PAD_STOP_PROBE") == "1":
+        sampler("Stop", True)
+        time.sleep(0.4)
+        sampler("Stop", False)
+        time.sleep(0.4)
+        raw("sampler after Stop on the idle pad", {"loaded": sampler("Loaded"), "track": sampler("TrackName", field="string")})
+    raw("controller pad 1", dict(stock=STOCK, view=view, name=name, note=panel[1] + 1, channel=panel[0], rate=SR, takes=data))
+    trace_path = a.root + "/tmp/ctlseq-trace.log"
+    if os.path.exists(trace_path):
+        with open(trace_path, errors="replace") as f, open(a.out + "/controller.trace", "w") as g:
+            g.writelines(line for line in f if " IN " in line)
+    if not all(d["heard"] for d in data) or data[0]["after"] <= 1e-4:
+        raise RuntimeError("no audible Trigger control or Hold take")
+    judge("Sampler Hold: the sample sounds while the pad is held",
+          all(abs(d["heard"][1] - d["release"]) < 0.25 and d["after"] < 1e-4 for d in data[1:]),
+          ", ".join("%s up %.3f s, heard to %.2f s" % (d["mode"], d["release"], d["heard"][1]) for d in data),
+          "Trigger rings past release, Hold stops at release")
+
+
 def case_sampler():
     mixer_reset()
     trim(TRIM_ZERO)
@@ -2245,7 +2306,7 @@ def run_cases():
     if os.environ.get("SC_HOLD"):
         held()
     else:
-        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "localstreams", "peaks", "autogain", "speakers", "agknob")])
+        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob")])
     check(os.path.exists(a.root + "/proc/%d" % a.engine), "Engine is still running")
     sys.exit(1 if failures else 0)
 
