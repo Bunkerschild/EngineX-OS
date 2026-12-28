@@ -91,16 +91,26 @@ func TestAutoMixSettings_578(t *testing.T) {
 func TestAutoMixNewChoicesForAnOlderVersion_578(t *testing.T) {
 	bars, back, styles := uiAutoMixBars, uiAutoMixReturnBars, uiAutoMixStyles
 	defer func() { uiAutoMixBars, uiAutoMixReturnBars, uiAutoMixStyles = bars, back, styles }()
+	// Each version is closed before the lists change: a service that still runs reads the settings beside the test.
+	post := func(dir, query string) (int, uiSettings) {
+		s := New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil)
+		srv := httptest.NewServer(s)
+		defer func() { srv.Close(); s.Close() }()
+		return uiPost(t, srv.URL, query)
+	}
+	load := func(dir string) uiSettings {
+		s := New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil)
+		defer s.Close()
+		return s.loadUI()
+	}
 	{ // EQ Light, for a version that knows Fade and EQ only: Fade
 		dir := t.TempDir()
-		srv := httptest.NewServer(New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil))
-		code, v := uiPost(t, srv.URL, "autoMix=1&autoMixStyle=light")
-		srv.Close()
+		code, v := post(dir, "autoMix=1&autoMixStyle=light")
 		if code != 200 || v.AutoMixStyle != "light" {
 			t.Fatalf("light: %d %+v", code, v)
 		}
 		uiAutoMixStyles = []string{"fade", "eq"}
-		if v := New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil).loadUI(); !v.AutoMix || v.AutoMixStyle != "fade" {
+		if v := load(dir); !v.AutoMix || v.AutoMixStyle != "fade" {
 			t.Errorf("light read by an older version: %+v", v)
 		}
 		uiAutoMixStyles = styles
@@ -108,14 +118,12 @@ func TestAutoMixNewChoicesForAnOlderVersion_578(t *testing.T) {
 	for _, c := range [][2]string{{"16", "auto"}, {"16", "2"}} {
 		uiAutoMixBars, uiAutoMixReturnBars = bars, back
 		dir := t.TempDir()
-		srv := httptest.NewServer(New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil))
-		code, v := uiPost(t, srv.URL, "autoMix=1&autoMixBars="+c[0]+"&autoMixReturnBars="+c[1])
-		srv.Close()
+		code, v := post(dir, "autoMix=1&autoMixBars="+c[0]+"&autoMixReturnBars="+c[1])
 		if code != 200 || v.AutoMixBars != c[0] || v.AutoMixReturnBars != c[1] {
 			t.Fatalf("%v: %d %+v", c, code, v)
 		}
 		uiAutoMixBars, uiAutoMixReturnBars = []string{"2", "4", "8"}, []string{"4", "8", "16"} // as 5.4.0.5 has them
-		if v := New(Config{AccessToken: "c", UIDir: dir, StateDir: t.TempDir()}, nil).loadUI(); !v.AutoMix || !v.AutoMixReturn || v.AutoMixReturnBars != "16" || v.AutoMixBars != "4" {
+		if v := load(dir); !v.AutoMix || !v.AutoMixReturn || v.AutoMixReturnBars != "16" || v.AutoMixBars != "4" {
 			t.Errorf("%v read by an older version: %+v", c, v)
 		}
 	}
