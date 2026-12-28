@@ -25,7 +25,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _head = open(os.path.join(HERE, "stem-fx-driver.py")).read()  # the probe, the sound card's recording, PASS and FAIL
-SC_CASES = ("probe", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
+SC_CASES = ("probe", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
 _mine = [x for x in sys.argv[1:] if x in SC_CASES]
 sys.argv[1:] = [x for x in sys.argv[1:] if x not in SC_CASES]
 exec(compile(_head[:_head.index("if not until(lambda: seen[0], bool, 150, 1):")], "stem-fx-driver.py", "exec"), globals())
@@ -468,6 +468,53 @@ EQ_HZ = (20.0, 866.0, 20000.0)
 def eq_levels(seconds=1.2):
     x = record(seconds)
     return x, [[amp(left(x, p), hz) for hz in EQ_HZ] for p in range(a.channels // 2)]
+
+
+def case_eqboot():
+    """Start with SFX_SETTINGS containing output_eq=1, low +12, high -12. No UI write until the entire first take is saved."""
+    if B not in AZ04:
+        return
+    conf = a.root + "/data/enginex/ui/settings.conf"
+
+    def lines():
+        with open(conf) as f:
+            return [s.strip() for s in f if s.startswith("output_eq")]
+
+    with open(a.out + "/before.log") as f:
+        before = f.read().splitlines()
+    stages = {"before Engine": [s for s in before if s.startswith("output_eq")], "screen up": lines()}
+    if not {"output_eq=1", "output_eq_low=12", "output_eq_high=-12"}.issubset(stages["before Engine"]):
+        raise RuntimeError("legacy settings not present before Engine")
+    mixer_reset()
+    trim(TRIM_ZERO)
+    load_song("sc-tones")
+    stages["loaded"] = lines()
+    take = play_from(5, 15)
+    stages["after playback"] = lines()
+    raw("output EQ at startup", stages)
+    # Force a normal settings save only after the user has had 15 s of music.
+    setting("autoGain=0")
+    control = play_from(5, 3)
+
+    def bands(x, t):
+        y = x[:, 0].astype(float) / 2**31
+        j = int(np.flatnonzero(np.abs(y) > 1e-5)[0]) + int(t * SR)
+        return [dbv(amp(y[j:j + SR // 2], hz)) for hz in EQ_HZ]
+
+    base = bands(control, 1)
+    if min(base) < -90:
+        raise RuntimeError("missing control tone")
+    times = (0.0, 0.1, 0.6, 1.1, 2.1, 4.1, 8.1, 13.1)
+    changes = {t: [round(v - b, 3) for v, b in zip(bands(take, t), base)] for t in times}
+    # The start of a take includes Engine's own fade. Compare it with the same start in the control take.
+    changes[0.0] = [round(v - b, 3) for v, b in zip(bands(take, 0), bands(control, 0))]
+    raw("output EQ from boot: Main at 20/866/20000 Hz", dict(control=base, delta=changes, after_save=lines()))
+    # soundText keeps the saved band values when an EQ is switched off.
+    disabled = all("output_eq=1" not in stages[k] for k in ("screen up", "loaded", "after playback"))
+    judge("Output EQ: old settings at boot (official EQ only)", disabled and
+          all(abs(v) <= 0.02 for g in changes.values() for v in g),
+          "first %.1f s %s, last %.1f s %s dB, remaining %s" % (times[0], changes[times[0]], times[-1], changes[times[-1]], stages["after playback"]),
+          "unchanged Main, output_eq=1 gone before playback")
 
 
 def case_eq():
@@ -2306,7 +2353,7 @@ def run_cases():
     if os.environ.get("SC_HOLD"):
         held()
     else:
-        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob")])
+        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob")])
     check(os.path.exists(a.root + "/proc/%d" % a.engine), "Engine is still running")
     sys.exit(1 if failures else 0)
 
@@ -2334,7 +2381,8 @@ def one_round(names):
         began = time.time()
         try:
             forget()
-            neutral()
+            if name != "eqboot":
+                neutral()
             globals()["case_" + name]()
         except Exception as e:
             import traceback
