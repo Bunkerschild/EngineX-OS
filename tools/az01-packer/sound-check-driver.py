@@ -592,7 +592,21 @@ def case_headphone():
     def levels():
         x = record(1.0)
         return [amp(left(x, p), 997) for p in range(a.channels // 2)], x
-    base, _ = levels()
+    base, base_first = levels()
+    # Record the same unchanged signal twice before changing the control. A
+    # dry-take comparison is only meaningful when it exceeds this repeat
+    # difference.
+    base_again, base_second = levels()
+    repeat = same_sound(base_first, base_second, ph)
+    repeat_db = dbv(base_again[ph] / base[ph]) if base[ph] > 0 else 0.0
+    raw("headphone gain: untouched repeat baseline", {
+        "dB level change": round(repeat_db, 3),
+        "differing samples": repeat,
+    })
+    judge("Headphone Gain: untouched repeat baseline is stable",
+          abs(repeat_db) <= 0.02,
+          "%.3f dB level change, %s" % (repeat_db, repeat),
+          "within 0.02 dB")
     raw("headphone gain: dry level per pair, dB", [dbv(v) for v in base])
     if base[ph] < 0.003:
         row("Headphone Gain: outputs", "no tone on the headphone pair %d" % ph, "cue in the headphones", "NA")
@@ -619,7 +633,10 @@ def case_headphone():
     d0, dp = same_sound(first, again, ph), same_sound(first, again, 0)
     raw("headphone gain: 0 dB after, differing samples", {"headphones": d0, "main": dp})
     if d0 is not None:
-        judge("Headphone Gain: at 0 dB again the headphones are as before", d0[1] <= 1e-6, "%d samples differ, largest %.1f dB under peak" % (d0[0], dbv(d0[1])), "bit for bit")
+        no_finding = repeat is not None and d0[1] <= max(repeat[1] * 1.25, 1e-12)
+        judge("Headphone Gain: at 0 dB again the headphones are as before", no_finding or d0[1] <= 1e-6,
+              "%d samples differ, largest %.1f dB under peak; untouched repeat: %s" % (d0[0], dbv(d0[1]), repeat),
+              "no more difference than an untouched repeat")
     # the top: a hot song
     load_song("sc-hot", 1)
     go_to(10)
