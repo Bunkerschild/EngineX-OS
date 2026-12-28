@@ -1863,6 +1863,28 @@ SERVICES_MAIN = """
 		for (let i = 0; i < list.length; i++) if (typeof list[i] === "string" && list[i] === id) return true
 		return false
 	}
+	// A row's number in a list is Engine's library number x 2^48 + the song's own number in it. A page's script holds every whole number only up to
+	// 2^53 - 1: a drive is library 16 at its first insertion and 4 higher at each further one, so from the fifth on the row reads as a neighbouring
+	// song's number. Engine's selection gives the exact number back as text. Up to the limit nothing is asked and nothing changes, not even the type.
+	// Above it "" means unknown, and unknown is refused: never the rounded number.
+	function scExactId(controller, row, number) {
+		if (!(number > 9007199254740991)) return String(number)
+		const s = controller && controller.collectionSelectionModel, m = controller && controller.collectionModel
+		if (!s || !m || !controller.getSelectedTrackUniversalIds) return ""
+		const at = m.index(row, 0), before = []
+		if (!at || !at.valid) return ""
+		for (let i = 0; i < s.selectedIndexes.length; i++) before.push(s.selectedIndexes[i])
+		let id = ""
+		try {
+			s.select(at, 1 | 2 | 32) // this row alone; the current row and the knob stay
+			// A selection that did not take the row (a model that is not the controller's) would answer for another song.
+			if (s.isSelected(at) && s.selectedIndexes.length === 1) id = String(controller.getSelectedTrackUniversalIds())
+		} finally {
+			if (!before.length) s.clearSelection()
+			for (let i = 0; i < before.length; i++) s.select(before[i], i ? 2 | 32 : 1 | 2 | 32)
+		}
+		return /^\\d+$/.test(id) && Number(id) === number ? id : ""
+	}
 	property string scWave: "denon"
 	property string scQuality: "flac"
 	property string scNeteaseMode: "official"
@@ -20655,6 +20677,38 @@ def edits(dev: bool):
         prefs + "Entries/Time.qml": [(
             '		text: "Sync Time"\n',
             '		text: "Sync Time"\n		enabled: !root.scDeckList().some(d => { const p = Planck.getProperty("/Engine/Deck" + d + "/PlayState"); return !!(p && p.translator && p.translator.state) })\n')],
+        # The ticked songs of a list are kept and handed on by their number (Craylist.qml gives it to addTracksToList and to the Stems queue).
+        # Above 2^53 - 1 the number of the row is a neighbour's, so the exact one is asked for (root.scExactId).
+        v + "BrowseView/Components/Components/Select.qml": [
+            (
+                "    property bool visualUpdateOnly: false\n",
+                "    property bool visualUpdateOnly: false\n"
+                "    function scUntick() { visualUpdateOnly = true; setChecked(false); visualUpdateOnly = false }\n",
+            ),
+            (
+                "        const trackId = String(row.modelData.trackId)\n",
+                "        let trackId = String(row.modelData.trackId), uniqueID = row.modelData.trackId\n",
+            ),
+            (
+                "        if (checked) {\n"
+                "            dragHandle.payload[trackId] = {\n",
+                "        if (uniqueID > 9007199254740991) {\n"
+                "            trackId = uniqueID = root.scExactId(trackList.collectionController, index, uniqueID)\n"
+                "            if (!trackId) {\n"
+                "                if (checked) {\n"
+                "                    Qt.callLater(scUntick) // unknown: no tick; later, as \"checked\" is still announcing itself\n"
+                "                } else { // ticked before: its entry is the one that reads like this row and stands at it\n"
+                "                    for (const key in dragHandle.payload) if (Number(key) === row.modelData.trackId && dragHandle.payload[key].index === index) delete dragHandle.payload[key]\n"
+                "                    trackList.updateSelected()\n"
+                "                }\n"
+                "                return\n"
+                "            }\n"
+                "        }\n"
+                "        if (checked) {\n"
+                "            dragHandle.payload[trackId] = {\n",
+            ),
+            ("                uniqueID: row.modelData.trackId,\n", "                uniqueID: uniqueID,\n"),
+        ],
         # The other player's drive over Link (a network drive) offers no Stems, as in stock:
         # Engine has nowhere to write them and answers "not enough space" for a card with room.
         v + "BrowseView/Components/Craylist.qml": [
@@ -21723,6 +21777,23 @@ def edits(dev: bool):
                 "        }\n"
                 "    }\n")
     out.setdefault(v + "BrowseView/Components/TrackList.qml", []).extend([
+        # Which rows show a tick (Select.qml keys the ticked songs by their exact number). Rows are bound while the list scrolls, so Engine is
+        # asked only for a row whose number reads like a ticked song's.
+        (
+            "                    const payloadKey = String(row.modelData.trackId)\n"
+            "                    const isSelected = dragHandle.payloadContains(row.modelData.trackId)\n",
+            "                    const payloadKey = dragHandle.payloadKey(row.modelData.trackId, index)\n"
+            "                    const isSelected = payloadKey !== \"\" && dragHandle.payloadContains(payloadKey)\n",
+        ),
+        (
+            "        function payloadContains(trackId) {\n",
+            "        function payloadKey(trackId, rowIndex) {\n"
+            "            if (!(trackId > 9007199254740991)) return String(trackId)\n"
+            "            for (const key in payload) if (Number(key) === trackId) return root.scExactId(trackList.collectionController, rowIndex, trackId)\n"
+            "            return \"\"\n"
+            "        }\n"
+            "        function payloadContains(trackId) {\n",
+        ),
         ("    signal sortingTriggered()\n",
          "    signal sortingTriggered()\n" + list_top(
              "rowCount > 0 && trackListView.contentY < trackListView.rowHeight / 2",
@@ -21819,6 +21890,18 @@ def edits(dev: bool):
         ('Planck.getProperty("/Engine/ShiftViewBehaviour/Shift/SinglePress").translator.trigger()',
          'module.scCyclePending++'),
     ]
+    # A player's "Shift + Eject" unloads the active layer's track, and the official module reads that layer's deck from the unnamed deck group.
+    # With Show Linked Player on (#49) Engine no longer treats the unit as a player: that group has no deck, so the press looked for
+    # /Engine/Deck/TryUnload and unloaded nothing. A player's button file has one deck group of its own (deckConfig): its deck is the one.
+    # An all-in-one declares its deck groups inside a Repeater, out of this module's sight, and stays as it is officially.
+    out["ControlSurfaceModules/ControlSurfaceModules/Media.qml"] = [(
+        "    readonly property string activeLayerIndex: pActiveLayer && pActiveLayer.translator\n"
+        "        ? pActiveLayer.translator.string\n"
+        '        : ""\n',
+        '    readonly property string activeLayerIndex: typeof deckConfig !== "undefined"\n'
+        "        ? deckConfig.activeDeckIndex\n"
+        '        : (pActiveLayer && pActiveLayer.translator ? pActiveLayer.translator.string : "")\n',
+    )]
     # SYSTEM ONE assigns Shift+Menu to Navigation's CycleView action.
     out["ControlSurfaceModules/ControlSurfaceModules/Navigation.qml"] = [
         ("    property bool ledAlwaysLit: false\n", "    property bool ledAlwaysLit: false\n" + cycle_queue),
@@ -28186,6 +28269,18 @@ def legacy_qml_fixes():
             "			onChanged: root.scCloseWindow()\n"
             "		}\n"
             "	}\n",
+        )],
+        # Official fault, repaired for linked players only (docs/OFFICIAL-BUGS.md): the other player restarts while its drive is being browsed, the
+        # job reading that drive's list may never end, and Engine keeps an empty track list among the knob's places for as long as one "is updating".
+        # The knob went back into that list when the Source screen was closed, where it turns and presses nothing. A drive's own list has nothing to
+        # wait for once no drive is selected; streaming lists, the search and a computer's library keep the official rule, as do all-in-ones and a
+        # player without Show Linked Player.
+        ROOT + "StateNodes/EmbeddedFocusAreaStateProperty.qml": [(
+            "    readonly property bool trackListAvailable: collectionController.isUpdating ||\n",
+            "    readonly property bool scDriveGone: !hasDeviceSelected && !!(typeof root !== \"undefined\" && root && root.scFourDeckRole) &&\n"
+            "        [CollectionNameCraylist, CollectionNamePreparelist, CollectionNameHistory, CollectionNameFiles].indexOf(currentCollection) >= 0 &&\n"
+            "        collectionController !== Planck.librarianController.streamingCollectionController\n"
+            "    readonly property bool trackListAvailable: (collectionController.isUpdating && !scDriveGone) ||\n",
         )],
         ROOT + "StateNodes/States/SourceScreenState.qml": [(
             '		index: "/GUI/Views/BrowserSource/Index"\n		action: "/GUI/Views/BrowserSource/Select"\n		back: "/Qml/CloseCurrentDialog"\n		forward: "/Qml/CloseCurrentDialog"\n',

@@ -3630,9 +3630,9 @@ func carrierCodec(codec, ext string) (string, string) {
 func (g *tidalGateway) streamTarget(r *http.Request, id int64, ref trackRef) (address, codec, mime string) {
 	codec = "flac"
 	ext := "flac"
-	// A cold Spotify match has no known format yet. Keep #269's nonblocking
+	// A cold Spotify match has no known format yet, nor has one of Apple Music without a download helper. Keep #269's nonblocking
 	// carrier filename; once cached, advertise the actual file format.
-	if ref.track.Provider == "spotify" {
+	if ref.track.Provider == "spotify" || ref.track.Provider == "applemusic" && !g.s.jobs.appleMusicHelper() {
 		codec, ext = "mp3", "mp3"
 	}
 	if ref.file != "" {
@@ -4300,7 +4300,7 @@ func (g *tidalGateway) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	// A first play waits for Deemix; lift the server's 2-minute write limit.
 	http.NewResponseController(w).SetWriteDeadline(time.Time{})
-	if ref.track.Provider == "applemusic" && r.Method == http.MethodGet && r.Header.Get("Range") == "" {
+	if ref.track.Provider == "applemusic" && r.Method == http.MethodGet && r.Header.Get("Range") == "" && g.s.jobs.appleMusicHelper() {
 		w.Header().Set("Content-Type", "audio/flac")
 		wrote := false
 		flush := func() {

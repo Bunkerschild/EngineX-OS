@@ -102,6 +102,14 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **The lane of a resting deck of the other player went on saying OFFLINE after this player's own screen had been busy (the maintainer's two SC5000: "it still shows as disconnected. If I go back out and come back in, it shows connected again")** | `tools/ui-mod/build_packs.py` (`SHADOW_LAYER`), `tools/shadow-twin/check_offline_mark.py` | 1473 | 784582b88 | the maintainer's two SC5000 |
 | **The newer models' clock came down to 1.2 GHz since 5.3.0.5-r2, which nobody had decided for them (found while looking for the reason of the gaps on an SC LIVE 4, discussion 554)** | `rootfs-overlay/usr/local/bin/enginex-perf-tune` | 1474 | d4570ba50 | the owner's SC LIVE 4 |
 | **Two Mods on one screen: one Mod's start and stop step was lost (found while trying the community Mod Track Tags beside others, #603)** | `internal/qmlpage/carry.go`, `pkg/mods/carry.go` | 1475 | 744cba23b, 070368a05 | not yet on a unit |
+| **With Show Linked Player on, a player's Shift + Eject unloaded nothing** | `tools/ui-mod/build_packs.py` (the pack's `Media.qml`) | 1476 | c718021d6 | the maintainer's SC5000 |
+| **The knob stood in the empty list of a linked player that had gone or restarted (official fault, 1 of 6 tries on the official software, too)** | `tools/ui-mod/build_packs.py` (the pack's `EmbeddedFocusAreaStateProperty.qml`), `docs/OFFICIAL-BUGS.md` | 1477 | 4c6b392f3 | the maintainer's two SC5000 |
+| **Auto-Gain got +9 dB for every song on PRIME 4 and 4+, and less of the same on PRIME 2, GO, GO+, SYSTEM ONE and the Mixstream Pro Go's speakers** | `tools/ui-mod/master_limiter.h`, `tools/ui-mod/engine_ui_hook.c` (`auto_gain_full_of`) | 1478 | b1b877c8e, 00a7d7518 | a PRIME 4 and a PRIME 2 |
+| **Auto-Gain pulled up the end of a song that fades out** | `tools/ui-mod/master_limiter.h` | 1479 | 3038092db | any unit with a mixer |
+| **Auto-Gain took back what MASTER, Booth, the headphone knob and the speakers' level turned down** | `tools/ui-mod/engine_ui_hook.c` (`install_gain_knobs`) | 1480 | 372d22849, 00a7d7518 | an SC LIVE 4 |
+| **A PX delay time in milliseconds came too early with Spiral and Pitch Echo** | `tools/ui-mod/pioneer_ms.h` | 1481 | 40b9cf89c | a PRIME 4 |
+| **Apple Music (EngineX) played nothing without a helper program** | `pkg/webui/jobs.go` (`acquireAppleMusic`), `pkg/webui/tidal_gateway.go` | 1482 | 8797351ab | not yet on a unit |
+| **The wrong song in a playlist from a drive's fifth insertion on** | `tools/ui-mod/build_packs.py` (`root.scExactId`, `Select.qml`, `TrackList.qml`) | 1483 | dfacb39eb | played in the software of the SC LIVE 4 and the SC5000 at library numbers 16, 40 (and 200); not yet on a unit |
 
 ## 1b. Deferred to the next update
 

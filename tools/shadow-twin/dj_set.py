@@ -41,7 +41,7 @@ from contextlib import closing
 from pathlib import Path
 
 os.environ.setdefault("SHADOW_TWIN_NO_DRAW", "1")
-os.environ["SHADOW_TWIN_ENV"] = (os.environ.get("SHADOW_TWIN_ENV", "") + " QML_XHR_ALLOW_FILE_WRITE=1 ENGINEX_BOOTVID=0").strip()
+os.environ["SHADOW_TWIN_ENV"] = (os.environ.get("SHADOW_TWIN_ENV", "") + " ENGINEX_BOOTVID=0").strip()
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_follow as cf  # noqa: E402
 import check_link_drop as cld  # noqa: E402
@@ -300,7 +300,7 @@ WATCH = r"""(function(){
 var W=root.rtBench; if(W&&W.t)W.t.destroy(); W=root.rtBench={id:Date.now(),seq:0,log:[],last:{},gap:0,at:0,n:0};
 var T={}; var OWNS=%OWNS%, STOCK=%STOCK%, REAL=%REAL%;
 W.P=function(p){var t=T[p]; if(t)return t; var q=Planck.getProperty(p); t=q?q.translator:null; if(t)T[p]=t; return t};
-W.put=function(name,text){var x=new XMLHttpRequest();x.open("PUT","file:///tmp/pair/"+name);x.send(text+"~")};
+W.put=function(name,text){var x=new XMLHttpRequest();x.open("POST","http://127.0.0.1:%NOTES%/"+name);x.send(text+"~")};
 W.press=function(p,ms){var t=W.P(p);if(!t)return "no "+p;t.state=false;t.state=true;
  var k=Qt.createQmlObject('import QtQml;Timer{running:true;property var cb;onTriggered:{cb();destroy()}}',root);k.interval=ms||100;k.cb=function(){t.state=false};return "ok"};
 W.ramp=function(p,to,ms){var t=W.P(p),from=t.value,n=0,N=Math.max(1,Math.round(ms/30));
@@ -338,6 +338,31 @@ W.t.f=function(){try{
 return "watching"})()"""
 
 
+# The watcher's notes go to a little server in the player's own network, which lays each one into a file. Until 2026-12-28 the screen wrote the
+# files itself (PUT to file://): Qt 6.7 keeps 16 kB of every such request for good, at 2.6 notes a second 150 MB an hour, and a set of an hour
+# seemed to show that the player's software grows without end.
+NOTES_PORT = 9099
+NOTES = r"""
+import http.server, os, sys, threading, time
+port, folder, parent = int(sys.argv[1]), sys.argv[2], os.getppid()
+class Note(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def do_POST(self):
+        name, text = os.path.basename(self.path), self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        with open(folder + "/." + name, "wb") as f: f.write(text)
+        os.rename(folder + "/." + name, folder + "/" + name)
+        self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
+    def log_message(self, *a): pass
+class Server(http.server.ThreadingHTTPServer):
+    allow_reuse_address = daemon_threads = True
+def watch():
+    while os.getppid() == parent: time.sleep(1)
+    os._exit(0)
+threading.Thread(target=watch, daemon=True).start()
+Server(("127.0.0.1", port), Note).serve_forever()
+"""
+
+
 class Unit:
     """One player: a quick way to run a script in its Engine, and what its watcher has said."""
 
@@ -353,6 +378,8 @@ class Unit:
         self.up = False
         self.items: dict[int, cf.Item] = {}
         self.log_at = 0
+        self.notes = None
+        self.last = (0, 0)
 
     def js(self, code: str, timeout: float = 20.0) -> str:
         """Runs code (an expression or statements that end in one) with W at hand; its value as text."""
@@ -381,7 +408,12 @@ class Unit:
     def start_watch(self) -> None:
         shutil.rmtree(self.dir, ignore_errors=True)
         self.dir.mkdir(parents=True)
-        twin.ev(self.side, WATCH.replace("%OWNS%", json.dumps(OWN[self.side])).replace("%STOCK%", "true" if STOCK else "false").replace("%REAL%", json.dumps([0, *(at(n) for n in (1, 2, 3, 4))])), name="watch", timeout=30)
+        if not self.notes or self.notes.poll() is not None:
+            self.notes = subprocess.Popen(["ip", "netns", "exec", twin.SIDE_CFG[self.side]["netns"], sys.executable, "-I", "-c", NOTES, str(NOTES_PORT), str(self.dir)],
+                                          stdout=subprocess.DEVNULL, stderr=open(twin.WORK / self.side / "logs/notes.err", "w"))
+            time.sleep(0.5)
+        self.last = (0, 0)
+        twin.ev(self.side, WATCH.replace("%NOTES%", str(NOTES_PORT)).replace("%OWNS%", json.dumps(OWN[self.side])).replace("%STOCK%", "true" if STOCK else "false").replace("%REAL%", json.dumps([0, *(at(n) for n in (1, 2, 3, 4))])), name="watch", timeout=30)
         self.items = {}
         self.v.clear()
         self.since.clear()
@@ -389,9 +421,16 @@ class Unit:
         self.up = True
 
     def drain(self) -> int:
-        files = sorted(self.dir.glob("w-*.json"), key=lambda p: tuple(int(x) for x in p.stem.split("-")[1:]))
+        files = sorted((tuple(int(x) for x in p.stem.split("-")[1:]), p) for p in self.dir.glob("w-*.json"))
         got = 0
-        for p in files:
+        for at_, p in files:
+            if at_[0] == self.last[0] and at_[1] > self.last[1] + 1:  # the one before is still on its way (they come over several connections)
+                try:
+                    if time.time() - p.stat().st_mtime < 2:
+                        break
+                except OSError:
+                    break
+            self.last = at_
             try:
                 text = p.read_text(errors="replace")
             except OSError:
