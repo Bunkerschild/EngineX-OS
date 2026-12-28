@@ -251,7 +251,7 @@ The long-run helpers keep the soak outside `enginex-run` because a 24-hour job m
 ```sh
 tools/shadow-twin/long2.sh <name> <ref> <minutes> <seed>
 tools/shadow-twin/long1.sh <name> <board> <minutes> <seed>
-python3 tools/shadow-twin/growth.py /root/build/v6p0/runs/long-<name>.tsv
+python3 tools/shadow-twin/growth.py $SOAK_DIR/runs/long-<name>.tsv
 ```
 
 `growth.py` reports the first value at or after ten minutes, the least-squares slope per hour, the spread of interval slopes, and the 24-hour projection. A missing post-ten-minute sample is reported as `n/a`.
