@@ -1382,7 +1382,8 @@ ID_PICKER = r'''
 # Translated, and scanned for compared literals.
 TRANSLATED = ("Skins/Embedded/", "Skins/JP22SideScreen/", "Skins/UIKit/")
 # One pack per language; i18n.tsv has a column for each one after English.
-LANGUAGES = ("en", "zh-Hans", "zh-Hant", "es")
+LANGUAGE_NAMES = {"en": "English", "zh-Hans": "简体中文", "zh-Hant": "繁體中文", "es": "Español", "de": "Deutsch"}
+LANGUAGES = tuple(LANGUAGE_NAMES)
 # Engine OS widgets the deck skin shows (deck source names, crossfader calibration, profile
 # card), translated live like Skins/Embedded/. Only these files: the rest of
 # Skins/EngineOS/ has not been reviewed.
@@ -1845,7 +1846,7 @@ SERVICES_MAIN = """
 	property string scKeyboardLayout: "en_US"
 	property var scKeyboardLayouts: ["en_US"]
 	function scKeyboardLayoutName(id) {
-		return id === "en_US" ? "English" : (id === "ru_RU" ? "Русский" : (id === "he_IL" ? "עברית" : String(id)))
+		return id === "de_DE" ? "Deutsch" : id === "en_US" ? "English" : (id === "ru_RU" ? "Русский" : (id === "he_IL" ? "עברית" : String(id)))
 	}
 	function scKeyboardLayoutId(id) {
 		return /^[A-Za-z]{2,3}_[A-Za-z]{2}$/.test(String(id || "")) ? String(id) : ""
@@ -14866,8 +14867,8 @@ POWER_ENTRY = """
 LANGUAGE_ENTRY = """
 		EntryBase.ListEntry {
 			text: "Language"
-			readonly property var ids: ["en", "zh-Hans", "zh-Hant", "es"]
-			values: ["English", "简体中文", "繁體中文", "Español"]
+			readonly property var ids: """ + json.dumps(LANGUAGES) + """
+			values: """ + json.dumps(list(LANGUAGE_NAMES.values()), ensure_ascii=False) + """
 			currentValue: values[Math.max(0, ids.indexOf(root.scLang))]
 			onSelected: function(index) {
 				if (ids[index] !== root.scLang) root.scCall("lang=" + ids[index])
@@ -27595,10 +27596,15 @@ LITERAL = re.compile(r'"([^"\\\n]*)"|`([^`\\\n]*)`')
 
 def load_dict():
     rows = {}
-    for line in (HERE / "i18n.tsv").read_text(encoding="utf-8").splitlines():
+    for number, line in enumerate((HERE / "i18n.tsv").read_text(encoding="utf-8").splitlines(), 1):
         if line and not line.startswith("#"):
-            en, hans, hant, es = line.split("\t")
-            rows[en] = {"zh-Hans": hans, "zh-Hant": hant, "es": es}
+            cells = line.split("\t")
+            if len(cells) != len(LANGUAGES) or not all(cell.strip() for cell in cells):
+                raise SystemExit(f"i18n.tsv:{number}: expected {len(LANGUAGES)} non-empty columns")
+            en = cells[0]
+            if en in rows:
+                raise SystemExit(f"i18n.tsv:{number}: duplicate key {en!r}")
+            rows[en] = dict(zip(LANGUAGES[1:], cells[1:]))
     return rows
 
 
@@ -27609,7 +27615,7 @@ def encoded_dicts(rows):
         d = {}
         for en, t in rows.items():
             to = en if lang == "en" else t[lang]
-            for spelling in (en, t["zh-Hans"], t["zh-Hant"], t["es"]):
+            for spelling in (en, *t.values()):
                 d[spelling] = to
                 if "\\n" in spelling:
                     # QML reads the literal "a\nb" as a line break, so a live lookup asks with one.

@@ -18,7 +18,7 @@ Item {
     readonly property string board: "@BOARD@"
     readonly property string from: "@FROM@"
     readonly property string to: "@TO@"
-    readonly property var names: ({ "en": "English", "zh-Hans": "简体中文", "zh-Hant": "繁體中文", "es": "Español" })
+    readonly property var names: ({ "en": "English", "zh-Hans": "简体中文", "zh-Hant": "繁體中文", "es": "Español", "de": "Deutsch" })
     property int phase: 0
     property int wait: 0
     property int tick: 0
@@ -88,7 +88,7 @@ Item {
     }
     // A text on screen in another language than <to>.
     function wrong(t) {
-        if (t === names["zh-Hans"] || t === names["zh-Hant"] || t === names.es || t === names.en) return false // the Language row's own choices
+        if (t === names["zh-Hans"] || t === names["zh-Hant"] || t === names.de || t === names.es || t === names.en) return false // the Language row's own choices
         const lang = switched || from === to ? to : from
         const d = lang === to ? dict : fromDict
         if (d && d[t] !== undefined && d[t] !== t) return true
