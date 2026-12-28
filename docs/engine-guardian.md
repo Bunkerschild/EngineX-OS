@@ -45,9 +45,28 @@ track paths, in portions that each shorten the queue: `queued-edits: applied=167
 left=3325 (11.8s) the mount's time ended, goes on at the next mount` (#505). The
 track paths may stop `at its own limit`; the steps behind them run all the same,
 and only a library of 4,096 songs or more puts them off, once. The JSON
-report is unchanged. On a deck the mount hook runs the heal as a child of
-`edisksd`, before the volume becomes visible, so the line is in that unit's
-journal: `journalctl -u edisksd -g "engine-guardian: heal"` (the journal is
+report is unchanged.
+
+A mount does not look twice at what was in order. `Engine Library/Database2/.enginex-checked`
+keeps, for this library alone (its uuid stands in the file), which songs' values and
+which covers were found in order; a song or a cover that has changed since is another
+entry and is looked at (`known=5700`). One in 64 known covers is looked at all the same,
+others each time. The songs get 3 s of a mount and the covers 2 s; the rest goes on at
+the next one (`its share of the time ended`), beginning where this one ended, also when
+the mount's time ran out. Without the file, or with a damaged one, everything is looked at.
+
+The check of the whole library reads every page of it. Two notes keep a very large
+library from paying for that at every insertion: `Database2/.enginex-check-tried` (a
+check that came to its end but took 5 s or more is left out at the next three mounts, one
+whose time ended at the next seven, and at one mount at most when there is a verified
+snapshot) and `.enginex-backup/db/copy.tried` (the same for a snapshot that was cut off).
+Such a mount says `left out: ...`. Queued Web Console edits never wait for good: they get
+all the time of a mount but what writing them takes, and into a library whose check no
+mount comes to the end of they go without it, with SQLite's `cell_size_check` on, so that
+a damaged page ends the write and nothing of it is kept.
+
+On a deck the mount hook runs the heal as a child of `edisksd`, before the volume
+becomes visible, so the line is in that unit's journal: `journalctl -u edisksd -g "engine-guardian: heal"` (the journal is
 kept in memory and starts empty after a reboot). No line means no heal ran:
 the hook runs `rb-bridge` in its place on a volume with a rekordbox export,
 skips a library it has marked as too large to heal inside the mount budget

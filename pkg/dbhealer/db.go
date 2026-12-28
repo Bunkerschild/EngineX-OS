@@ -43,6 +43,10 @@ type Report struct {
 	Stars                    int       `json:"stars_shown,omitempty"`      // healStars
 	HistoryAnalysed          int       `json:"history_analysed,omitempty"` // healHistoryAnalysis
 	history                  bool      // the history database: its tracks are not loaded from there
+	SongsKnown               int       `json:"songs_known,omitempty"`  // in order at an earlier mount, and the same since (checked.go)
+	CoversKnown              int       `json:"covers_known,omitempty"` // the same for the cover files
+	SongsLeft                bool      `json:"songs_left,omitempty"`   // the rest of them is looked at at the next mount
+	CoversLeft               bool      `json:"covers_left,omitempty"`
 	Artwork                  int       `json:"artwork_resized"`
 	ArtworkReconciled        int       `json:"artwork_reconciled,omitempty"`
 	OrphanArtwork            int       `json:"orphan_artwork_references"`
@@ -443,6 +447,9 @@ func healWithHooksAndResizedContextPreChecked(
 		return r, nil, err
 	}
 	if !preChecked {
+		if beforeIntegrityCheck != nil && !isHistory {
+			beforeIntegrityCheck(ctx)
+		}
 		var check string
 		if err := db.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&check); err != nil {
 			return r, nil, err
@@ -873,6 +880,39 @@ func healMountContext(ctx context.Context, mount string, opts MountOptions) (Rep
 	return r, err
 }
 
+// Why a mount leaves out what reads the whole library (tried).
+const (
+	checkTooLong = "the check of this library takes longer than an insertion has time"
+	checkSlow    = "a large library is gone through at one in four insertions"
+)
+
+// timeLeft is the time until ctx ends, 0 without an end.
+func timeLeft(ctx context.Context) time.Duration {
+	if dl, ok := ctx.Deadline(); ok {
+		return time.Until(dl)
+	}
+	return 0
+}
+
+// editsReserve is what the check of a library leaves of a mount's time for the edits that wait: a third of it at most.
+const editsReserve = 3 * time.Second
+
+func allBut(ctx context.Context, reserve time.Duration) (context.Context, context.CancelFunc) {
+	if dl, ok := ctx.Deadline(); ok {
+		left := time.Until(dl)
+		return context.WithTimeout(ctx, left-min(reserve, left/3))
+	}
+	return ctx, func() {}
+}
+
+// halfOfTheTime is ctx with half of the time that is left of it.
+func halfOfTheTime(ctx context.Context) (context.Context, context.CancelFunc) {
+	if dl, ok := ctx.Deadline(); ok {
+		return context.WithTimeout(ctx, time.Until(dl)/2)
+	}
+	return ctx, func() {}
+}
+
 // settleLibraryCheck is the one place that decides whether a mount is ready. A writable
 // mount that reports itself healthy without a concluded check is deferred: nothing is
 // published or replayed on a library that was not compared, and the next mount compares
@@ -922,6 +962,9 @@ func libraryHasPlaylists(ctx context.Context, db *sql.DB) (bool, error) {
 	err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM Playlist) OR EXISTS(SELECT 1 FROM PlaylistEntity)").Scan(&has)
 	return has, err
 }
+
+// beforeIntegrityCheck, when a test sets it, runs before the check of the whole library. Nil in production.
+var beforeIntegrityCheck func(ctx context.Context)
 
 // beforeCollapseVerify, when a test sets it, runs before the verified snapshot of a
 // collapsed library is read. Nil in production.
@@ -1201,6 +1244,11 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 	var lastManifest dbSnapshotManifest
 	var extractEmbedded func(context.Context, string) ([]byte, error)
 	var artCache *artworkDirCache
+	// What the last mounts found in order (checked.go), for the mounts alone: a full heal looks at everything. It is kept however
+	// this one ends.
+	var mem *checked
+	ended, lookedAtAll := true, false
+	defer func() { mem.save(ended, lookedAtAll) }()
 
 	for attempt := 0; attempt < 2; attempt++ {
 		if st != nil {
@@ -1506,12 +1554,57 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 		preChecked := false
 		// As the library arrived: the track pass below rolls a hot journal back.
 		pendingJournal := hasPendingJournal(path)
+		// leftOut is why this mount leaves out what reads the whole library, "" when it does not: the check, the search in all paths and the
+		// upkeep behind it. With edits waiting only a check that no insertion comes to the end of is left out.
+		leftOut := ""
+		if dl, ok := ctx.Deadline(); ok && dataOnly {
+			if t, out := leaveOut(checkTriedPath(mount), hdrSize, time.Until(dl)); out && t.Cut {
+				leftOut = checkTooLong
+			} else if q := opts.QueuedEdits; out && (q == nil || !q.Waiting()) {
+				leftOut = checkSlow
+			}
+		}
+		// passed keeps for the next mounts how this one got through the library. all: what there was of time when it began. A check that was
+		// cut off stays so, also when the upkeep came to the end of its own in what was left: the edits wait for that check, not for this one.
+		cutOff := false
+		passed := func(all, took time.Duration, cut bool) {
+			if cutOff {
+				return
+			}
+			cutOff = cut
+			t := tried{Size: hdrSize, MS: all.Milliseconds(), Cut: cut}
+			if cut {
+				t.Left = leaveCut
+			} else if took >= slowFrom {
+				t.Left = leaveSlow
+			}
+			if lastManifest.Current != nil {
+				t.Left = min(t.Left, leaveBacked)
+			}
+			if !dataOnly || all <= 0 {
+				return
+			}
+			if t.Left == 0 {
+				_ = os.Remove(checkTriedPath(mount))
+				return
+			}
+			t.write(checkTriedPath(mount))
+		}
+		passBegan, passAll := time.Now(), timeLeft(ctx)
+		ahead := false // the library was read from its start to its end
+		readAhead := func(c context.Context) { ahead = ahead || rbstate.ReadAhead(c, path) }
 		// integrityCheck reads the whole library, once a mount, and restores a damaged one. When only
 		// cctx, a part of the mount's time, ends first it says so by leaving preChecked false.
 		integrityCheck := func(cctx context.Context) (mountCheck, error) {
 			var chk string
-			rbstate.ReadAhead(cctx, path)
+			readAhead(cctx)
+			if beforeIntegrityCheck != nil {
+				beforeIntegrityCheck(cctx)
+			}
 			chkErr := db.QueryRowContext(cctx, "PRAGMA quick_check").Scan(&chk)
+			if chkErr != nil && errors.Is(cctx.Err(), context.DeadlineExceeded) {
+				passed(passAll, 0, true)
+			}
 			if chkErr != nil && ctx.Err() == nil && cctx.Err() != nil && isContextStop(cctx, chkErr) {
 				return mountCheckDone, nil
 			}
@@ -1619,6 +1712,14 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 				// cannot be read: it is judged below as the changed library it is.
 			}
 			lc.leaveOpen("the mount budget ended during the comparison")
+			if leftOut != "" {
+				// Without its check there is still an answer to the question whether it is a collapse of its snapshot.
+				has, perr := libraryHasPlaylists(ctx, db)
+				if !collapsePossible(*manifest.Current, dbUUID) || perr == nil && has {
+					lc.conclude()
+					return mountCheckDone, nil
+				}
+			}
 			if out, cerr := integrityCheck(ctx); out != mountCheckDone {
 				return out, cerr
 			}
@@ -1713,13 +1814,13 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 				q.NotApplied(QueuedEditsNotChecked)
 				return mountCheckDone, nil
 			}
-			if !preChecked {
-				// The base heal needs this check anyway and does not repeat it. On a library too large
-				// for it, half of the time stays for the path pass, which gets on without it.
-				cctx, cancel := ctx, context.CancelFunc(func() {})
-				if dl, hasDL := ctx.Deadline(); hasDL {
-					cctx, cancel = context.WithTimeout(ctx, time.Until(dl)/2)
-				}
+			// Into a library whose check no insertion comes to the end of they go unchecked. They waited for good, and Engine writes into it
+			// unchecked at every use. A page that is damaged where they go ends the write, and nothing of it is kept.
+			if !preChecked && leftOut == "" {
+				// The base heal needs this check anyway and does not repeat it. The DJ has asked for these edits and for
+				// nothing else: they get all the time there is but what it takes to write them. With half of it a very
+				// large library was never checked to its end; the path pass can wait.
+				cctx, cancel := allBut(ctx, editsReserve)
 				out, cerr := integrityCheck(cctx)
 				cancel()
 				switch {
@@ -1920,7 +2021,24 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 			attachRestoreMeta(&r)
 			return r, err
 		}
+		if leftOut != "" && !preChecked && !shortBudget {
+			st.skip(HealDeferred, "left out: "+leftOut, HealStepPaths, HealStepLibrary, HealStepArtwork, HealStepOverviews, HealStepHistory)
+			closeErr := db.Close()
+			r.BaseHealDeferred = true
+			r.Healthy = closeErr == nil
+			attachRestoreMeta(&r)
+			return r, closeErr
+		}
 		st.begin(HealStepPaths)
+		if dataOnly {
+			mem = readChecked(mount, dbUUID)
+			// Every step from here on reads the library, table by table: a request to the drive for every page. Read once from its
+			// start to its end it is in memory for all of them. Of a library that takes longer than half of the time there is, the rest
+			// is read by the check of the whole library, if there is time for one.
+			half, cancel := halfOfTheTime(ctx)
+			readAhead(half)
+			cancel()
+		}
 		passRes, err := runMountTrackPass(ctx, db, mount, &r, mountTrackPassOptions{
 			runNFD:     true,
 			runDropbox: true,
@@ -2084,12 +2202,18 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 		dropboxFixed := r.DropboxLocalized
 		st.begin(HealStepLibrary)
 		if !preChecked {
-			rbstate.ReadAhead(ctx, path) // the heal begins with the check of the whole library
+			readAhead(ctx) // the heal begins with the check of the whole library
 		}
-		r, resizedIDs, err = healWithHooksAndResizedContextPreChecked(ctx, db, dataOnly, false, recoverStripped, preChecked, nil, nil)
+		r, resizedIDs, err = healWithHooksAndResizedContextPreChecked(withChecked(ctx, mem), db, dataOnly, false, recoverStripped, preChecked, nil, nil)
 		r.ReserveFixed = fixed
 		r.PathsNormalized = pathsFixed
 		r.DropboxLocalized = dropboxFixed
+		if cut := err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded); cut || err == nil {
+			passed(passAll, time.Since(passBegan), cut)
+		}
+		if err == nil && mem != nil {
+			mem.from = mem.next // its changes are written
+		}
 		if err != nil {
 			_ = db.Close()
 			if dataOnly && budgetExpired(ctx, err) {
@@ -2123,13 +2247,14 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 				return recoverMarkerFailed(r, mount, rmErr)
 			}
 		}
-		st.end(HealDone, libraryChanges(r), "", libraryDetail, r.Playlists, r.PlaylistEntities, r.Waveforms, r.Loops, r.OwnAnalyses, r.Artwork, r.ReanalysisPending)
+		status, note := r.howFar(r.SongsKnown, r.SongsLeft)
+		st.end(status, libraryChanges(r), note, libraryDetail, r.Playlists, r.PlaylistEntities, r.Waveforms, r.Loops, r.OwnAnalyses, r.Artwork, r.ReanalysisPending)
 		artCache = newArtworkDirCache()
 		extractEmbedded = resolveEmbeddedArtworkExtractor(opts)
 		if ctx.Err() == nil {
 			st.begin(HealStepArtwork)
 			resized, reconciled := r.Artwork, r.ArtworkReconciled
-			if artErr := reconcileLibraryArtwork(ctx, db, mount, resizedIDs, extractEmbedded, artCache, &r); artErr != nil {
+			if artErr := reconcileLibraryArtwork(withChecked(ctx, mem), db, mount, resizedIDs, extractEmbedded, artCache, &r); artErr != nil {
 				_ = db.Close()
 				if dataOnly && budgetExpired(ctx, artErr) {
 					st.stop(HealDeferred, stepBudgetEnded)
@@ -2142,7 +2267,8 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 				attachRestoreMeta(&r)
 				return r, artErr
 			}
-			st.end(HealDone, r.Artwork-resized+r.ArtworkReconciled-reconciled, "", artworkDetail, r.ArtworkReconciled-reconciled, r.Artwork-resized, r.OrphanArtwork)
+			status, note := r.howFar(r.CoversKnown, r.CoversLeft)
+			st.end(status, r.Artwork-resized+r.ArtworkReconciled-reconciled, note, artworkDetail, r.ArtworkReconciled-reconciled, r.Artwork-resized, r.OrphanArtwork)
 		} else {
 			st.skip(HealDeferred, stepBudgetEnded, HealStepArtwork)
 		}
@@ -2172,10 +2298,12 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 		break
 	}
 
-	r, err = finishHistoryHeal(ctx, path, mount, maxSessions, dataOnly, extractEmbedded, artCache, r, st)
+	r, err = finishHistoryHeal(withChecked(ctx, mem), path, mount, maxSessions, dataOnly, extractEmbedded, artCache, r, st)
 	if err != nil {
 		return r, err
 	}
+	ended = ctx.Err() == nil
+	lookedAtAll = ended && !r.BaseHealDeferred
 	checkAndQuarantineSidecars(ctx, mount, dbDir, &r)
 	// Settled here as well as on return: a library that was not compared, or that
 	// collapsed while it was mounted, must not become the next verified snapshot.
@@ -2199,6 +2327,17 @@ const (
 	stepBudgetEnded    = "the mount budget ended"
 	historyDetail      = "cleaned=%d compacted=%v pruned=%v playlists=%d entities=%d waveforms=%d loops=%d artwork-resized=%d artwork-reconciled=%d"
 )
+
+// howFar is how a step over all songs or all covers ended (checked.go), in the words of the journal.
+func (r Report) howFar(known int, left bool) (status, note string) {
+	if known > 0 {
+		note = fmt.Sprintf("known=%d", known)
+	}
+	if !left {
+		return HealDone, note
+	}
+	return HealDeferred, strings.TrimSpace(note + " its share of the time ended, goes on at the next mount")
+}
 
 // libraryChanges is the number of rows the base heal of a library changed.
 func libraryChanges(r Report) int {
@@ -2268,6 +2407,7 @@ func finishHistoryHeal(
 			return quarantineCorruptHistory(fmt.Errorf("hm.db has invalid or truncated SQLite header (%w)", errDatabaseCorrupt))
 		}
 		if dataOnly {
+			rbstate.ReadAhead(ctx, history) // the steps below go through it table by table, as with the library
 			hdb, e := openContext(ctx, history, false)
 			if e != nil {
 				if historyBudgetExpired(ctx, e) || budgetExpired(ctx, e) {

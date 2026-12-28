@@ -598,7 +598,8 @@ func (r *pendingRun) outOfTime(err error) bool { return err != nil && r.ctx.Err(
 func (r *pendingRun) run() error {
 	// EXTRA also syncs the directory after the journal's removal, which is what commits. Without it a
 	// drive pulled out just then could roll the portion back and already have the shorter queue.
-	const pragmas = "_pragma=busy_timeout(5000)&_pragma=synchronous(EXTRA)"
+	// The library of a drive can be too large for a check inside an insertion: a page that is damaged is to end the write, not to spread.
+	const pragmas = "_pragma=busy_timeout(5000)&_pragma=synchronous(EXTRA)&_pragma=cell_size_check(1)"
 	db, err := OpenLibraryRW(r.ctx, r.root, pragmas)
 	if err != nil {
 		return err
