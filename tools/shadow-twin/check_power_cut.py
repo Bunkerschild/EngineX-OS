@@ -870,6 +870,10 @@ def main() -> int:
         got = json.loads((run / f"{name}.json").read_text())
         return report(run, got["results"], json.loads((run / "before.json").read_text()), json.loads((run / "after.json").read_text()), name, rekordbox)
     if args.what == "cuts" and args.guardian:
+        if not os.environ.get("POWER_CUT_PRIVATE"):
+            # The cards are mounted on the host: a sandbox of somebody else's that starts meanwhile copies the mount and keeps it, and the next
+            # card at the same place then shows what is still in memory of the one before.
+            os.execvpe("unshare", ["unshare", "-m", "--propagation", "private", sys.executable, *sys.argv], {**os.environ, "POWER_CUT_PRIVATE": "1"})
         return cuts(OnThisHost(Path(args.guardian).absolute(), power / "mnt"), run, args.seed, args.most, args.drop, rekordbox, name)
     p = Player()
     if args.what == "cuts":
