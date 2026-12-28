@@ -2504,7 +2504,11 @@ static int after_mount_at(const char *mount_path,const char *label_target,const 
     }
     release_post(); // the visible tree is final; a bridge or guardian run below must not hold edisksd's monitor
     int done=0;
-    if(pioneer&&mode!=MOUNT_POST){const char *rb=RB_BRIDGE_PATH();char remaining[32];int64_t left=deadline-now_ms();snprintf(remaining,sizeof remaining,"%lld",(long long)(left>0?left:1));setenv("ENGINEX_HOOK_REMAINING_MS",remaining,1);char *const a[]={(char *)rb,"--mount-path",(char *)mount_path,NULL};int bridge_rc=run(a,deadline);unsetenv("ENGINEX_HOOK_REMAINING_MS");if(!bridge_rc)done=CONVERTED;else{int is_sd=(label_target&&strstr(label_target,"mmcblk"))||(src&&strstr(src,"mmcblk"));ran_out=errno!=ETIMEDOUT&&run_exit==ROOM_NONE&&!hfs_ro;if(errno==ETIMEDOUT){done=TIMED_OUT;set_preparing_error(label_target,src,is_sd?"SD card conversion timed out":"USB conversion timed out");note("bridge timed out on",label_target,errno);if(mode!=MOUNT_PRE)start_import(label_target);}else{set_preparing_error(label_target,src,is_sd?"SD card conversion failed":"USB conversion failed");note("bridge failed on",label_target,errno);}}}
+    if(pioneer&&mode!=MOUNT_POST){const char *rb=RB_BRIDGE_PATH();char remaining[32];int64_t left=deadline-now_ms();snprintf(remaining,sizeof remaining,"%lld",(long long)(left>0?left:1));setenv("ENGINEX_HOOK_REMAINING_MS",remaining,1);char *const a[]={(char *)rb,"--mount-path",(char *)mount_path,NULL};
+        // MOUNT_PRE: the drive is where Engine has not been told of it (the private mount, or the stage before it is moved).
+        // Only then may rb-bridge undo a cut change or put a library aside: nobody can have it open.
+        if(mode==MOUNT_PRE)setenv("ENGINEX_DRIVE_UNSEEN","1",1);
+        int bridge_rc=run(a,deadline);unsetenv("ENGINEX_HOOK_REMAINING_MS");unsetenv("ENGINEX_DRIVE_UNSEEN");if(!bridge_rc)done=CONVERTED;else{int is_sd=(label_target&&strstr(label_target,"mmcblk"))||(src&&strstr(src,"mmcblk"));ran_out=errno!=ETIMEDOUT&&run_exit==ROOM_NONE&&!hfs_ro;if(errno==ETIMEDOUT){done=TIMED_OUT;set_preparing_error(label_target,src,is_sd?"SD card conversion timed out":"USB conversion timed out");note("bridge timed out on",label_target,errno);if(mode!=MOUNT_PRE)start_import(label_target);}else{set_preparing_error(label_target,src,is_sd?"SD card conversion failed":"USB conversion failed");note("bridge failed on",label_target,errno);}}}
     if(heal) {
 		char timeout[32];
 		int64_t left=deadline-now_ms();

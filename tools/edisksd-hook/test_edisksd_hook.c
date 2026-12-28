@@ -683,6 +683,21 @@ static void test_eject_runs_cue_writeback(const char *root) {
 // A drive that is ejected properly is noted, after the last write to it, so that its next insertion does not compare its indexes
 // (pkg/dbhealer/indexes.go). One that is pulled is not noted, and neither is one that no insertion has compared.
 static int unmount_busy(struct libmnt_context *c);
+// rb-bridge is told whether Engine can have the drive's library open: only the run before the drive is shown may undo a change
+// that was cut off, or put a library aside (pkg/bridge).
+static void test_the_bridge_is_told_whether_the_drive_is_unseen(const char *root) {
+    char vol[PATH_MAX],p[PATH_MAX],log[PATH_MAX],script[PATH_MAX*2];
+    join(vol,MEDIA_ROOT,"UNSEEN");join(p,vol,"PIONEER/rekordbox");assert(!make_dirs(p));
+    join(p,vol,"PIONEER/rekordbox/export.pdb");write_file(p,"db");
+    join(log,root,"unseen.log");join(test_rb_bridge,root,"unseen-bridge");
+    snprintf(script,sizeof script,"#!/bin/sh\necho \"unseen=$ENGINEX_DRIVE_UNSEEN\" >> '%s'\n",log);
+    write_file(test_rb_bridge,script);assert(!chmod(test_rb_bridge,0700));
+    after_mount_at(vol,vol,"/dev/sdz1",MOUNT_PRE,now_ms()+4000);
+    after_mount_at(vol,vol,"/dev/sdz1",MOUNT_FULL,now_ms()+4000);
+    expect_file(log,"unseen=1\nunseen=\n");
+    test_rb_bridge[0]=0;unlink(log);
+    puts("rb-bridge is told that the drive is unseen before the mount, and not behind it: PASS");
+}
 static void test_eject_notes_the_compared_library(const char *root) {
     char vol[PATH_MAX],p[PATH_MAX],log[PATH_MAX],script[PATH_MAX*2],want[PATH_MAX+32];
     join(vol,MEDIA_ROOT,"NOTE-STICK");
@@ -5026,7 +5041,7 @@ int main(int argc,char **argv) {
     join(test_media,root,"media");join(test_library,root,"libraries");join(test_runtime,root,"runtime");
     join(test_legacy_library,root,"legacy-libraries");join(test_utab,root,"utab");assert(!make_dirs(test_utab));
     join(test_transient_dir,root,"transient");assert(!make_dirs(test_transient_dir));
-    assert(!make_dirs(test_media));test_guardian_window_floor();test_paths_and_copy(root);test_premount_shallow_walk_large_assets(root);test_eject_stops_the_background_import(root);test_eject_stops_the_remount_helper(root);test_eject_runs_cue_writeback(root);test_eject_notes_the_compared_library(root);test_eject_writeback_overrun(root);test_fat_flush_error_on_eject();test_eject_in_sync_runs_nothing(root);test_eject_pending_cues_through_the_gateway(root);test_only_an_eject_marks_the_stick(root);test_refused_eject_names_who_holds_the_drive(root);test_leftover_mount_folder(root);test_compat_symlink_root(root);test_time();test_slow_marker_follows_every_export_file(root);test_only_an_export_makes_a_rekordbox_stick(root);test_monitor_sees_plain_device_mount(root);test_monitor_hides_new_and_old_view_names(root);test_hfs_rw_unit(root);test_hfs_gen2_unit(root);test_review_r2_proofs(root);test_apfs_unit(root);test_issue_372_post_mount_no_root_scan(root);test_issue_373_bounded_reap_unit(root);test_removable_bdi_tuning(root);
+    assert(!make_dirs(test_media));test_guardian_window_floor();test_paths_and_copy(root);test_premount_shallow_walk_large_assets(root);test_eject_stops_the_background_import(root);test_eject_stops_the_remount_helper(root);test_eject_runs_cue_writeback(root);test_eject_notes_the_compared_library(root);test_the_bridge_is_told_whether_the_drive_is_unseen(root);test_eject_writeback_overrun(root);test_fat_flush_error_on_eject();test_eject_in_sync_runs_nothing(root);test_eject_pending_cues_through_the_gateway(root);test_only_an_eject_marks_the_stick(root);test_refused_eject_names_who_holds_the_drive(root);test_leftover_mount_folder(root);test_compat_symlink_root(root);test_time();test_slow_marker_follows_every_export_file(root);test_only_an_export_makes_a_rekordbox_stick(root);test_monitor_sees_plain_device_mount(root);test_monitor_hides_new_and_old_view_names(root);test_hfs_rw_unit(root);test_hfs_gen2_unit(root);test_review_r2_proofs(root);test_apfs_unit(root);test_issue_372_post_mount_no_root_scan(root);test_issue_373_bounded_reap_unit(root);test_removable_bdi_tuning(root);
     if(argc>1&&!strcmp(argv[1],"--media-ro")){test_read_only_mount();test_read_only_answer_is_kept();test_read_only_one_question_for_one_plug();}
     if(argc>1&&(!strcmp(argv[1],"--instant")||!strcmp(argv[1],"--mounts")))test_hfs_instant_check(root);
     if(argc>1&&(!strcmp(argv[1],"--pull-folder")||!strcmp(argv[1],"--mounts")))test_hotpull_removes_mount_folder(root);

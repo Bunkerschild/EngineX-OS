@@ -568,7 +568,7 @@ def insert_again(p: Player, image: Path, rekordbox: bool) -> tuple[dict, str]:
     said = []
     try:
         if rekordbox:
-            r = sh(*twin.ns_chroot_cmd(A, "ENGINEX_HOOK_REMAINING_MS=17000 /usr/local/bin/rb-bridge --mount-path /media/CUT 2>&1"), check=False)
+            r = sh(*twin.ns_chroot_cmd(A, "ENGINEX_DRIVE_UNSEEN=1 ENGINEX_HOOK_REMAINING_MS=17000 /usr/local/bin/rb-bridge --mount-path /media/CUT 2>&1"), check=False)
             said.append(f"rb-bridge rc={r.returncode} {r.stdout.strip()[-1500:]}")
         r = sh(*twin.ns_chroot_cmd(A, "/usr/local/bin/engine-guardian --heal-mount /media/CUT --data-only --timeout 13715ms --ui-dir /data/enginex/cut-ui 2>&1"), check=False)
         said.append(f"guardian rc={r.returncode} {r.stdout.strip()[-1500:]}")
@@ -598,12 +598,13 @@ class OnThisHost:
         said = ""
         with mounted(image, self.at) as mnt:
             if rekordbox:  # first, as the mount hook does: rb-bridge lies beside the guardian
-                b = sh(str(self.guardian.with_name("rb-bridge")), "--mount-path", str(mnt), check=False, env={**os.environ, "ENGINEX_HOOK_REMAINING_MS": "17000"})
+                b = sh(str(self.guardian.with_name("rb-bridge")), "--mount-path", str(mnt), check=False, env={**os.environ, "ENGINEX_HOOK_REMAINING_MS": "17000", "ENGINEX_DRIVE_UNSEEN": "1"})
                 said = f"rb-bridge rc={b.returncode} {(b.stdout + b.stderr).strip()[-900:]} | "
             ui = self.at.with_name("cut-ui")
             ui.mkdir(exist_ok=True)
             t = time.monotonic()
-            r = sh(str(self.guardian), "--heal-mount", str(mnt), "--data-only", "--timeout", "13715ms", "--ui-dir", str(ui), check=False)
+            # The mount hook runs the guardian only on a drive without a rekordbox export.
+            r = sh(*(["true"] if rekordbox else [str(self.guardian), "--heal-mount", str(mnt), "--data-only", "--timeout", "13715ms", "--ui-dir", str(ui)]), check=False)
             took = time.monotonic() - t
             shutil.rmtree(out, ignore_errors=True)
             (out / DB).mkdir(parents=True)

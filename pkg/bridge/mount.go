@@ -25,6 +25,7 @@ import (
 
 // MountOptions are one window's.
 type MountOptions struct {
+	Unseen   bool      // the mount hook: Engine has not been told of the drive, nobody can have its library open
 	Deadline   time.Time // the hook's kill; zero for a run by hand, which has no limit
 	Publish    bool      // the job's remount asked for the window: nobody waits, staged data may use all of it
 	Full       bool      // a run by hand: never stat-only, no budget
@@ -378,6 +379,7 @@ func ConvertAtMount(ctx context.Context, mount string, o MountOptions) (res Moun
 			err = fmt.Errorf("%w: %w", ErrNoRoom, err)
 		}
 	}()
+	rollBack(ctx, dir, o.Unseen) // before the first look: one that only reads cannot
 	allowed, err := allowBridgeImport(ctx, mount, dir, true)
 	if errors.Is(err, context.DeadlineExceeded) && deadlineReached() {
 		return stopAtDeadline() // the worker checks consent under the same volume lock
