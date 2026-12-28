@@ -18,6 +18,7 @@ import legacy_names as legacy
 import argparse
 import concurrent.futures
 import datetime
+import gzip
 import json
 import os
 import re
@@ -818,7 +819,7 @@ def start_services(side: str, src_dir: Path | None = None, ask_ui: bool = True) 
                 dst.unlink(missing_ok=True)
 
     # Install latest enginex-suite (as shadow-twin-sync + stream-sync symlink) and alsa-null-fixture.so
-    for f in ("shadow-twin-sync", "stream-sync", "alsa-null-fixture.so", "alsa-clock.txt"):
+    for f in ("shadow-twin-sync", "stream-sync", "alsa-null-fixture.so", "alsa-clock.txt", "enginex-suite.gz"):
         (sdir / "tmp" / f).unlink(missing_ok=True)
     shutil.copy2(WORK / "bin/enginex-suite", sdir / "tmp/shadow-twin-sync")
     (sdir / "tmp/stream-sync").symlink_to("shadow-twin-sync")
@@ -827,8 +828,13 @@ def start_services(side: str, src_dir: Path | None = None, ask_ui: bool = True) 
     (sdir / "tmp/ui-eval.js").write_text("noop\nvoid 0;\n")
     (sdir / "tmp/engine_runguard.lock").unlink(missing_ok=True)
 
+    # The suite executable is staged directly for the sandbox services.  The guard's
+    # stock launcher still expects its read-only archive, so provide the same bytes
+    # under /tmp instead of emitting a missing-archive error on every start.
+    with gzip.open(sdir / "tmp/enginex-suite.gz", "wb", compresslevel=1) as archive:
+        archive.write((WORK / "bin/enginex-suite").read_bytes())
     # Run engine-ui-guard pre (writes /run/enginex-assignments/role, StreamingAccounts.json, etc.)
-    subprocess.run(ns_chroot_cmd(side, "/etc/enginex/engine-ui-guard pre"), check=True)
+    subprocess.run(ns_chroot_cmd(side, "ENGINEX_SUITE_SHARE=/tmp /etc/enginex/engine-ui-guard pre"), check=True)
 
     # Start stream-sync (--deemixd="" avoids spawning deemixd; --disable-guard avoids SCHED_IDLE starvation under software GL)
     sync_log = open(sdir / "logs/stream-sync.log", "w")

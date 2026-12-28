@@ -231,3 +231,15 @@ SHADOW_TWIN_WORK=/var/tmp/<fresh> SHADOW_TWIN_BOARD=JC11 SHADOW_TWIN_CARD=card0 
 ```
 
 `SHADOW_TWIN_PANEL`: 270 on the players and PRIME GO, 90 on PRIME 4 and PRIME 4 G2; SYSTEM ONE takes 180 and `SHADOW_TWIN_HEADLESS=800x1280`.
+
+## Long-run bench
+
+The long-run helpers keep the soak outside `enginex-run` because a 24-hour job must not hold the host-exclusive lock. They pin the two-player run to two cores, lower its priority, and record resource samples once a minute.
+
+```sh
+tools/shadow-twin/long2.sh <name> <ref> <minutes> <seed>
+tools/shadow-twin/long1.sh <name> <board> <minutes> <seed>
+python3 tools/shadow-twin/growth.py /root/build/v6p0/runs/long-<name>.tsv
+```
+
+`growth.py` reports the first value at or after ten minutes, the least-squares slope per hour, the spread of interval slopes, and the 24-hour projection. A missing post-ten-minute sample is reported as `n/a`.
