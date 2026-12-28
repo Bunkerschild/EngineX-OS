@@ -9,5 +9,5 @@ cd $TWIN_TREE; echo "tree $(git log --oneline -1)" > $D/runs/long-$N.out
 nice -n 5 python3 tools/shadow-twin/twin.py build --local > $D/runs/long-$N-build.txt 2>&1; echo "build rc=$?" >> $D/runs/long-$N.out
 # not through enginex-run: a run of a day would keep the host lock, and one job that wants the host alone would then stop everybody
 export ENGINEX_RUN_HELD=1
-taskset -c ${LONG_CORES:-0,1} bash -c "python3 tools/shadow-twin/dj_set.py --minutes $MIN --seed $SEED --restart 0 $* > $D/runs/long-$N-set.txt 2>&1 & p=\$!; python3 $D/longwatch.py $SHADOW_TWIN_WORK $D/runs/long-$N.tsv \$p 60 2>> $D/runs/long-$N.out & wait \$p; echo set rc=\$? >> $D/runs/long-$N.out"
+nice -n 5 taskset -c ${LONG_CORES:-0,1} bash -c "python3 tools/shadow-twin/dj_set.py --minutes $MIN --seed $SEED --restart 0 $* > $D/runs/long-$N-set.txt 2>&1 & p=\$!; python3 $D/longwatch.py $SHADOW_TWIN_WORK $D/runs/long-$N.tsv \$p 60 2>> $D/runs/long-$N.out & wait \$p; echo set rc=\$? >> $D/runs/long-$N.out"
 echo "ended $(date -u +%T)" >> $D/runs/long-$N.out
