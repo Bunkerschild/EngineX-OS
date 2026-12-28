@@ -94,6 +94,8 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **The on-screen keyboard has ě and ů (an owner's PRIME 4+: "Only ě and ů are missing")** | `tools/ui-mod/build_packs.py`, `tools/ui-mod/keyboard_layouts/en_US/main.qml` | 1459 | b12bf82ec | an owner's PRIME 4+ |
 | **`start-stems.sh`: Stems for a drive, question by question (written by jacekruf, PRIME 4 G2)** | `tools/stems/start-stems.sh`, `tools/az01-packer/build-installer.sh` | 1460 | c2e44cc74 | an owner's Linux computer |
 | **The rating window says what made the Stems, and in which quality (asked for by apiccione76, SC LIVE 4)** | `tools/ui-mod/build_packs.py` (Track Info), `pkg/webui/tidal_gateway.go`, `pkg/webui/deck_track.go` | 1461 | 671e45195 | not yet on a unit |
+| **A Traktor record of the second generation runs evenly and at its speed, and its place is right, also straight from the cartridge on a microphone input (mazyngaz, PRIME 4 and PRIME 4+: "wow and flutter")** | `tools/ui-mod/dvs_motion.h`, `tools/ui-mod/dvs_curve.h`, `tools/dvs/dvs_decoder.c`, `tools/dvs/tc_synth.h`, `tools/ui-mod/engine_ui_hook.c` | 1462–1463 | 721afe0df | not yet on a unit |
+| **The log of a PRIME 4 / 4+ says how its mixer stands (ArthurEschner: CUE of a channel on LINE heard at the Main output; its cause was not found, and nothing you hear changes)** | `tools/ui-mod/mixer_inputs.h`, `tools/ui-mod/engine_ui_hook.c`, `rootfs-overlay/etc/enginex/engine-ui-guard` | 1464 | 05b9221c2, 0bcd8e576, 59b80537f | not yet on a unit |
 
 ## 1b. Deferred to the next update
 
