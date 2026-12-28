@@ -69,7 +69,7 @@
 TIDAL、网易云音乐、Spotify、Deezer、SoundCloud、Beatport 与 Apple Music 列在同一页，大多数用手机扫码就能登录。
 
 - 歌单、收藏和搜索都在设备自己的浏览界面里。放过的曲目会留在设备上，没有网络也能再放。
-- Spotify 用来浏览和搜索；播放时，声音来自你已登录的另一个服务。
+- Spotify 用来浏览和搜索；播放时，声音来自你已登录的另一个服务。Apple Music 在二代机型上由 Engine 自带的 Apple Music 播放；一代机型需要你自己运行的助手程序。
 - WebDAV、NAS、OneDrive 与 Google Drive 就排在它们旁边。
 
 **适用机型**：全部 16 款 · [在指南中查看](https://enginexdj.com/?lang=s#streaming)
@@ -84,7 +84,7 @@ TIDAL、网易云音乐、Spotify、Deezer、SoundCloud、Beatport 与 Apple Mus
 
 插上用 rekordbox 5、6 或 7 准备好的 U 盘，歌单、Cue、Loop、网格、封面和波形都在，不用重新分析。
 
-- 用网线连接 CDJ-3000、XDJ-AZ 或电脑上的 rekordbox：互相浏览磁盘、交接 MASTER，并看到对方的波形。
+- 用网线连接 CDJ-3000、XDJ-AZ 或电脑上的 rekordbox：互相浏览磁盘、交接 MASTER。播放器、PRIME 4、PRIME 4+、PRIME 4 G2 与 SC LIVE 4 还会显示对方的波形。
 - Pro DJ Link 默认关闭，在 `设置 → 服务 → Pro DJ Link` 开启。
 
 **适用机型**：全部 16 款 · [在指南中查看](https://enginexdj.com/?lang=s#rekordbox)
@@ -151,7 +151,7 @@ TIDAL、网易云音乐、Spotify、Deezer、SoundCloud、Beatport 与 Apple Mus
 
 <a href="https://enginexdj.com/?lang=s#h-safe"><img src="./docs/assets/screenshots/zh-CN/25-profile-safety.png" align="right" width="400" alt="保护你的磁盘，演出时反应更快"></a>
 
-借来的 U 盘可以用只读方式打开：照常播放，盘上什么都不会写入。插盘时设备会问你一次。
+借来的 U 盘可以用只读方式打开：照常播放，盘上什么都不会写入。想在每次插盘时被询问，请选 `配置 → 曲库 → 只读媒体 → 插入时询问`。
 
 - `设备拔出保护`（默认开启）：U 盘被误拔，正在播放的曲目也会继续。
 - `载入曲目增益` 让每首歌一样响，`0dB 防破音软限幅` 防止主输出破音（两者默认关闭）。

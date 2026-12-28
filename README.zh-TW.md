@@ -69,7 +69,7 @@
 TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport 與 Apple Music 列在同一頁，大多數用手機掃碼就能登入。
 
 - 歌單、收藏和搜尋都在設備自己的瀏覽畫面裡。播過的曲目會留在設備上，沒有網路也能再播。
-- Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。
+- Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。Apple Music 在二代機型上由 Engine 內建的 Apple Music 播放；一代機型需要你自己執行的助手程式。
 - WebDAV、NAS、OneDrive 與 Google Drive 就排在它們旁邊。
 
 **適用機型**：全部 16 款 · [在指南中查看](https://enginexdj.com/?lang=t#streaming)
@@ -84,7 +84,7 @@ TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport 與 Apple Mus
 
 插上用 rekordbox 5、6 或 7 準備好的隨身碟，歌單、Cue、Loop、網格、封面和波形都在，不用重新分析。
 
-- 用網路線連接 CDJ-3000、XDJ-AZ 或電腦上的 rekordbox：互相瀏覽磁碟、交接 MASTER，並看到對方的波形。
+- 用網路線連接 CDJ-3000、XDJ-AZ 或電腦上的 rekordbox：互相瀏覽磁碟、交接 MASTER。播放機、PRIME 4、PRIME 4+、PRIME 4 G2 與 SC LIVE 4 還會顯示對方的波形。
 - Pro DJ Link 預設關閉，在 `設定 → 服務 → Pro DJ Link` 開啟。
 
 **適用機型**：全部 16 款 · [在指南中查看](https://enginexdj.com/?lang=t#rekordbox)
@@ -151,7 +151,7 @@ TIDAL、網易雲音樂、Spotify、Deezer、SoundCloud、Beatport 與 Apple Mus
 
 <a href="https://enginexdj.com/?lang=t#h-safe"><img src="./docs/assets/screenshots/zh-TW/25-profile-safety.png" align="right" width="400" alt="保護你的磁碟，演出時反應更快"></a>
 
-借來的隨身碟可以用唯讀方式開啟：照常播放，碟上什麼都不會寫入。插碟時設備會問你一次。
+借來的隨身碟可以用唯讀方式開啟：照常播放，碟上什麼都不會寫入。想在每次插碟時被詢問，請選 `設定檔 → 曲庫 → 唯讀媒體 → 插入時詢問`。
 
 - `儲存裝置拔除保護`（預設開啟）：隨身碟被誤拔，正在播放的曲目也會繼續。
 - `載入曲目增益` 讓每首歌一樣響，`0dB 防破音軟限幅` 防止主輸出破音（兩者預設關閉）。

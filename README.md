@@ -69,7 +69,7 @@ Take the vocals, the melody, the bass or the drums out of a track and bring them
 TIDAL, NetEase Cloud Music, Spotify, Deezer, SoundCloud, Beatport and Apple Music in one list. For most of them you sign in by scanning a code with your phone.
 
 - Playlists, likes and search in the unit's own browser. Tracks you have played stay on the unit and play again without a network.
-- Spotify is there for browsing and searching; the sound comes from another service you are signed in to.
+- Spotify is there for browsing and searching; the sound comes from another service you are signed in to. Apple Music plays through Engine's own Apple Music on the second-generation models; the first generation needs a helper program that you run yourself.
 - WebDAV, a NAS, OneDrive and Google Drive appear right next to them.
 
 **Works on**: All 16 models · [Read the guide](https://enginexdj.com/?lang=e#streaming)
@@ -84,7 +84,7 @@ TIDAL, NetEase Cloud Music, Spotify, Deezer, SoundCloud, Beatport and Apple Musi
 
 Plug in a stick prepared in rekordbox 5, 6 or 7: playlists, cues, loops, grids, covers and waveforms are there, and nothing is analysed again.
 
-- Connect a CDJ-3000, an XDJ-AZ or rekordbox on a computer with a network cable: browse each other's drives, hand over MASTER and see the other side's waveforms.
+- Connect a CDJ-3000, an XDJ-AZ or rekordbox on a computer with a network cable: browse each other's drives and hand over MASTER. The players, PRIME 4, PRIME 4+, PRIME 4 G2 and SC LIVE 4 also show the other side's waveforms.
 - Pro DJ Link is off by default: `Settings → Services → Pro DJ Link`.
 
 **Works on**: All 16 models · [Read the guide](https://enginexdj.com/?lang=e#rekordbox)
@@ -151,7 +151,7 @@ The unit has a page of its own, which a phone or computer in the same network op
 
 <a href="https://enginexdj.com/?lang=e#h-safe"><img src="./docs/assets/screenshots/en/25-profile-safety.png" align="right" width="400" alt="Careful with your drives, quick on stage"></a>
 
-Open a borrowed stick read-only: it plays as usual and nothing is written to it. The unit asks when you plug one in.
+Open a borrowed stick read-only: it plays as usual and nothing is written to it. To be asked for every stick, choose `Profile → Library → Read-only media → Ask when inserted`.
 
 - `Drive Removal Protection`, on from the start, keeps the playing track going when a stick is pulled by mistake.
 - `Track Gain on Load` brings tracks to the same loudness and `Master Soft Clipper` keeps the main output from clipping (both off by default).

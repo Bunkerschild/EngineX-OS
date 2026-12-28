@@ -200,9 +200,9 @@ window.ENGINEX_INTRO = {
           "e": "Playlists, likes and search in the unit's own browser. Tracks you have played stay on the unit and play again without a network."
         },
         {
-          "s": "Spotify 用来浏览和搜索；播放时，声音来自你已登录的另一个服务。",
-          "t": "Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。",
-          "e": "Spotify is there for browsing and searching; the sound comes from another service you are signed in to."
+          "s": "Spotify 用来浏览和搜索；播放时，声音来自你已登录的另一个服务。Apple Music 在二代机型上由 Engine 自带的 Apple Music 播放；一代机型需要你自己运行的助手程序。",
+          "t": "Spotify 用來瀏覽和搜尋；播放時，聲音來自你已登入的另一個服務。Apple Music 在二代機型上由 Engine 內建的 Apple Music 播放；一代機型需要你自己執行的助手程式。",
+          "e": "Spotify is there for browsing and searching; the sound comes from another service you are signed in to. Apple Music plays through Engine's own Apple Music on the second-generation models; the first generation needs a helper program that you run yourself."
         },
         {
           "s": "WebDAV、NAS、OneDrive 与 Google Drive 就排在它们旁边。",
@@ -231,9 +231,9 @@ window.ENGINEX_INTRO = {
       },
       "points": [
         {
-          "s": "用网线连接 CDJ-3000、XDJ-AZ 或电脑上的 rekordbox：互相浏览磁盘、交接 MASTER，并看到对方的波形。",
-          "t": "用網路線連接 CDJ-3000、XDJ-AZ 或電腦上的 rekordbox：互相瀏覽磁碟、交接 MASTER，並看到對方的波形。",
-          "e": "Connect a CDJ-3000, an XDJ-AZ or rekordbox on a computer with a network cable: browse each other's drives, hand over MASTER and see the other side's waveforms."
+          "s": "用网线连接 CDJ-3000、XDJ-AZ 或电脑上的 rekordbox：互相浏览磁盘、交接 MASTER。播放器、PRIME 4、PRIME 4+、PRIME 4 G2 与 SC LIVE 4 还会显示对方的波形。",
+          "t": "用網路線連接 CDJ-3000、XDJ-AZ 或電腦上的 rekordbox：互相瀏覽磁碟、交接 MASTER。播放機、PRIME 4、PRIME 4+、PRIME 4 G2 與 SC LIVE 4 還會顯示對方的波形。",
+          "e": "Connect a CDJ-3000, an XDJ-AZ or rekordbox on a computer with a network cable: browse each other's drives and hand over MASTER. The players, PRIME 4, PRIME 4+, PRIME 4 G2 and SC LIVE 4 also show the other side's waveforms."
         },
         {
           "s": "Pro DJ Link 默认关闭，在 `设置 → 服务 → Pro DJ Link` 开启。",
@@ -361,9 +361,9 @@ window.ENGINEX_INTRO = {
       "nav": { "s": "保护", "t": "保護", "e": "Safe & fast" },
       "t": { "s": "保护你的磁盘，演出时反应更快", "t": "保護你的磁碟，演出時反應更快", "e": "Careful with your drives, quick on stage" },
       "d": {
-        "s": "借来的 U 盘可以用只读方式打开：照常播放，盘上什么都不会写入。插盘时设备会问你一次。",
-        "t": "借來的隨身碟可以用唯讀方式開啟：照常播放，碟上什麼都不會寫入。插碟時設備會問你一次。",
-        "e": "Open a borrowed stick read-only: it plays as usual and nothing is written to it. The unit asks when you plug one in."
+        "s": "借来的 U 盘可以用只读方式打开：照常播放，盘上什么都不会写入。想在每次插盘时被询问，请选 `配置 → 曲库 → 只读媒体 → 插入时询问`。",
+        "t": "借來的隨身碟可以用唯讀方式開啟：照常播放，碟上什麼都不會寫入。想在每次插碟時被詢問，請選 `設定檔 → 曲庫 → 唯讀媒體 → 插入時詢問`。",
+        "e": "Open a borrowed stick read-only: it plays as usual and nothing is written to it. To be asked for every stick, choose `Profile → Library → Read-only media → Ask when inserted`."
       },
       "points": [
         {
