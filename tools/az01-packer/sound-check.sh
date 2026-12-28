@@ -49,11 +49,17 @@ stream() { # board
     if [ -d "$D/w/packs" ] && [ ! -e "$s/packs.ok" ]; then cp -a "$D/w/packs" "$s/packs" && : > "$s/packs.ok"; fi
     [ ! -f "$D/w/$b.ext2" ] || [ -f "$s/$b.ext2" ] || ln "$D/w/$b.ext2" "$s/$b.ext2"
     # Deezer's song is TIDAL's, 10 dB down.
-    if [ ! -f "$s/deezer.flac" ]; then
-        TIDAL_PREPARE=1 bash "$HERE/tidal-stems-sandbox.sh" "$s" "$b" > "$s/prepare.log" 2>&1 || true
-        ffmpeg -loglevel error -y -i "$s/plain.flac" -af volume=-10dB -c:a flac "$s/deezer.part.flac" && mv "$s/deezer.part.flac" "$s/deezer.flac"
+    if [ ! -f "$s/plain.flac" ]; then
+        TIDAL_PREPARE=1 $RUN bash "$HERE/tidal-stems-sandbox.sh" "$s" "$b" > "$s/prepare.log" 2>&1 || return 1
     fi
-    env SBX_NO_DRAW=1 SBX_TRACE=/tmp/play.bin TIDAL_SETTINGS=track_gain=0 TIDAL_DRIVER="$HERE/sound-check-stream.py" TIDAL_SECONDS=600 \
+    ffmpeg -loglevel error -y -i "$s/plain.flac" -af volume=-10dB -c:a flac "$s/deezer.part.flac" && mv "$s/deezer.part.flac" "$s/deezer.flac" || return 1
+    # The generic service fixture advertises fixed metadata. Here the loudness has to belong to the actual file.
+    local lufs peak
+    ffmpeg -hide_banner -nostats -i "$s/plain.flac" -af ebur128=peak=true -f null - > "$s/plain.level" 2>&1 || return 1
+    lufs=$(awk '$1 == "I:" {value=$2} END {print value}' "$s/plain.level")
+    peak=$(awk '$1 == "Peak:" {value=$2} END {print value}' "$s/plain.level")
+    [ -n "$lufs" ] && [ -n "$peak" ] || return 1
+    env TIDAL_PLAIN_LUFS="$lufs" TIDAL_PLAIN_PEAK_DB="$peak" SBX_NO_DRAW=1 SBX_TRACE=/tmp/play.bin TIDAL_SETTINGS=track_gain=0 TIDAL_DRIVER="$HERE/sound-check-stream.py" TIDAL_SECONDS=600 \
         $RUN bash "$HERE/tidal-stems-sandbox.sh" "$s" "$b" > "$s/$b.log" 2>&1 || rc=1
     if [ -s "$s/$b/matrix.tsv" ]; then
         awk -F'\t' 'NR == FNR { seen[$1 FS $2] = 1; next } FNR == 1 || !(($1 FS $2) in seen)' "$s/$b/matrix.tsv" "$TABLE" > "$TABLE.new"
@@ -82,7 +88,7 @@ for n in "${!boards[@]}"; do
     # tglive asks what happens when Track Gain was off as Engine started.
     tg='track_gain=0\n'; [ "$ALL" != tglive ] || tg=
     [ "$ALL" = stream ] || one "$b" "" "$ALL" "${SFX_SETTINGS:-$tg}"
-    case " $ALL " in *" stream "*) stream "$b" ;; *" gain "*) [ "${SC_STREAM:-1}" = 0 ] || stream "$b" ;; esac
+    case " $ALL " in *" stream "*) stream "$b" || rc=1 ;; *" gain "*) [ "${SC_STREAM:-1}" = 0 ] || stream "$b" || rc=1 ;; esac
     case $b in
     JP07 | JP08 | JP13 | JP14)
         [ "$ALL" = stream ] || for src in ${SOUND_CHECK_SRC-sinc cubic direct}; do

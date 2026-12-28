@@ -4,7 +4,7 @@ Two streamed songs that are the same but for 10 dB: TIDAL's "Plain Track" (the s
 as after an earlier play, is the same song 10 dB down). Loaded and played with Track Gain off, then on: how far apart are they?
   bash tools/az01-packer/sound-check.sh runs it; by hand:
   SBX_NO_DRAW=1 SBX_TRACE=/tmp/play.bin TIDAL_SETTINGS='track_gain=0' TIDAL_DRIVER=$PWD/tools/az01-packer/sound-check-stream.py bash tools/az01-packer/tidal-stems-sandbox.sh <work-dir> JC11
-  (<work-dir>/deezer.flac and deezer.mp4 must be plain.flac 10 dB down: sound-check.sh makes them.)
+  (<work-dir>/deezer.flac must be plain.flac 10 dB down: sound-check.sh makes them.)
 Rows go to <out>/matrix.tsv like sound-check-driver.py's."""
 import math
 import os
@@ -82,8 +82,19 @@ def put_on_deck(service, title, name, gain_on):
         raise RuntimeError("%s is not on the deck: %s" % (name, v))
     status = None
     if gain_on:
-        status = until(lambda: header(1), lambda s: s and s.get("state") == "measured", 60, 0.3)
-        time.sleep(2.5)  # the hook has the figure and Engine's fader has glided
+        # The previous badge can still be visible just after a load. Record the applied gain for this URI.
+        uri = str(v.get("uri") or "")
+        if "/Track/" not in uri:
+            raise RuntimeError("no service URI for %s: %r" % (name, v))
+        expected = "streamed-tidal/" + uri.rsplit("/Track/", 1)[1]
+
+        def ready(s):
+            return s and s.get("track") == expected and s.get("state") == "measured" and not s.get("pending") and s.get("appliedDb") is not None
+
+        status = until(lambda: header(1), ready, 60, 0.3)
+        if not ready(status):
+            raise RuntimeError("no applied gain for %s: %r" % (expected, status))
+        time.sleep(2.5)
     back_to_list()
     return status
 
@@ -101,14 +112,17 @@ try:
     time.sleep(5)
     for p, value in (("/Engine/Mixer/Channel1/Volume/Level", 1.0), ("/Engine/Mixer/Output/Volume/Level", 1.0), ("/Engine/Mixer/Master/Volume/Level", 1.0)):
         js("(function(){const x=Planck.getProperty(%s);if(x&&x.translator)x.translator.value=%s;return 1})()" % (quote(p), value))
-    got = {}
+    got, badges = {}, {}
     for gain in ("off", "0"):
         setting(gain)
         for service, title, name in SONGS:
             status = put_on_deck(service, title, name, gain != "off")
+            if status:
+                badges[service] = status
             got[gain, service] = level(1)
             say("INFO", "streamed %s, Track Gain %s: (mean, loudest) dB of Main; header %s" % (name, gain, status), got[gain, service])
     with open(a.out + "/raw.jsonl", "a") as f:
+        f.write(json.dumps({"board": B, "name": "applied gains by service", "data": badges}) + "\n")
         f.write(json.dumps({"board": B, "name": "streamed track gain: (mean, loudest block peak) dB", "data": {"%s %s" % k: v for k, v in got.items()}}) + "\n")
     if any(v is None for v in got.values()):
         row("Track Gain on Load: two streamed songs 10 dB apart", "a song was not heard: %s" % got, "both on Main", "NA")

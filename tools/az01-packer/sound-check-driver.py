@@ -25,7 +25,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _head = open(os.path.join(HERE, "stem-fx-driver.py")).read()  # the probe, the sound card's recording, PASS and FAIL
-SC_CASES = ("probe", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
+SC_CASES = ("probe", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "px", "tails", "keylock", "players", "mic", "sampler")
 _mine = [x for x in sys.argv[1:] if x in SC_CASES]
 sys.argv[1:] = [x for x in sys.argv[1:] if x not in SC_CASES]
 exec(compile(_head[:_head.index("if not until(lambda: seen[0], bool, 150, 1):")], "stem-fx-driver.py", "exec"), globals())
@@ -1234,6 +1234,42 @@ def song_level(name, lead, seconds=8.0, d=1, p=0):
     return round(dbv(peak(y)), 2), round(dbv(rms(y)), 2)
 
 
+def case_localstreams():
+    """Same cached files as the two streaming services. Put them on the stick with SFX_SONGS."""
+    import hashlib
+    values = {}
+    for gain in ("off", "0"):
+        setting("trackGain=" + gain)
+        for name in ("plain", "deezer"):
+            load_song("sc-low")
+            path = "/media/STICK/music/" + name + ".flac"
+            with open(a.root + path, "rb") as f:
+                sha = hashlib.sha256(f.read()).hexdigest()
+            js("(load(%s, 1), 1)" % json.dumps(path))
+            loaded = until(lambda: (seconds_long(), tr(deck_path(1, "Track/SongAnalyzed"), field="state")),
+                           lambda v: abs(v[0] - 24) < 0.1 and v[1], 45)
+            if abs(loaded[0] - 24) > 0.1 or not loaded[1]:
+                raise RuntimeError("no analysed 24 s FLAC on the deck")
+            tr(deck_path(1, "Track/KeyLock"), False, "state")
+            tr(deck_path(1, "Speed"), 0.5)
+            time.sleep(3)
+            x = play_from(2.4, 12.0)[:, :2].astype(float) / 2**31
+            start = int(np.flatnonzero(np.abs(x[:, 0]) > 1e-5)[0]) + int(1.5 * SR)
+            y = x[start:start + SR * 10]
+            if len(y) != SR * 10:
+                raise RuntimeError("incomplete playback")
+            feed = None
+            if gain != "off":
+                with open(a.root + "/run/enginex/track-gain-applied", "rb") as f:
+                    feed = struct.unpack("<IIIIfffI", f.read(32))
+            values[gain, name] = rms(y)
+            raw("local " + name, dict(sha256=sha, setting=gain, applied=feed, rms=dbv(rms(y)), peak=dbv(peak(y))))
+            forget()
+    off, on = [dbv(values[g, "plain"] / values[g, "deezer"]) for g in ("off", "0")]
+    judge("Track Gain on Load: local copies of the streamed FLACs", abs(off - 10) <= 1 and abs(on) <= 1,
+          "plain minus Deezer %.2f dB off, %.2f dB on" % (off, on), "10 dB apart off, within 1 dB on")
+
+
 def case_gain():
     """Track Gain on Load. The hook puts it in only when the setting is on as Engine starts (sound-check.sh starts Engine with track_gain=0)."""
     mixer_reset()
@@ -2209,7 +2245,7 @@ def run_cases():
     if os.environ.get("SC_HOLD"):
         held()
     else:
-        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "peaks", "autogain", "speakers", "agknob")])
+        one_round(_mine or [c for c in SC_CASES if c not in ("probe", "localstreams", "peaks", "autogain", "speakers", "agknob")])
     check(os.path.exists(a.root + "/proc/%d" % a.engine), "Engine is still running")
     sys.exit(1 if failures else 0)
 
