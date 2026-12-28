@@ -763,7 +763,7 @@ export BOOT2_SECONDS=${GATE_BOOT2_SECONDS:-30}
 # #391: +2 outer-ring/motor-off jog nudge sites strictly board-gated to players (JP07/JP08/JP13/JP14).
 # #360: +1 Engine Link clock stream start order on all models.
 # NH08: + 2 Mixstream sites; PRIME 4, PRIME 2, PRIME GO: + 3 sites of the start that does not wait for the sound input.
-case $PRODUCT in JP07|JP08|JP13|JP14) applied=24 ;; NH08) applied=33 ;; *) applied=34 ;; esac
+case $PRODUCT in JP07|JP08|JP13|JP14) applied=25 ;; NH08) applied=34 ;; *) applied=35 ;; esac
 export UPDATE_TIMEOUT=${GATE_UPDATE_TIMEOUT:-900} EXPECT_APPLIED=${GATE_EXPECT_APPLIED:-$applied} EXPECT_DSP=${GATE_EXPECT_DSP:-21}
 mkdir -p "$W/bin" "$W/tls" "$W/mock/assets"
 : > "$W/results.txt"

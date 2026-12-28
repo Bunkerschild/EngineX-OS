@@ -1211,6 +1211,22 @@ static void test_patch_files(const char *filename) {
             reverb_sites++;
         }
     assert(reverb_sites == 1);
+    unsigned note_sites = 0; // the crash reporter's notes: the function is left at once, and it is the one that both writers of a note call
+    for (size_t i = 0; i < build->edit_count; i++)
+        if (build->edits[i].feature == HF_TELEMETRY_BLOCK) {
+            const struct engine_edit *e = &build->edits[i];
+            uint32_t word;
+            memcpy(&word, e->replacement, 4);
+            assert(e->group == EDIT_ONE && e->size == 8 && word == 0xe12fff1eu && !memcmp(e->replacement + 4, e->expected + 4, 4)); // bx lr
+            unsigned calls = 0;
+            for (uint32_t at_ = 0x160000u; at_ + 4 <= 0x1f00000u; at_ += 4) {
+                memcpy(&word, image + at_, 4);
+                calls += word == (0xeb000000u | (((e->offset - at_ - 8u) >> 2) & 0xffffffu));
+            }
+            assert(calls == 2);
+            note_sites++;
+        }
+    assert(note_sites == 1);
     // Engine's A2DP sender is where install_bt_send looks for it
     assert(build->bt_send != 0);
     if (build->bt_send) {
@@ -1221,7 +1237,7 @@ static void test_patch_files(const char *filename) {
         assert(!memcmp(image + build->bt_send + 0xa8, ring_loads, sizeof ring_loads));
     }
     if (!strcmp(build->name, "5.4.0")) {
-        assert(build->edit_count == 46); // + #583 layer colours for a mixer, its questions about the layers and its BeatInfo, + #360 Link clock order, + Filter Reverb site (NH08), -1 net #477 RO edits, +2 #391 jog nudge, +4 #464 SRC, +3 input-wait
+        assert(build->edit_count == 47); // + the crash reporter's notes, + #583 layer colours for a mixer, its questions about the layers and its BeatInfo, + #360 Link clock order, + Filter Reverb site (NH08), -1 net #477 RO edits, +2 #391 jog nudge, +4 #464 SRC, +3 input-wait
         // #49: consoles (isConsole +0x23e != 0) skip SamplerOutput fallback; players have
         // isConsole == 0, and when four_deck_waveform=1 clears isPlayer (+0x23d),
         // the branch must still target Layer A / Layer B unconditionally.
@@ -1246,7 +1262,7 @@ static void test_patch_files(const char *filename) {
         }
         assert(sampler_patched);
     }
-    if (!strcmp(build->name, "5.4.0-sclive4")) assert(build->edit_count == 42); // + #360 Link clock order, + Filter Reverb site (NH08S / NH10), -1 net #477 RO edits, +3 input-wait
+    if (!strcmp(build->name, "5.4.0-sclive4")) assert(build->edit_count == 43); // + the crash reporter's notes, + #360 Link clock order, + Filter Reverb site (NH08S / NH10), -1 net #477 RO edits, +3 input-wait
     // #477: verify read-only media hook prologues and Database::m_databaseRootPath (+0x54) offset in the real ELF.
     assert(build->is_readonly_fn && build->db_is_readonly_fn && build->get_or_create_db_fn);
     {

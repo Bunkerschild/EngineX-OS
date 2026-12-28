@@ -11008,6 +11008,8 @@ static const struct engine_edit edits_az04[] = {
     // #336 S17 InstantDoubleControl::doLoad() and doPositionSync()
     {0xe7a9a4u, "\x01\x00\x80\x52", "\x01\x00\x80\x12", 4, EDIT_ONE, HF_INSTANT_DOUBLE},
     {0xe77008u, "\x62\x0d\xf8\x37\x1f\xc0\x22\xeb", "\x5f\x00\x00\x71\x04\xc0\x42\xfa", 8, EDIT_ONE, HF_INSTANT_DOUBLE},
+    // No notes for a crash reporter that does not run (see edits_540): paciasp -> ret
+    {0x1ad9a80u, "\x3f\x23\x03\xd5\xfd\x7b\xba\xa9", "\xc0\x03\x5f\xd6\xfd\x7b\xba\xa9", 8, EDIT_ONE, HF_TELEMETRY_BLOCK},
     // #206 Recording with streaming tracks (all-in-ones only). All 8 sites or none.
     {0x86d358u, "\x00\x00\x7b\xb2", "\x1f\x20\x03\xd5", 4, EDIT_REC_STREAM, HF_REC_STREAMING},
     {0x90c1acu, "\x76\x06\x47\x39", "\x16\x00\x80\x52", 4, EDIT_REC_STREAM, HF_REC_STREAMING},
@@ -11152,6 +11154,10 @@ static const struct engine_edit edits_540[] = {
     {0xca3a40u, "\x01\x00\x20\xe2", "\x00\x00\xa0\xe3", 4, EDIT_ONE, HF_SSO},
     // #49 SamplerOutput non-console fallback keeps Layer A / Layer B when isPlayer (+0x23d) is cleared
     {0x1a4ca28u, "\x4e\x01\x00\x1a", "\x4e\x01\x00\xea", 4, EDIT_ONE, HF_FOUR_DECK},
+    // Engine writes notes for its crash reporter (which card, how much memory; about 1.6 a second while it plays) into a queue that the thread
+    // "CrashHandler" empties. We do not let the reporter start (crashpad()), so that thread never runs, and the queue grew for as long as the unit was
+    // on: 3 MB an hour. The one function that puts a note into it returns at once now. Its two callers clean up what they made in either case.
+    {0x1a73198u, "\xf4\x42\x6d\xe1\xf0\x81\xcd\xe1", "\x1e\xff\x2f\xe1\xf0\x81\xcd\xe1", 8, EDIT_ONE, HF_TELEMETRY_BLOCK}, // bx lr
     // #583 the colours an X1800 / X1850 asks a player for, in the 4-deck layout too
     {0x1c9e8b0u, "\x08\x21\x1b\xe5\x3e\x22\xd2\xe5", (const char *)layer_colours_jump, 8, EDIT_ONE, HF_FOUR_DECK},
     // #583 what such a mixer asks of Deck1 and Deck2 is told of the player's own two layers
@@ -11257,6 +11263,8 @@ static const struct engine_edit edits_540_sclive[] = {
     // Timeout rides out the few-second receive stalls of the SC LIVE 4 on WLAN:
     // movw r1, #5000 -> movw r1, #<chosen ms> (prepare_stagelinq_timeout).
     {0x191173cu, "\x88\x13\x01\xe3", (const char *)stagelinq_timeout_movw, 4, EDIT_ONE, HF_STAGELINQ_TIMEOUT},
+    // No notes for a crash reporter that does not run (see edits_540).
+    {0x1ad4a88u, "\xf4\x42\x6d\xe1\xf0\x81\xcd\xe1", "\x1e\xff\x2f\xe1\xf0\x81\xcd\xe1", 8, EDIT_ONE, HF_TELEMETRY_BLOCK},
     // The start does not wait for the sound input's five seconds (see edits_540).
     {0x17d9740u, "\xf9\xff\xff\x0a", "\x00\xf0\x20\xe3", 4, EDIT_INPUT_WAIT, HF_INPUT_WAIT},
     {0x17d9788u, "\x03\x00\x00\x0a", "\x03\x00\x00\xea", 4, EDIT_INPUT_WAIT, HF_INPUT_WAIT},

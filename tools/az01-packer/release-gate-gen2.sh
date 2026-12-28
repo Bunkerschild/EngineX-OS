@@ -136,14 +136,14 @@ prolink_udp_closed_and_clean() { [ -z "$(prolink_udp_ports "$1")" ] && [ ! -e "$
 # for a rekordbox stick there (2026-12-22) wraps functions as on armhf, adds no edit and is checked by name.
 model_setup() {
     case $PREFIX in
-        SCLIVE4)          BOARD=jp21;  applied=36 ;;
-        SCLIVE2)          BOARD=jp20;  applied=33 ;;
-        PRIME4PLUS)       BOARD=jc11s; applied=36 ;;
-        PRIMEGOPLUS)      BOARD=jp11s; applied=36 ;;
-        MIXSTREAMPROPLUS) BOARD=nh08s; applied=35 ;;
-        MIXSTREAMPROGO)   BOARD=nh10;  applied=35 ;;
-        PRIME4G2)         BOARD=jp24;  applied=28 ;;
-        SYSTEMONE)        BOARD=rmz2;  applied=28 ;;
+        SCLIVE4)          BOARD=jp21;  applied=37 ;;
+        SCLIVE2)          BOARD=jp20;  applied=34 ;;
+        PRIME4PLUS)       BOARD=jc11s; applied=37 ;;
+        PRIMEGOPLUS)      BOARD=jp11s; applied=37 ;;
+        MIXSTREAMPROPLUS) BOARD=nh08s; applied=36 ;;
+        MIXSTREAMPROGO)   BOARD=nh10;  applied=36 ;;
+        PRIME4G2)         BOARD=jp24;  applied=29 ;;
+        SYSTEMONE)        BOARD=rmz2;  applied=29 ;;
         *) echo "$PREFIX is not a second-generation model" >&2; exit 2 ;;
     esac
     case $PREFIX in

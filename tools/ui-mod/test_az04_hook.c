@@ -182,6 +182,22 @@ static void test_engine(const char *filename) {
     decode(image, auth_q, auth_d, suffix, 2, auth_key, url);
     assert(!strcmp(url, "http://127.0.0.1:8080/au//"));
     assert(!memcmp(image + aac_off, "mp3", 4));
+    unsigned note_sites = 0; // the crash reporter's notes: the function is left at once, and it is the one that both writers of a note call
+    for (size_t i = 0; i < build->edit_count; i++)
+        if (build->edits[i].feature == HF_TELEMETRY_BLOCK) {
+            const struct engine_edit *e = &build->edits[i];
+            uint32_t word;
+            memcpy(&word, e->replacement, 4);
+            assert(e->group == EDIT_ONE && e->size == 8 && word == 0xd65f03c0u && !memcmp(e->replacement + 4, e->expected + 4, 4)); // ret
+            unsigned calls = 0;
+            for (uint32_t at = 0x3d0000u; at + 4 <= 0x1f00000u; at += 4) {
+                memcpy(&word, image + at, 4);
+                calls += word == (0x94000000u | (((e->offset - at) >> 2) & 0x3ffffffu));
+            }
+            assert(calls == 2);
+            note_sites++;
+        }
+    assert(note_sites == 1);
     image[build->edits[0].offset] ^= 0xff;
     assert(edit_state((uintptr_t)image, &build->edits[0]) == 0);
     free(image);
@@ -746,7 +762,7 @@ static void test_rec_stream(const char *filename) {
     size_t first = build->edit_count, count = 0;
     for (size_t i = 0; i < build->edit_count; i++)
         if (build->edits[i].group == EDIT_REC_STREAM) { if (first > i) first = i; count++; }
-    assert(count == 8 && first + 8 == build->edit_count && build->edit_count == 28);
+    assert(count == 8 && first + 8 == build->edit_count && build->edit_count == 29);
     // nop / mov w22,#0 x2 / mov w0,#0 / mov w27,#0 / b <loop tail> / b <menu> / nop
     const uint32_t want[8] = {0xd503201f, 0x52800016, 0x52800016, 0x52800000, 0x5280001b, 0, 0, 0xd503201f};
     const uint32_t target[8] = {0, 0, 0, 0, 0, 0x9db420u, 0x9eabe4u, 0};
