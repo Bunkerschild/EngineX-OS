@@ -126,8 +126,8 @@ func TestPlaylistButtonsCopyAndWebConsoleRow(t *testing.T) {
 			t.Errorf("index.html missing %q", want)
 		}
 	}
-	// Among the settings of the unit's screen and library, not of its sound.
-	if i, j := strings.Index(string(html), `data-pg="screen"`), strings.Index(string(html), `data-toggle="playlistButtons"`); i < 0 || j < i || strings.Index(string(html), `data-pg="drives"`) < j {
-		t.Errorf("the playlistButtons row is not on the Screen page")
+	// On the page "Drives and library", beside the other library settings.
+	if i, j := strings.Index(string(html), `data-pg="drives"`), strings.Index(string(html), `data-toggle="playlistButtons"`); i < 0 || j < i || strings.Index(string(html), `data-pg="share"`) < j {
+		t.Errorf("the playlistButtons row is not on the Drives and library page")
 	}
 }

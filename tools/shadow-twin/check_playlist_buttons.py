@@ -7,6 +7,7 @@
 Panel: 270 on the players, SC LIVE 4 and PRIME GO, 90 on PRIME 4 and Mixstream Pro. Without --pictures nothing is drawn and the card is not needed.
 --ask: is the official Playlist Bank there on this model, and do Store, Recall and Remove work, also after another start of Engine.
 --room: UI Scale 90, 100 and 110 in four languages: nothing in the library's bar lies on anything else or leaves the screen.
+--switch: the switch under Profile, Library, with a finger, in four languages.
 Without either: every gesture and state of the buttons, drives pulled and put back, another start of Engine, a streaming service, the switch.
 A line says FAIL when something is not so; exit code 1 then."""
 import argparse
@@ -294,6 +295,7 @@ class Banks(check_eject.Eject):
         wait_for(lambda: not any(os.path.exists(f"/proc/{pid}") for pid in old), timeout=60, label="Engine is gone")
         (twin.WORK / SIDE / "data/enginex/ui/boot-ready").unlink(missing_ok=True)
         subprocess.run(twin.ns_chroot_cmd(SIDE, "/etc/enginex/engine-ui-guard pre"), check=True)
+        (twin.WORK / SIDE / "tmp/ui-eval.js").write_text("noop\nvoid 0;\n")  # or the new Engine reads "turn off" again and obeys
         twin.start_engine(SIDE)
         wait_ui_pack_ready(SIDE, evj_fn=check_eject.console_ready if not twin.PLAYER else None, max_wait=300)
         time.sleep(3)
@@ -364,28 +366,48 @@ class Banks(check_eject.Eject):
         picture.rotate(int(os.environ.get("SHADOW_TWIN_PANEL", "0")), expand=True).save(out)
 
     def touch(self, *steps) -> None:
-        """(finger number, "press" | "move" | "release", object name, x in widths, y in heights), in one go."""
+        """Each step: (milliseconds after the one before, finger, "press" | "move" | "release", object name, x in widths, y in heights).
+        A timer in Engine plays them as one touch sequence, so that the times are what they say however long the host takes to answer:
+        a tap must not turn into a hold because this bench was slow."""
         got = self.js("""
  if (!root.rtBench) root.rtBench = {};
- const f = root.rtBench.finger = root.rtBench.finger || Qt.createQmlObject("import QtTest; TestEvent {}", root, "tsFinger");
- for (const s of %s) { const o = find(top, x => x.objectName === s[2]); if (!o) return JSON.stringify(s[2]); const e = f.touchEvent(o); e[s[1]](s[0], o, o.width * s[3], o.height * s[4]); e.commit() }
+ const b = root.rtBench, steps = %s, named = {};
+ b.finger = b.finger || Qt.createQmlObject("import QtTest; TestEvent {}", root, "tsFinger");
+ for (const s of steps) if (!named[s[3]]) { named[s[3]] = find(top, x => x.objectName === s[3]); if (!named[s[3]]) return JSON.stringify(s[3]) }
+ b.clock = b.clock || Qt.createQmlObject("import QtQml; Timer {}", root, "tsClock");
+ const clock = b.clock, down = {};
+ let at = 0;
+ b.sequence = b.sequence && Object.keys(b.down || {}).length ? b.sequence : b.finger.touchEvent(root);
+ Object.assign(down, b.down || {});
+ b.done = false;
+ const run = () => {
+  const s = steps[at], o = named[s[3]], e = b.sequence;
+  for (const other in down) if (Number(other) !== s[1]) e.stationary(Number(other));
+  e[s[2]](s[1], o, o.width * s[4], o.height * s[5]);
+  e.commit();
+  if (s[2] === "release") delete down[s[1]]; else down[s[1]] = true;
+  if (++at < steps.length) { clock.interval = Math.max(1, steps[at][0]); clock.restart() }
+  else { clock.triggered.disconnect(run); b.down = down; b.done = true }
+ };
+ clock.triggered.connect(run);
+ clock.interval = Math.max(1, steps[0][0]);
+ clock.restart();
  return JSON.stringify(true);""" % json.dumps(steps))
         assert got is True, ("no such item", got)
+        wait_for(lambda: self.js("return JSON.stringify(root.rtBench.done)"), timeout=20, label="the touches")
 
     def tap(self, x: str, held: float = 0.12, wait: float = 2.0) -> None:
-        self.touch((0, "press", BUTTON + x, 0.5, 0.5))
-        time.sleep(held)
-        self.touch((0, "release", BUTTON + x, 0.5, 0.5))
+        self.touch((1, 0, "press", BUTTON + x, 0.5, 0.5), (round(held * 1000), 0, "release", BUTTON + x, 0.5, 0.5))
         time.sleep(wait)
 
     def hold(self, x: str, wait: float = 1.5, shot: str = "") -> str:
         """Returns the button that lit up while the finger was down."""
-        self.touch((0, "press", BUTTON + x, 0.5, 0.5))
+        self.touch((1, 0, "press", BUTTON + x, 0.5, 0.5))
         time.sleep(0.75)
         lit = self.js("""const o = find(top, i => i.objectName === "EngineX_PlaylistButtonFlash" && i.opacity > 0.05); return JSON.stringify(o ? o.parent.objectName.slice(-1) : "")""")
         if shot:
             self.picture(shot)
-        self.touch((0, "release", BUTTON + x, 0.5, 0.5))
+        self.touch((1, 0, "release", BUTTON + x, 0.5, 0.5))
         time.sleep(wait)
         return lit
 
@@ -420,6 +442,13 @@ class Banks(check_eject.Eject):
         if view and got["view"] != view:
             bad["view"] = got["view"]
         self.say(not bad, f"{text}: {' '.join(got['lamps'])} | {got['view']} {got['rows'][:1]}{' | ' + got['said'][0][:40] if got['said'] else ''}", bad)
+
+    def two_lists(self, text: str) -> None:
+        """After something odd: no message, A and B still saved, and a button that shows as open has its own list on the screen."""
+        got = self.state()
+        ok = "empty" not in got["lamps"] and not got["said"] and got["lamps"].count("open") <= 1
+        ok = ok and (got["lamps"][0] != "open" or self.is_list(got, FIRST, 1, 4)) and (got["lamps"][1] != "open" or self.is_list(got, FIRST, 5, 5))
+        self.say(ok, f"{text}: {' '.join(got['lamps'])} | {got['rows'][:1]}", got)
 
     def said_unavailable(self, text: str) -> None:
         got = self.state()
@@ -507,41 +536,34 @@ class Banks(check_eject.Eject):
         self.check("tap A again", ["open", "saved", "saved"], FIRST, 1, 4)
 
         # a finger that slides off, before and after the hold time (down over the edge is also Engine's pull of Control Center)
-        for held, label in ((0.1, "a tap that slides off"), (0.9, "a finger that slid off and stays")):
-            self.touch((0, "press", BUTTON + "B", 0.5, 0.5))
-            time.sleep(0.05)
-            self.touch((0, "move", BUTTON + "B", 0.5, 2.5))
-            time.sleep(held)
-            self.touch((0, "release", BUTTON + "B", 0.5, 2.5))
+        for held, label in ((100, "a tap that slides off"), (900, "a finger that slid off and stays")):
+            self.touch((1, 0, "press", BUTTON + "B", 0.5, 0.5), (50, 0, "move", BUTTON + "B", 0.5, 2.5), (held, 0, "release", BUTTON + "B", 0.5, 2.5))
             time.sleep(1.5)
             print(f"      (slid down: Engine's own pull of Control Center took it: {self.close_control_center()})", flush=True)
             self.check(label + " does nothing", ["open", "saved", "saved"], FIRST, 1, 4, said="")
         self.open_list(SECOND, "Openers")
-        self.touch((0, "press", BUTTON + "B", 0.5, 0.5))
-        time.sleep(0.1)
-        self.touch((0, "move", BUTTON + "B", 3.0, 0.5))
-        time.sleep(0.8)
-        self.touch((0, "release", BUTTON + "B", 3.0, 0.5))
+        self.touch((1, 0, "press", BUTTON + "B", 0.5, 0.5), (100, 0, "move", BUTTON + "B", 3.0, 0.5), (800, 0, "release", BUTTON + "B", 3.0, 0.5))
         time.sleep(1.5)
         self.check("a hold that slides sideways off saves nothing", saved3, SECOND, 1, 3, said="")
 
-        # two fingers, and quick taps while a recall runs
-        self.touch((0, "press", BUTTON + "A", 0.5, 0.5))
-        self.touch((1, "press", BUTTON + "B", 0.5, 0.5))
-        time.sleep(0.15)
-        self.touch((0, "release", BUTTON + "A", 0.5, 0.5))
-        self.touch((1, "release", BUTTON + "B", 0.5, 0.5))
-        time.sleep(3.0)
-        got = self.state()
-        self.say(got["lamps"].count("open") <= 1 and "empty" not in got["lamps"] and not got["said"], f"two fingers at once: {' '.join(got['lamps'])} | {got['rows'][:1]}", got)
+        # two fingers, and quick taps while a recall runs: nothing is saved over and nothing is shown that is not so
+        for n, (first, second) in enumerate((("A", "B"), ("B", "A"))):
+            self.open_list(SECOND, "Openers")
+            self.touch((1, 0, "press", BUTTON + first, 0.5, 0.5), (30, 1, "press", BUTTON + second, 0.5, 0.5),
+                       (150, 0, "release", BUTTON + first, 0.5, 0.5), (30, 1, "release", BUTTON + second, 0.5, 0.5))
+            time.sleep(3.0)
+            self.two_lists(f"two fingers, {first} then {second}")
         self.tap("C", wait=2.5)
-        for x in "ABABAB":
-            self.tap(x, held=0.03, wait=0.03)
+        steps = []
+        for i, x in enumerate("ABABAB"):
+            steps += [(1 if not i else 60, 0, "press", BUTTON + x, 0.5, 0.5), (30, 0, "release", BUTTON + x, 0.5, 0.5)]
+        self.touch(*steps)
         time.sleep(4.0)
-        got = self.state()
-        self.say("empty" not in got["lamps"] and not got["said"], f"six quick taps A B A B A B: {' '.join(got['lamps'])} | {got['rows'][:1]}", got)
+        self.two_lists("six quick taps A B A B A B")
         self.tap("A", wait=3.0)
-        self.check("and A still opens", ["open", "saved", "saved"], FIRST, 1, 4)
+        self.check("and A still opens its own list", ["open", "saved", "saved"], FIRST, 1, 4)
+        self.tap("B", wait=3.0)
+        self.check("and B its own", ["saved", "open", "saved"], FIRST, 5, 5)
 
         # the official flag playlistBankRecallInProgress stays on after an empty Prepare list is recalled from another drive
         self.open_list(SECOND, "Openers")
@@ -595,6 +617,20 @@ class Banks(check_eject.Eject):
         self.hold("B")
         self.open_list(FIRST, "Warm Up")
         self.hold("A")
+
+        # the list alone on the screen, and a button of the other drive (stock alone opens that drive's Collection then)
+        self.open_list(SECOND, "Openers")
+        self.wide(True)
+        self.tap("A", wait=4.0)
+        self.check("from the full-width list, A of the other drive opens its list", ["open", "saved", "saved"], FIRST, 1, 4, said="")
+        self.picture("from-wide")
+        self.open_list(SECOND, "Openers")
+        self.wide(True)
+        self.bank("Recall", "A", 4.0)
+        got = self.state()
+        print(f"      (the same with the official property alone, as a hardware button does it: {got['rows'][:1]}, {got['count']} rows)", flush=True)
+        self.wide(False)
+        self.open_list(FIRST, "Warm Up")
 
         # the drive of A is pulled while another list is on the screen
         self.open_list(SECOND, "Openers")
@@ -757,11 +793,71 @@ class Banks(check_eject.Eject):
         twin.ev(SIDE, "root.scCall('uiScale=100'); root.scCall('lang=en'); 'back'")
         time.sleep(2.0)
 
+    # --- the switch on the unit's own settings page ---------------------------------------------------------------------
+
+    def settings_page(self) -> None:
+        """Control Center, Profile, Library, as a finger gets there but for the tabs."""
+        twin.switch_view_one(SIDE, "preferences-display")
+        self.js("""const bars = []; const all = o => { if (!o) return; if (o.objectName === "ControlCenter_SubTabBar") bars.push(o); for (const c of o.children || []) all(c) }; all(top);
+ const bar = bars.find(x => x.visible && x.count === 6) || bars[0]; bar.currentIndex = 4; const tab = bar.itemAt(4); if (tab) tab.checked = true; return JSON.stringify(bar.count)""")
+        time.sleep(2.0)
+
+    def row(self, words: list[str]) -> dict:
+        """The row of the switch, in any of these languages, scrolled into sight: its box, its switch, and the line under it."""
+        return self.js("""const words = %s;
+ const label = find(top, o => typeof o.text === "string" && o.visible && words.indexOf(o.text) >= 0);
+ if (!label) return JSON.stringify(null);
+ let row = label; while (row && row.checkedExternally === undefined) row = row.parent;
+ let f = row; while (f && !(f.contentY !== undefined && f.contentHeight !== undefined)) f = f.parent;
+ if (f) f.contentY = Math.max(0, Math.min(row.mapToItem(f.contentItem, 0, 0).y - 160, f.contentHeight - f.height));
+ const sw = find(row, o => o.objectName === "Entry_Switch");
+ return JSON.stringify({text: label.text, cut: !!label.truncated, box: box(row), on: sw ? !!sw.checked : null})""" % json.dumps(words))
+
+    def switch_row(self) -> None:
+        self.start_with_nothing_saved()
+        self.open_list(FIRST, "Warm Up")
+        self.say(self.lamps() == ["-"] * 3, "as delivered there are no buttons")
+        names = ["Playlist Buttons (A B C)", "歌单按钮（A B C）", "歌單按鈕（A B C）", "Botones de listas (A B C)"]
+        finger = "(() => { const l = find(top, o => typeof o.text === 'string' && o.visible && %s.indexOf(o.text) >= 0); let r = l; while (r && r.checkedExternally === undefined) r = r.parent; return r && find(r, o => o.objectName === 'Entry_Switch') })()" % json.dumps(names)
+        self.settings_page()
+        got = self.row(names)
+        time.sleep(0.8)
+        self.say(bool(got) and got["on"] is False, f"Profile, Library: the switch is there, off: {got}", got)
+        self.picture("settings-off")
+        self.finger(finger)
+        time.sleep(2.5)
+        got = self.row(names)
+        self.say(bool(got) and got["on"] is True, f"a finger switches it on: {got}", got)
+        self.picture("settings-on")
+        for lang in ("zh-Hans", "zh-Hant", "es"):
+            twin.ev(SIDE, f"root.scCall('lang={lang}'); 'lang'")
+            time.sleep(3.5)
+            self.settings_page()
+            got = self.row(names)
+            time.sleep(0.8)
+            self.say(bool(got) and not got["cut"] and got["on"] is True, f"{lang}: {got}", got)
+            self.picture(f"settings-{lang}")
+        twin.ev(SIDE, "root.scCall('lang=en'); PlanckGUI.views.controlCenter.close(); 'back'")
+        time.sleep(3.0)
+        self.library_view()
+        self.say(self.lamps() == ["empty"] * 3, f"back in the library, without a restart: {self.lamps()}", self.lamps())
+        self.picture("after-switching-on")
+        hidden = self.js("""let n = 0, seen = 0; const all = o => { if (!o) return; if (o.objectName === "EngineX_PlaylistButtons") { n++; if (o.active) seen++ } for (const c of o.children || []) all(c) }; all(top); return JSON.stringify([n, seen])""")
+        print(f"      (bars that have the buttons' place, and that made the buttons: {hidden})", flush=True)
+        self.settings_page()
+        self.row(names)
+        self.finger(finger)
+        time.sleep(2.5)
+        twin.ev(SIDE, "PlanckGUI.views.controlCenter.close(); 'back'")
+        time.sleep(1.5)
+        self.library_view()
+        self.say(self.lamps() == ["-"] * 3, "a finger switches it off again: the buttons are gone", self.lamps())
+
     def run(self) -> int:
         self.build = twin.prepare_build_source(local=True)
         self.sizes, self.songs = {}, []
         self.up()
-        {"ask": self.ask_engine, "room": self.room, "gestures": self.gestures}[self.args.what]()
+        {"ask": self.ask_engine, "room": self.room, "gestures": self.gestures, "switch": self.switch_row}[self.args.what]()
         print("RESULT", "FAILED" if self.failed else "all passed", flush=True)
         return 1 if self.failed else 0
 
@@ -770,6 +866,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ask", dest="what", action="store_const", const="ask", default="gestures", help="the official Playlist Bank alone")
     ap.add_argument("--room", dest="what", action="store_const", const="room", help="UI Scale and languages: the bar")
+    ap.add_argument("--switch", dest="what", action="store_const", const="switch", help="the switch on the unit's settings page, with a finger, in four languages")
     ap.add_argument("--pictures", type=Path, help="draw, and keep pictures here (needs the card0 lock)")
     ap.add_argument("--reuse", action="store_true", help="take what an earlier run of this work directory built")
     args = ap.parse_args()

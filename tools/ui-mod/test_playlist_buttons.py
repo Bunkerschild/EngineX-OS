@@ -55,12 +55,14 @@ console.log(JSON.stringify(cases.map(c => {
     const scController = {playlistBankRecallInProgress: !!c.running}
     const tags = {craylistController: {lastSelectedBankTag: 0}, preparelistController: {lastSelectedBankTag: 0}, historylistsController: {lastSelectedBankTag: 0}}
     const Planck = {librarianController: tags, getProperty: path => c.noProperty ? null : {translator: {trigger: () => calls.push(path.split("/").pop())}}}
+    let wide = !!c.wide
+    const PlanckGUI = {views: {browseViewController: {get showExtendedTrackList() { return wide }, set showExtendedTrackList(v) { wide = v; calls.push(v ? "wide" : "leave wide") }}}}
     const root = {scShiftHeld: false}
-    const row = {scController, scView: "Craylist", scOpen: 0, scAsked: 0, scSaved: bank => flashes.push(bank)}
+    const row = {scController, scView: "Craylist", scOpen: c.open || 0, scAsked: 0, scSaved: bank => flashes.push(bank)}
     row.scOpenBank = new Function("Planck", "return " + src.scOpenBank)(Planck)
     row.scRead = new Function("scBankRow", "return " + src.scRead)(row)
     row.scGesture = new Function("return " + src.scGesture)()
-    row.scBankDo = new Function("scBankRow", "Planck", "return " + src.scBankDo)(row, Planck)
+    row.scBankDo = new Function("scBankRow", "Planck", "PlanckGUI", "return " + src.scBankDo)(row, Planck, PlanckGUI)
     row.scBankMoved = new Function("scBankRow", "return " + src.scBankMoved)(row)
     const button = {bank: c.bank || 2, saved: !!c.saved, shift: false, held: false}
     const area = {containsMouse: true}
@@ -98,6 +100,12 @@ CASES = [  # name, case, what is pressed
     ("a property that is not there is not triggered", {"saved": True, "noProperty": True, "steps": TAP}, []),
     ("each button has its own properties", {"bank": 1, "saved": True, "steps": TAP}, ["RecallA"]),
     ("and the third", {"bank": 3, "saved": False, "steps": HOLD}, ["StoreC"]),
+    # Stock does not open a list of another drive while the list fills the screen (it opens that drive's Collection).
+    ("a recall leaves the full-width list first", {"saved": True, "wide": True, "steps": TAP}, ["leave wide", "RecallB"]),
+    ("not for the list that is on the screen", {"saved": True, "wide": True, "open": 2, "steps": TAP}, ["RecallB"]),
+    ("not for an empty button", {"saved": False, "wide": True, "steps": TAP}, ["RecallB"]),
+    ("not to save", {"saved": True, "wide": True, "steps": HOLD}, ["StoreB"]),
+    ("not to clear", {"saved": True, "wide": True, "shift": True, "steps": TAP}, ["RemoveB"]),
 ]
 
 

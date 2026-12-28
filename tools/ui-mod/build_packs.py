@@ -20216,6 +20216,10 @@ PLAYLIST_BUTTONS = """            Loader {
                         const p = Planck.getProperty("/Client/Librarian/PlaylistBank/" + what + "ABC"[bank - 1])
                         if (!p || !p.translator) return
                         scBankRow.scAsked = what === "Store" ? bank : 0
+                        // Stock's own fault, measured with the official pages alone: recalled while the list fills the screen, a list of another
+                        // drive is not opened, that drive's Collection is. A recall leaves that view anyway, so it is left first.
+                        const view = PlanckGUI.views.browseViewController
+                        if (what === "Recall" && saved && scBankRow.scOpen !== bank && view && view.showExtendedTrackList) view.showExtendedTrackList = false
                         p.translator.trigger()
                     }
                     onScViewChanged: { scBankRow.scAsked = 0; scBankRow.scLater() }
