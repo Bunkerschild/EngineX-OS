@@ -15,7 +15,7 @@ import (
 var copyUIBools = []string{
 	"engineLighting", "soundSwitchQuickAccess", "autoAnalyze", "masterLimiter", "autoGain", "aiBeatgrid", "analyzePlaylist", "outputEq", "outputEqBooth",
 	"fourDeckWaveform", "pairedView", "prolinkWaveform", "upfaderEcho",
-	"browserDualColumn", "tracklistWaveform", "tapWaveformToPreview", "cueCountdown", "swapLoopOrder",
+	"browserDualColumn", "tracklistWaveform", "tapWaveformToPreview", "playlistButtons", "cueCountdown", "swapLoopOrder",
 	"stemsEqMode", "eqModeBadges", "showStemsSource", "hotCueParameterStems", "stemsFx", "beatJumpPads", "fineTempoMode", "sdHighSpeed", "rollHideTriplets", "customPadsSplit",
 	"autoMix", "autoMixSync", "autoMixReturn",
 }
@@ -177,6 +177,8 @@ func copyUISupported(key, board string) bool {
 		return c.Mixer
 	case "stemsEqMode", "stemsEqPast", "eqModeBadges":
 		return c.StemsEq
+	case "playlistButtons":
+		return !az04Boards[board] // #601: PRIME 4 G2 and SYSTEM ONE have the buttons themselves
 	case "hotCueParameterStems":
 		return c.ParameterButtons
 	case "stemsFx":

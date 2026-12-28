@@ -746,6 +746,7 @@ type uiSettings struct {
 	StemsHome            string   `json:"stemsHome"`       // #545: where the deck puts the Stems it makes for a drive's track: library (Engine's way, the default) or enginex (stems_home.h)
 	StemsComputers       string   `json:"stemsComputers"`  // #548: who makes a list of the Stems Manager: one (Engine, one song at a time, the default) or all (every computer of the network at once, stems_computers.go)
 	EqModeBadges         bool     `json:"eqModeBadges"`    // #463: the status bar's 1 EQ / 1 ST channel badges (eq_mode_badges=1; off by default)
+	PlaylistButtons      bool     `json:"playlistButtons"` // #601: Playlist Bank buttons A B C on the screen of the library (playlist_buttons=1; off by default)
 	ShowStemsSource      bool     `json:"showStemsSource"` // #594: what made a track's Stems, beside the Stems icon in the unit's lists, on unless show_stems_source=0
 	FxOffOnLoad          bool     `json:"fxOffOnLoad"`
 	ReadOnlyMedia        string   `json:"readOnlyMedia"`
@@ -1284,6 +1285,8 @@ func (s *Server) loadUI() uiSettings {
 			v.ShowStemsSource = val != "0" && !strings.EqualFold(val, "false")
 		case "eq_mode_badges":
 			v.EqModeBadges = val == "1" || strings.EqualFold(val, "true")
+		case "playlist_buttons":
+			v.PlaylistButtons = val == "1" || strings.EqualFold(val, "true")
 		case "fx_off_on_load":
 			v.FxOffOnLoad = val == "1" || strings.EqualFold(val, "true")
 		case "read_only_media":
@@ -1777,6 +1780,9 @@ func (s *Server) saveUI(v uiSettings, exportRequested ...bool) (err error) {
 	}
 	if v.EqModeBadges {
 		text += "eq_mode_badges=1\n"
+	}
+	if v.PlaylistButtons {
+		text += "playlist_buttons=1\n"
 	}
 	if !v.ShowStemsSource {
 		text += "show_stems_source=0\n"
@@ -2596,6 +2602,7 @@ func (s *Server) uiUpdate(w http.ResponseWriter, r *http.Request) {
 	}{
 		{"soundSwitchQuickAccess", "sound_switch_quick_access", &v.SoundSwitchQuickAccess},
 		{"eqModeBadges", "eq_mode_badges", &v.EqModeBadges},
+		{"playlistButtons", "playlist_buttons", &v.PlaylistButtons},
 		{"showStemsSource", "show_stems_source", &v.ShowStemsSource},
 	} {
 		if q.Has(setting.query) || q.Has(setting.legacy) {

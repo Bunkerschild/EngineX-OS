@@ -381,6 +381,7 @@ body:not(.home) .nav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:f
  <div class="pg" data-pg="drives" data-t="nDrives"><h2 class="pt" data-i18n="nDrives"></h2><div class="set">
   <div class="setting"><div class="txt"><b data-i18n="tReadOnlyMedia"></b><span class="sub" data-i18n="sReadOnlyMedia"></span></div><select id="readOnlyMedia" data-i18n-aria="tReadOnlyMedia"><option value="ask" data-i18n="roAsk"></option><option value="always" data-i18n="roAlways"></option><option value="normal" data-i18n="roNormal"></option></select></div>
   <div class="setting"><div class="txt"><b data-i18n="tDriveProtect"></b><span class="sub" data-i18n="sDriveProtect"></span></div><label class="sw"><input type="checkbox" data-toggle="driveProtect"><span></span></label></div>
+  <div class="setting"><div class="txt"><b data-i18n="tPlaylistButtons"></b><span class="sub" data-i18n="sPlaylistButtons"></span></div><label class="sw"><input type="checkbox" data-toggle="playlistButtons"><span></span></label></div>
   <div class="setting"><div class="txt"><b data-i18n="tRbLibraryView"></b><span class="sub" data-i18n="sRbLibraryView"></span></div><select id="rbLibraryView" data-i18n-aria="tRbLibraryView"><option value="folders" data-i18n="rbViewFolders"></option><option value="merged" data-i18n="rbViewMerged"></option><option value="device" data-i18n="rbViewDevice"></option><option value="onelibrary" data-i18n="rbViewOneLibrary"></option></select></div>
   <div class="setting"><div class="txt"><b data-i18n="tProfileLoadMode"></b><span class="sub" data-i18n="sProfileLoadMode"></span></div><select id="profileLoadMode" data-i18n-aria="tProfileLoadMode"><option value="ask" data-i18n="profileAsk"></option><option value="always_yes" data-i18n="profileAlwaysYes"></option><option value="always_no" data-i18n="profileAlwaysNo"></option></select></div>
   <div class="setting"><div class="txt"><b data-i18n="tOmni"></b><span class="sub" data-i18n="sOmni"></span></div><label class="sw"><input type="checkbox" data-toggle="omniSource"><span></span></label></div>
@@ -905,6 +906,8 @@ tPitchBendBeatJump:['Pitch Bend → Beat Jump','Pitch Bend 按键改为 Beat Jum
 sPitchBendBeatJump:['Mixstream pitch buttons jump backward or forward.','Mixstream 推音按键向前或向后跳。','Mixstream 推音按鍵向前或向後跳。','Los botones de pitch bend saltan atrás o adelante.'],
 tFxOffOnLoad:['FX Off on Track Load','载入时关闭效果','載入時關閉效果','Apagar FX al cargar'],
 sFxOffOnLoad:['Turns off channel FX when loading; main FX stays on.','载入时关闭通道 FX；主 FX 保持开启。','載入時關閉通道 FX；主 FX 維持開啟。','Apaga el FX del canal al cargar; el FX principal sigue activo.'],
+tPlaylistButtons:['Playlist Buttons (A B C)','歌单按钮（A B C）','歌單按鈕（A B C）','Botones de listas (A B C)'],
+sPlaylistButtons:['Playlist Bank at the top of the unit\'s library: tap opens the saved list, hold saves the open one, SHIFT + tap saves to an empty button or clears a saved one. Off by default.','在设备曲库顶部显示 Playlist Bank：点按打开已保存的列表，长按保存当前打开的列表，SHIFT + 点按可保存到空按钮或清除已保存的按钮。默认关闭。','在裝置曲庫頂端顯示 Playlist Bank：點按開啟已儲存的清單，長按儲存目前開啟的清單，SHIFT + 點按可儲存到空按鈕或清除已儲存的按鈕。預設關閉。','Playlist Bank en la parte superior de la biblioteca del equipo: un toque abre la lista guardada, mantener pulsado guarda la lista abierta y SHIFT + toque guarda en un botón vacío o borra uno guardado. Desactivado por defecto.'],
 tEqModeBadges:['Show EQ/Stems Mode Badges','显示 EQ/分轨模式标识','顯示 EQ/分軌模式標識','Mostrar indicadores de modo EQ/Stems'],
 sEqModeBadges:['Shows each channel\'s EQ or Stems mode (1 EQ, 2 ST) in the top bar. Off by default.','在顶部栏显示每个通道的 EQ 或分轨模式（1 EQ、2 ST）。默认关闭。','在頂部列顯示每個通道的 EQ 或分軌模式（1 EQ、2 ST）。預設關閉。','Muestra el modo EQ o Stems de cada canal (1 EQ, 2 ST) en la barra superior. Desactivado por defecto.'],
  tSoundSwitchQuickAccess:['SoundSwitch quick access','SoundSwitch 快速访问','SoundSwitch 快速存取','Acceso rápido a SoundSwitch'],
@@ -1901,6 +1904,7 @@ function showUI(v,quiet){if(lastUI&&v.epoch&&v.epoch===lastUI.epoch&&v.rev<lastU
  tg('eqModeBadges').closest('.setting').hidden=caps.stemsEq===false||off.includes('stems-eq'); // #463: as the deck's row
  tg('trackArrows').closest('.setting').hidden=caps.trackSkipKeys!==false; // #542: only where the unit has no such buttons
  tg('soundSwitchQuickAccess').closest('.setting').hidden=v.board==='SCLIVE2'||v.board==='SCLIVE4';
+ tg('playlistButtons').closest('.setting').hidden=v.board==='PRIME4G2'||v.board==='SYSTEMONE'; // #601: they have the buttons themselves
  tg('upfaderEcho').closest('.setting').hidden=!!caps.faderFxKeys||(caps.mixer!==undefined?!caps.mixer:!!v.player); // #52: players have no channel faders; some mixers have Fader FX buttons
  const phonoPlayers=['SC5000','SC5000M','SC6000','SC6000M'];
  const phonoHide=!(v.player&&phonoPlayers.includes(v.board))||off.includes('dsp-guards')||off.includes('phono-out');
