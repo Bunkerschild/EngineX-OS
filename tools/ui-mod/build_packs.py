@@ -22263,8 +22263,12 @@ def edits(dev: bool):
              '    Component.onCompleted: scNoteRowScope()\n'
              '    Connections {\n'
              '        target: row\n'
-             '        function onModelDataChanged() { scAsked = ""; scNoteRowScope() }\n'
+             '        function onModelDataChanged() { scNoteRowScope() }\n'
+             '    }\n'
              # Above 2^53 the list cannot be asked for a streamed row's address by its number: it is asked for the row under the finger.
+             '    Connections {\n'
+             '        target: row\n'
+             '        function onModelDataChanged() { scAsked = "" }\n'
              '        function onPressedChanged() { if (row.pressed && row.modelData && row.modelData.trackId > 9007199254740991 && (row.isStreamingTrack || row.streamingProviderName) && row.scExactNumber) scAsked = row.scExactNumber() }\n'
              '    }\n'
              '    function scRealTidalRow() {\n'

@@ -77,7 +77,7 @@ class Numbers(buttons.Banks):
 
     # --- a finger (a timer in Engine plays it, so that its times are what they say however long the host takes) ----------
 
-    def gesture(self, what: str, points: list, held: int, step: int = 30, grab: tuple = (0.5, 0.5)) -> bool:
+    def gesture(self, what: str, points: list, held: int, step: int = 30, grab: tuple = (0.5, 0.5), wait: bool = True) -> bool:
         got = self.q("""
  const b = %s, o = %s, points = %s, held = %d, step = %d;
  if (!o) return JSON.stringify(false);
@@ -103,7 +103,7 @@ class Numbers(buttons.Banks):
  clock.triggered.connect(run);
  clock.interval = Math.max(1, held); clock.restart();
  return JSON.stringify(true);""" % (BENCH, what, json.dumps(points), held, step, *grab))
-        if got:
+        if got and wait:
             wait_for(lambda: self.value(BENCH + ".done"), timeout=30, interval=0.05, label="the finger")
         return got
 
