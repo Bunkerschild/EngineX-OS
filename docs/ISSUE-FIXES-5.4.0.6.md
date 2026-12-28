@@ -109,6 +109,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **Auto-Gain took back what MASTER, Booth, the headphone knob and the speakers' level turned down** | `tools/ui-mod/engine_ui_hook.c` (`install_gain_knobs`) | 1480 | 372d22849, 00a7d7518 | an SC LIVE 4 |
 | **A PX delay time in milliseconds came too early with Spiral and Pitch Echo** | `tools/ui-mod/pioneer_ms.h` | 1481 | 40b9cf89c | a PRIME 4 |
 | **Apple Music (EngineX) played nothing without a helper program** | `pkg/webui/jobs.go` (`acquireAppleMusic`), `pkg/webui/tidal_gateway.go` | 1482 | 8797351ab | not yet on a unit |
+| **The wrong song in a playlist from a drive's fifth insertion on** | `tools/ui-mod/build_packs.py` (`root.scExactId`, `Select.qml`, `TrackList.qml`) | 1483 | dfacb39eb | played in the software of the SC LIVE 4 and the SC5000 at library numbers 16, 40 (and 200); not yet on a unit |
 
 ## 1b. Deferred to the next update
 
