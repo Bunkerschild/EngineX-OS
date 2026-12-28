@@ -56,19 +56,21 @@ static void knob(float open, int pair) {
     cue_volume = knob_object;
     knob_gain[pair] = open;
 }
-/* Engine's mixer as the hook walks it for MASTER and Booth: channel control, its volume, its fader, each with the class expected there. The offsets are
+/* Engine's mixer as the hook walks it for MASTER, Booth and the built-in speakers: channel control, its volume, its fader, each with the class expected there. The offsets are
  * the two layouts' (32 and 64 bit). */
 static char fake_mixer[0x200], fake_out[0x100], fake_booth[0x100], fake_out_volume[0x100], fake_booth_volume[0x100], fake_out_fader[0x80], fake_booth_fader[0x80];
+static char fake_speaker[0x100], fake_speaker_volume[0x100], fake_speaker_fader[0x80];
 static const struct ag_site fake_site = {"test", 0, 0x100, 0x200, 0x300, 0x400, 0x500, {0},
     sizeof(void *) == 8 ? 0xd8 : 0x7c, sizeof(void *) == 8 ? 0xe0 : 0x80, sizeof(void *) == 8 ? 0xb0 : 0x60, sizeof(void *) == 8 ? 0xc0 : 0x68,
-    sizeof(void *) == 8 ? 0x90 : 0x50};
+    sizeof(void *) == 8 ? 0x90 : 0x50, 0x600, sizeof(void *) == 8 ? 0xf0 : 0x74, sizeof(void *) == 8 ? 0xd0 : 0x9c};
 static void object(char *at_, uintptr_t vtable) { memcpy(at_, &vtable, sizeof vtable); }
 static void member(char *in, size_t offset, const char *is) { memcpy(in + offset, &is, sizeof is); }
 static int has_mixer(const char *code, uintptr_t mixer_is) {
     memset(&ag_main, 0, sizeof ag_main);
     memset(&ag_booth, 0, sizeof ag_booth);
+    memset(&ag_speaker, 0, sizeof ag_speaker);
     ag_seen = ag_looked = NULL;
-    ag_booth_pair = 0;
+    ag_booth_pair = ag_speaker_pair = 0;
     ag_site = NULL;
     if (!ag_board(code)) return 0;
     object(fake_mixer, mixer_is);
@@ -84,6 +86,12 @@ static int has_mixer(const char *code, uintptr_t mixer_is) {
     member(fake_booth, fake_site.booth_volume, fake_booth_volume);
     member(fake_out_volume, fake_site.fader, fake_out_fader);
     member(fake_booth_volume, fake_site.fader, fake_booth_fader);
+    object(fake_speaker, fake_site.speaker_vt);
+    object(fake_speaker_volume, fake_site.volume_vt);
+    object(fake_speaker_fader, fake_site.fader_vt);
+    member(fake_mixer, fake_site.speaker, fake_speaker);
+    member(fake_speaker, fake_site.speaker_volume, fake_speaker_volume);
+    member(fake_speaker_volume, fake_site.fader, fake_speaker_fader);
     ag_site = &fake_site;
     ag_base = 0;
     ag_mixer = fake_mixer;
@@ -93,10 +101,10 @@ static int has_mixer(const char *code, uintptr_t mixer_is) {
     ag_knobs_look();
     return 1;
 }
-/* A turn of MASTER (which == 0) or Booth: Engine's fader and what Engine does to that pair. */
-static void turn(int booth, int pair, float open) {
-    const float now = open * (booth ? ag_booth.top : ag_main.top);
-    memcpy((booth ? fake_booth_fader : fake_out_fader) + CUE_FADER_NOW, &now, sizeof now);
+/* A turn of MASTER (which == 0), Booth (1) or the speakers' level (2): Engine's fader and what Engine does to that pair. */
+static void turn(int which, int pair, float open) {
+    const float now = open * (which == 2 ? ag_speaker.top : which ? ag_booth.top : ag_main.top);
+    memcpy((which == 2 ? fake_speaker_fader : which ? fake_booth_fader : fake_out_fader) + CUE_FADER_NOW, &now, sizeof now);
     knob_gain[pair] = open;
 }
 
@@ -137,6 +145,7 @@ int main(void) {
         {"JC11\n", 0, 0.1810f, "PRIME 4 Main"}, {"JC11\n", 2, 0.1810f, "PRIME 4 headphones"}, {"JC11S\n", 0, 0.1810f, "PRIME 4+ Main"},
         {"JC16\n", 0, 0.4006f, "PRIME 2 Main"}, {"JC16\n", 1, 0.4006f, "PRIME 2 headphones"}, {"JP11\n", 0, 0.4006f, "PRIME GO Main"},
         {"JP11S\n", 0, 0.4006f, "PRIME GO+ Main"}, {"RMZ2\n", 0, 0.3490f, "SYSTEM ONE Main"},
+        {"NH10\n", 2, 0.4006f, "Mixstream Pro Go speakers"},
     };
     for (unsigned k = 0; k < sizeof headroom / sizeof *headroom; k++) {
         const float full = headroom[k].full;
@@ -228,41 +237,42 @@ int main(void) {
     CHECK(fabsf(db(peak_of(2, &exact) / 0.1810f)) < 0.01f && exact, "PRIME 4: its headphone knob is not in the software, and nothing goes with that volume");
     cue_volume = NULL;
 
-    /* MASTER and Booth where they are in the software: the same there. full: where a full-level song comes out with the knob at its top. */
-    static const struct { const char *code, *file; int booth, pair; float full, song; const char *name; } masters[] = {
+    /* MASTER, Booth and the speakers' level where they are in the software: the same there. full: where a full-level song comes out with the knob at its top. */
+    static const struct { const char *code, *file; int which, pair; float full, song; const char *name; } masters[] = {
         {"JP21", "JP21\n", 0, 0, 1.0f, 0.9f, "SC LIVE 4 MASTER"}, {"JP21", "JP21\n", 1, 1, 1.0f, 0.9f, "SC LIVE 4 Booth"},
         {"JP20", "JP20\n", 0, 0, 1.0f, 0.9f, "SC LIVE 2 MASTER"}, {"NH08", "NH08\n", 0, 0, 1.0f, 0.9f, "Mixstream Pro MASTER"},
         {"NH08S", "NH08S\n", 0, 0, 1.0f, 0.9f, "Mixstream Pro+ MASTER"}, {"NH10", "NH10\n", 0, 0, 1.0f, 0.9f, "Mixstream Pro Go MASTER"},
         {"JP24", "JP24\n", 0, 0, 1.0f, 0.9f, "PRIME 4 G2 MASTER"}, {"JP24", "JP24\n", 1, 2, 1.0f, 0.9f, "PRIME 4 G2 Booth"},
         {"RMZ2", "RMZ2\n", 0, 0, 0.3490f, 0.3490f, "SYSTEM ONE MASTER"}, {"RMZ2", "RMZ2\n", 1, 2, 0.3490f, 0.3490f, "SYSTEM ONE Booth"},
+        {"JP21", "JP21\n", 2, 3, 1.0f, 0.9f, "SC LIVE 4 speakers"}, {"JP20", "JP20\n", 2, 3, 1.0f, 0.9f, "SC LIVE 2 speakers"},
     };
     for (unsigned k = 0; k < sizeof masters / sizeof *masters; k++) {
         const char *who = masters[k].name;
-        const int p = masters[k].pair, booth = masters[k].booth;
+        const int p = masters[k].pair, which = masters[k].which;
         const float ref = masters[k].song, quiet = ref * lin(-10);
         static const float turns[] = {1.0f, 0.5f, 0.25f, 0.03f};
         for (unsigned t = 0; t < sizeof turns / sizeof *turns; t++) {
             const float open = turns[t];
             board(masters[k].file);
             assert(has_mixer(masters[k].code, fake_site.mixer_vt));
-            turn(booth, p, open);
+            turn(which, p, open);
             play(ref, 14);
             const float most = peak_of(p, &exact) / (ref * open);
             CHECK(fabsf(db(most)) < 0.1f, "%s at %.2f: a full-level song is as loud as with Auto-Gain off (%+.2f dB)", who, open, db(most));
             board(masters[k].file);
-            turn(booth, p, open);
+            turn(which, p, open);
             play(quiet, 30);
             const float up = db(peak_of(p, NULL) / (quiet * open));
             CHECK(fabsf(up - db(0.6f * masters[k].full / quiet)) < 0.1f, "%s at %.2f: a song 10 dB down comes up as with the knob at its top (%+.2f dB)", who, open, up);
         }
         board(masters[k].file);
-        turn(booth, p, 1.0f);
+        turn(which, p, 1.0f);
         play(quiet, 30);
         const float before = peak_of(p, NULL) / quiet;
         float least = 9.0f, most = 0.0f;
         for (int b = 0; b < 1200; b++) {
             const float open = b < 20 ? powf(10.0f, -(float)b / 20.0f) : b < 500 ? 0.1f : b < 520 ? powf(10.0f, -(float)(520 - b) / 20.0f) : 1.0f;
-            turn(booth, p, open);
+            turn(which, p, open);
             level = quiet;
             const unsigned from = at;
             block();
@@ -276,11 +286,20 @@ int main(void) {
         }
         CHECK(db(least) > -0.3f && db(most) < 0.3f, "%s: a quick turn down and up leaves the gain where it was (%+.2f to %+.2f dB)", who, db(least), db(most));
         board(masters[k].file);
-        turn(booth, p, 0.0f);
+        turn(which, p, 0.0f);
         play(0.0005f, 10);
         CHECK(isfinite(peak_of(p, NULL)) && master_gain[p].gain <= 1.0001f, "%s: a shut knob divides by nothing and pulls nothing up (gain %.3f)", who, master_gain[p].gain);
         knob_gain[p] = 1.0f;
     }
+    /* What it was before: with the speakers' level not followed, a mastered song on them at a quarter came out 9 dB louder with Auto-Gain on. */
+    board("JP21\n");
+    assert(has_mixer("JP21", fake_site.mixer_vt));
+    turn(2, 3, 0.25f);
+    ag_speaker.fader = NULL;
+    play(0.9f, 30);
+    got = db(peak_of(3, NULL) / (0.9f * 0.25f));
+    CHECK(got > 8.0f, "SC LIVE 4 speakers at 0.25, their level not followed: this test hears the old fault (%+.2f dB)", got);
+    knob_gain[3] = 1.0f;
     /* A knob turns only its own output: MASTER far down, the headphones and Booth stay as they were. */
     board("JP21\n");
     assert(has_mixer("JP21", fake_site.mixer_vt));
@@ -296,12 +315,22 @@ int main(void) {
     /* Not the mixer this was made for: nothing of it is read. */
     board("JP21\n");
     assert(has_mixer("JP21", 0x999));
-    CHECK(!ag_main.fader && !ag_booth.fader, "a mixer of another class is left alone");
+    CHECK(!ag_main.fader && !ag_booth.fader && !ag_speaker.fader, "a mixer of another class is left alone");
+    /* The speakers' control is not where it was, or of another class: MASTER and Booth are followed all the same. */
+    assert(has_mixer("JP21", fake_site.mixer_vt));
+    CHECK(ag_main.fader && ag_booth.fader && ag_speaker.fader, "SC LIVE 4: MASTER, Booth and speakers are found");
+    object(fake_speaker, 0x998);
+    ag_seen = ag_looked = NULL;
+    ag_knobs_look();
+    ag_knobs_look();
+    CHECK(ag_main.fader && ag_booth.fader && !ag_speaker.fader, "SC LIVE 4: speakers of another class are left alone, MASTER and Booth are not");
+    CHECK(has_mixer("NH08", fake_site.mixer_vt) && ag_main.fader && !ag_speaker.fader, "Mixstream Pro: its speaker knob is not in the software");
     /* and the units whose MASTER is not in the software have none to look for */
     CHECK(!has_mixer("JC11", fake_site.mixer_vt) && !has_mixer("JP11", fake_site.mixer_vt), "PRIME 4 and PRIME GO: no MASTER knob to follow");
     ag_site = NULL;
     memset(&ag_main, 0, sizeof ag_main);
     memset(&ag_booth, 0, sizeof ag_booth);
+    memset(&ag_speaker, 0, sizeof ag_speaker);
 
     /* PRIME GO and SYSTEM ONE take Main down and not the headphones. */
     board("JP11\n");

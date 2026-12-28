@@ -2781,16 +2781,24 @@ void avcodec_free_context(void **avctx) {
 static int lim_enabled, gain_enabled; // gain_enabled: #64 auto_gain=1
 static uint32_t gain_full_bits[8];     // #64: each output pair's full level for Auto-Gain (master_limiter.h), float bits; 0: full scale
 static int gain_knob_pair;             // #64: the pair whose level knob is Engine's own headphone volume, whose full level goes with it; 0: none
-/* #64 Auto-Gain: a level knob that is in the software turns the output ahead of Auto-Gain, so what is a full level on that output goes with it. MASTER
- * and Booth: their faders are found from Engine's mixer (install_gain_knobs); the headphones: Engine's volume as the Mods' sound knows it (cue_volume). */
+/* #64 Auto-Gain: a level knob that is in the software turns the output ahead of Auto-Gain, so what is a full level on that output goes with it. MASTER,
+ * Booth and the built-in speakers: their faders are found from Engine's mixer (install_gain_knobs); the headphones: Engine's volume as the Mods' sound
+ * knows it (cue_volume). */
 enum { AG_SEEN = 8 }; /* a turned knob counts so many blocks more: one that Engine computed before the turn is not taken for a louder song */
 struct ag_knob { const char *fader; uintptr_t vtable; float top; float seen[AG_SEEN]; unsigned at; };
-struct ag_site { const char *engine; uint32_t ctor, mixer_vt, output_vt, booth_vt, volume_vt, fader_vt, code[4]; uint16_t output, booth, output_volume, booth_volume, fader; };
-static struct ag_knob ag_main, ag_booth, ag_phones;
+struct ag_site {
+    const char *engine;
+    uint32_t ctor, mixer_vt, output_vt, booth_vt, volume_vt, fader_vt, code[4];
+    uint16_t output, booth, output_volume, booth_volume, fader;
+    uint32_t speaker_vt;              // 0: no model of this Engine has speakers with a level of their own
+    uint16_t speaker, speaker_volume;
+};
+static struct ag_knob ag_main, ag_booth, ag_speaker, ag_phones;
 static const struct ag_site *ag_site; // of this Engine, once its mixer's constructor is hooked
 static uintptr_t ag_base;
 static void *ag_mixer;                // Engine's MixerControl, kept by the stub on its constructor
 static int ag_booth_pair;             // 0: this model's Booth knob is not in the software
+static int ag_speaker_pair;           // 0: this model has no speakers, or their level is not in the software
 static const void *ag_seen, *ag_looked; // the mixer the poll thread saw, and the one whose faders it has
 // #511 Output EQ: EngineX's own three-band tone control of Main (and Booth), output_eq*= in settings.conf. The settings thread stores
 // the gains, hook_master_output runs it before the limiter. Never on a player: it has no Main output, its mixer has the EQ.
@@ -4681,11 +4689,13 @@ static int headphone_pair_of(const char *code) {
 
 /* #64 Auto-Gain: where a full-level song comes out on an output pair (sc_gain.full), 1 being full scale. One number for each model that takes its output
  * down, measured in its real 5.4.0 Engine with a full-level tone, the trim at its 0 mark, fader and MASTER up; a model that is not listed has nothing to
- * spare. PRIME GO, GO+ and SYSTEM ONE take the Main output down but not the headphones: there the headphones stay against full scale. */
+ * spare. PRIME GO, GO+ and SYSTEM ONE take the Main output down but not the headphones: there the headphones stay against full scale. The Mixstream Pro Go
+ * takes only its speakers down, which are its third pair. */
 static float auto_gain_full_of(const char *code, int pair) {
     static const struct { char code[6]; float full; char phones_too; } boards[] = {
         {"JC11", 0.1810f, 1}, {"JC11S", 0.1810f, 1}, {"JC16", 0.4006f, 1}, {"JP11", 0.4006f, 0}, {"JP11S", 0.4006f, 0}, {"RMZ2", 0.3490f, 0},
     };
+    if (!strcmp(code, "NH10")) return pair == 2 ? 0.4006f : 1.0f;
     for (unsigned i = 0; i < sizeof boards / sizeof *boards; i++)
         if (!strcmp(code, boards[i].code)) return !boards[i].phones_too && pair == headphone_pair_of(code) ? 1.0f : boards[i].full;
     return 1.0f;
@@ -4720,7 +4730,7 @@ static int ag_knob_take(struct ag_knob *k, const char *mixer, size_t channel, ui
     __atomic_store_n(&k->fader, f, __ATOMIC_RELEASE);
     return 1;
 }
-/* #64, poll thread: Engine's MASTER and Booth faders. Not before the sound runs: then the mixer is built. */
+/* #64, poll thread: Engine's MASTER, Booth and speaker faders. Not before the sound runs: then the mixer is built. */
 static void ag_knobs_look(void) {
     if (!ag_site || __atomic_load_n(&sfx_ticks, __ATOMIC_RELAXED) < 200) return;
     const char *mixer = __atomic_load_n(&ag_mixer, __ATOMIC_ACQUIRE);
@@ -4732,15 +4742,18 @@ static void ag_knobs_look(void) {
     ag_looked = mixer;
     uintptr_t is = 0;
     memcpy(&is, mixer, sizeof is);
-    int main_found = 0, booth_found = 0;
+    int main_found = 0, booth_found = 0, speaker_found = 0;
     __atomic_store_n(&ag_main.fader, NULL, __ATOMIC_RELEASE);
     __atomic_store_n(&ag_booth.fader, NULL, __ATOMIC_RELEASE);
+    __atomic_store_n(&ag_speaker.fader, NULL, __ATOMIC_RELEASE);
     if (is == ag_base + ag_site->mixer_vt) {
         main_found = ag_knob_take(&ag_main, mixer, ag_site->output, ag_site->output_vt, ag_site->output_volume);
         booth_found = ag_booth_pair && ag_knob_take(&ag_booth, mixer, ag_site->booth, ag_site->booth_vt, ag_site->booth_volume);
+        speaker_found = ag_speaker_pair && ag_site->speaker_vt &&
+                        ag_knob_take(&ag_speaker, mixer, ag_site->speaker, ag_site->speaker_vt, ag_site->speaker_volume);
     }
-    fprintf(stderr, "engine-ui-hook: Auto-Gain goes with%s%s%s\n", main_found ? " MASTER" : "", booth_found ? " and Booth" : "",
-            main_found ? "" : " no MASTER knob: the mixer is not what it was");
+    fprintf(stderr, "engine-ui-hook: Auto-Gain goes with%s%s%s%s\n", main_found ? " MASTER" : "", booth_found ? " and Booth" : "",
+            speaker_found ? " and the speakers" : "", main_found ? "" : " no MASTER knob: the mixer is not what it was");
 }
 
 static void lim_poll_step(int fs_event, int inotify_active) {
@@ -7579,6 +7592,7 @@ static void auto_gain_knobs(float open[8], int phones_pair) {
     for (int p = 0; p < 8; p++) open[p] = 1.0f;
     open[0] = ag_open(&ag_main, __atomic_load_n(&ag_main.fader, __ATOMIC_ACQUIRE));
     if (ag_booth_pair > 0 && ag_booth_pair < 8) open[ag_booth_pair] = ag_open(&ag_booth, __atomic_load_n(&ag_booth.fader, __ATOMIC_ACQUIRE));
+    if (ag_speaker_pair > 0 && ag_speaker_pair < 8) open[ag_speaker_pair] = ag_open(&ag_speaker, __atomic_load_n(&ag_speaker.fader, __ATOMIC_ACQUIRE));
     if (phones_pair > 0 && phones_pair < 8) {
         const char *cue = __atomic_load_n(&cue_volume, __ATOMIC_ACQUIRE);
         float extra = 0.0f;
@@ -12652,18 +12666,20 @@ static void *hook_cue_control(void *self, void *a, void *b, void *c) {
     mod_sound_register(self);
     return made;
 }
-/* #64: the models whose MASTER (and Booth) knob is in the software, with the gain its fader has at the top and Booth's output pair, as measured in each
- * model's real 5.4.0 Engine. */
+/* #64: the models whose MASTER (and Booth, and speaker) knob is in the software, with the gain its fader has at the top and the output pairs of Booth and
+ * of the speakers, as measured in each model's real 5.4.0 Engine. The Mixstreams' speaker knob turns no output of the software. */
 static int ag_board(const char *code) {
-    static const struct { char code[6]; char booth_pair; float main_top, booth_top; } boards[] = {
-        {"JP20", 1, 2.7227f, 3.1623f}, {"JP21", 1, 2.7227f, 3.1623f}, {"NH08", 0, 3.1623f, 0.0f}, {"NH08S", 0, 3.1623f, 0.0f}, {"NH10", 0, 3.1623f, 0.0f},
-        {"JP24", 2, 3.1623f, 3.1623f}, {"RMZ2", 2, 1.0f, 1.0f},
+    static const struct { char code[6]; char booth_pair; float main_top, booth_top; char speaker_pair; float speaker_top; } boards[] = {
+        {"JP20", 1, 2.7227f, 3.1623f, 3, 3.1623f}, {"JP21", 1, 2.7227f, 3.1623f, 3, 3.1623f}, {"NH08", 0, 3.1623f, 0.0f, 0, 0.0f},
+        {"NH08S", 0, 3.1623f, 0.0f, 0, 0.0f}, {"NH10", 0, 3.1623f, 0.0f, 0, 0.0f}, {"JP24", 2, 3.1623f, 3.1623f, 0, 0.0f}, {"RMZ2", 2, 1.0f, 1.0f, 0, 0.0f},
     };
     for (unsigned i = 0; i < sizeof boards / sizeof *boards; i++)
         if (!strcmp(code, boards[i].code)) {
             ag_main.top = boards[i].main_top;
             ag_booth.top = boards[i].booth_top;
             ag_booth_pair = boards[i].booth_pair;
+            ag_speaker.top = boards[i].speaker_top;
+            ag_speaker_pair = boards[i].speaker_pair;
             return 1;
         }
     return 0;
@@ -12673,12 +12689,15 @@ static int ag_board(const char *code) {
 static void install_gain_knobs(uintptr_t base, size_t page) {
 #if defined(__aarch64__)
     static const struct ag_site sites[] = {
-        {"5.4.0-az04", 0xec080c, 0x2e236d0, 0x2e27318, 0x2e24148, 0x2e263c0, 0x2e269f8, {0xd503233f, 0xa9ba7bfd, 0x910003fd, 0xa9046bf9}, 0xd8, 0xe0, 0xb0, 0xc0, 0x90},
+        {"5.4.0-az04", 0xec080c, 0x2e236d0, 0x2e27318, 0x2e24148, 0x2e263c0, 0x2e269f8, {0xd503233f, 0xa9ba7bfd, 0x910003fd, 0xa9046bf9}, 0xd8, 0xe0, 0xb0, 0xc0, 0x90,
+         0, 0, 0},
     };
 #else
     static const struct ag_site sites[] = { // strd r4,[sp,#-36]!; strd r6,[sp,#8]; strd r8,[sp,#16]; strd r10,[sp,#24]
-        {"5.4.0", 0x1c9660c, 0x2c85118, 0x2c89048, 0x2c86d84, 0x2c88110, 0x2c87fa8, {0xe16d42f4, 0xe1cd60f8, 0xe1cd81f0, 0xe1cda1f8}, 0x7c, 0x80, 0x60, 0x68, 0x50},
-        {"5.4.0-sclive4", 0x1d0af24, 0x2d06dd4, 0x2d0a7a8, 0x2d0870c, 0x2d09814, 0x2d096ac, {0xe16d42f4, 0xe1cd60f8, 0xe1cd81f0, 0xe1cda1f8}, 0x7c, 0x80, 0x60, 0x68, 0x50},
+        {"5.4.0", 0x1c9660c, 0x2c85118, 0x2c89048, 0x2c86d84, 0x2c88110, 0x2c87fa8, {0xe16d42f4, 0xe1cd60f8, 0xe1cd81f0, 0xe1cda1f8}, 0x7c, 0x80, 0x60, 0x68, 0x50,
+         0, 0, 0},
+        {"5.4.0-sclive4", 0x1d0af24, 0x2d06dd4, 0x2d0a7a8, 0x2d0870c, 0x2d09814, 0x2d096ac, {0xe16d42f4, 0xe1cd60f8, 0xe1cd81f0, 0xe1cda1f8}, 0x7c, 0x80, 0x60, 0x68, 0x50,
+         0x2d0d968, 0x74, 0x9c},
     };
 #endif
     char code[16] = "";
@@ -12701,7 +12720,7 @@ static void install_gain_knobs(uintptr_t base, size_t page) {
         fprintf(stderr, "engine-ui-hook: Auto-Gain: waiting for Engine's mixer\n");
         return;
     }
-    fprintf(stderr, "engine-ui-hook: Auto-Gain: Engine code differs: MASTER and Booth are not followed\n");
+    fprintf(stderr, "engine-ui-hook: Auto-Gain: Engine code differs: MASTER, Booth and speakers are not followed\n");
 }
 
 static int install_mod_sound(uintptr_t base, size_t page) {
