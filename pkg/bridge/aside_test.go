@@ -59,16 +59,29 @@ func TestALibrarySQLiteCannotReadIsSetAsideAndMadeAnew(t *testing.T) {
 	if got := filesUnder(t, filepath.Join(mount, "PIONEER")); !maps.Equal(got, export) {
 		t.Errorf("the export changed: %v", got)
 	}
-	// A second time the one that is kept is not written over, and the drive stays as it is.
-	again := damage(t, mount)
+	// Damaged again: made anew again, and what was kept is not written over. Five are kept, then the drive stays as it is.
+	all := [][]byte{broken}
+	names := []string{asideName, asideName + "-2", asideName + "-3", asideName + "-4", asideName + "-5"}
+	for n := 1; n < len(names); n++ {
+		all = append(all, damage(t, mount))
+		if _, err := ConvertDrive(context.Background(), mount, MountOptions{Unseen: true}); err != nil {
+			t.Fatalf("damaged %d times: %v", n+1, err)
+		}
+		if got := query(t, mount, "SELECT path FROM Track ORDER BY path"); len(got) != len(want) {
+			t.Errorf("songs after %d times: %v", n+1, got)
+		}
+	}
+	sixth := damage(t, mount)
 	if _, err := ConvertDrive(context.Background(), mount, MountOptions{Unseen: true}); !Damaged(err) {
-		t.Fatalf("with one kept already: %v", err)
+		t.Fatalf("with five kept already: %v", err)
 	}
-	if b, err := os.ReadFile(kept); err != nil || !bytes.Equal(b, broken) {
-		t.Errorf("the kept one was written over: %v", err)
+	for n, name := range names {
+		if b, err := os.ReadFile(filepath.Join(dbDir(mount), name)); err != nil || !bytes.Equal(b, all[n]) {
+			t.Errorf("%s is not as it was put aside: %v", name, err)
+		}
 	}
-	if b, err := os.ReadFile(filepath.Join(dbDir(mount), "m.db")); err != nil || !bytes.Equal(b, again) {
-		t.Errorf("the second damaged library was touched: %v", err)
+	if b, err := os.ReadFile(filepath.Join(dbDir(mount), "m.db")); err != nil || !bytes.Equal(b, sixth) {
+		t.Errorf("the sixth damaged library was touched: %v", err)
 	}
 }
 

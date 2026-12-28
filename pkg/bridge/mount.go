@@ -25,7 +25,7 @@ import (
 
 // MountOptions are one window's.
 type MountOptions struct {
-	Unseen   bool      // the mount hook: Engine has not been told of the drive, nobody can have its library open
+	Unseen     bool      // the mount hook: Engine has not been told of the drive, nobody can have its library open
 	Deadline   time.Time // the hook's kill; zero for a run by hand, which has no limit
 	Publish    bool      // the job's remount asked for the window: nobody waits, staged data may use all of it
 	Full       bool      // a run by hand: never stat-only, no budget

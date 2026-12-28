@@ -23,9 +23,29 @@ import (
 )
 
 const (
-	asideName  = "m.db.damaged" // the one damaged library a stick keeps
+	asideName  = "m.db.damaged" // a damaged library that is kept: the first under this name, the next under -2 to -5
 	asideState = ".rb-bridge-snapshot.damaged"
+	asideMost  = 5
 )
+
+// freeAside is the number's ending of the first name that holds nothing, so that no kept library or journal is written over: ""
+// for the first, then "-2" and on. A journal that lies alone under a name belongs to the library whose renaming was cut off, and
+// that library takes the name with it.
+func freeAside(dir string) (string, error) {
+	there := func(p string) bool { _, err := os.Lstat(p); return !errors.Is(err, os.ErrNotExist) }
+	journal := there(filepath.Join(dir, "m.db-journal"))
+	for n := 1; n <= asideMost; n++ {
+		end := ""
+		if n > 1 {
+			end = fmt.Sprintf("-%d", n)
+		}
+		name := filepath.Join(dir, asideName+end)
+		if !there(name) && !(journal && there(name+"-journal")) {
+			return end, nil
+		}
+	}
+	return "", fmt.Errorf("%d damaged libraries are kept there already (%s to %s-%d)", asideMost, asideName, asideName, asideMost)
+}
 
 // Damaged: SQLite's own word that a file is not a whole database (SQLITE_CORRUPT, SQLITE_NOTADB). A busy file, a read that failed,
 // a full or a protected drive and a time that ran out are none of that.
@@ -54,7 +74,7 @@ func ConvertDrive(ctx context.Context, mount string, o MountOptions) (MountResul
 
 // setAsideDamaged renames the stick's library when SQLite cannot read it, so that the next window converts the export anew. Only for
 // a drive Engine has not been told of, only a library the bridge made, only with room for a new one, and never over one that was
-// kept before. An error says why it stays where it is.
+// kept before: five are kept, then it stays. An error says why it stays where it is.
 func setAsideDamaged(ctx context.Context, mount string) error {
 	dir := filepath.Join(mount, filepath.FromSlash(databaseSubdir))
 	db := filepath.Join(dir, "m.db")
@@ -86,8 +106,9 @@ func setAsideDamaged(ctx context.Context, mount string) error {
 	if enginedb.OpenElsewhere(db) != 0 {
 		return enginedb.ErrLibraryInUse
 	}
-	if _, err := os.Lstat(filepath.Join(dir, asideName)); !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("a damaged library is kept there already (%s)", asideName)
+	end, err := freeAside(dir)
+	if err != nil {
+		return err
 	}
 	r, err := compat.NewResolver(mount)
 	if err != nil {
@@ -102,20 +123,21 @@ func setAsideDamaged(ctx context.Context, mount string) error {
 	}
 	// Its journal first: never beside the new library. Then the library: from that rename on the drive has none, and the next window
 	// makes one, whatever happens to the rest.
-	if err := os.Rename(db+"-journal", filepath.Join(dir, asideName+"-journal")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	kept := asideName + end
+	if err := os.Rename(db+"-journal", filepath.Join(dir, kept+"-journal")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := os.Rename(db, filepath.Join(dir, asideName)); err != nil {
+	if err := os.Rename(db, filepath.Join(dir, kept)); err != nil {
 		return err
 	}
-	_ = os.Rename(filepath.Join(dir, rbstate.SnapshotName), filepath.Join(dir, asideState))
+	_ = os.Rename(filepath.Join(dir, rbstate.SnapshotName), filepath.Join(dir, asideState+end))
 	_ = rbstate.DropNext(dir)
 	_ = os.Remove(filepath.Join(dir, rbstate.SwapName))
 	if f, err := os.Open(dir); err == nil {
 		_ = f.Sync()
 		_ = f.Close()
 	}
-	log.Printf("rb-bridge: SQLite cannot read the drive's library: it is kept as %s/%s and made anew from the rekordbox export. Playlists made on the unit and cues not yet written back are in the kept file only", databaseSubdir, asideName)
+	log.Printf("rb-bridge: SQLite cannot read the drive's library: it is kept as %s/%s and made anew from the rekordbox export. Playlists made on the unit and cues not yet written back are in the kept file only", databaseSubdir, kept)
 	return nil
 }
 
