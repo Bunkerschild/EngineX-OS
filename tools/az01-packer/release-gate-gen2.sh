@@ -28,6 +28,7 @@
 #     hard power cut;
 #  3. boot2: second boot after the power cut on the same /data (running-sentinel, dirty QML cache purge,
 #     settings and library persist, hooks, daemons, clean stop).
+# GATE_BACK=1 also boots the previous image and returns to this one on that same data (gate-wayback.sh).
 # Exit 0 only when every check passed. Evidence: <work dir>/results.txt and the logs next to it.
 # Destructive deck paths are shimmed and logged, never run: systemctl, systemd-run, reboot, kexec,
 # encrypt-fs.sh (fscrypt on /data), az01-update (and --erase-data in particular). CAP_SYS_TIME is dropped.
@@ -40,6 +41,7 @@ TOOL=$REPO/tools/az01-packer/gen2_gate_tool.py
 . "$REPO/tools/az01-packer/elf-loader-audit.sh"
 . "$REPO/tools/az01-packer/deck-root.sh"
 . "$REPO/tools/az01-packer/gate-own-import.sh"
+. "$REPO/tools/az01-packer/gate-wayback.sh"
 PATH_DECK=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 pass() { echo "PASS $*" | tee -a "$W/results.txt"; }
@@ -389,6 +391,9 @@ SH
         check "new: the update left the install generation committed (.install-done or cleaned), no .install-old" test ! -e "$D/.install-old"
         check "new: the suite carries a release key (swapped for the throwaway key in this sandbox)" patch_release_key
         ;;
+    back|forward)
+        wayback_install || return 1
+        ;;
     boot2)
         check "boot2: version.txt stays $NEWV" grep -qx "$NEWV" "$D/version.txt"
         check "boot2: .pack-version stays $NEWV" grep -qx "$NEWV" "$D/ui/.pack-version"
@@ -459,6 +464,7 @@ SH
     elif [ "$name" = boot2 ]; then
         want=$(pack_files "$ui/packs")
     fi
+    if wayback_phase; then wayback_setup "$B/bin"; fi
     # engine.service's ExecStartPre, in order ("-" ones may fail).
     local line
     while IFS= read -r line; do
@@ -498,6 +504,10 @@ SH
             python3 -I "$REPO/tools/ui-mod/page_history.py" check "$ui/packs/pages.json.gz" "$ui/packs/en" "$W/old-pages"
     fi
     in_root "${engine_env[@]}" "$B/bin/engine-ui-guard" post >> "$W/$name-boot.log" 2>&1 || :
+    if wayback_phase; then
+        wayback_observe "$B/bin/engine-ui-guard"
+        return
+    fi
     local run_seconds=$ENGINE_SECONDS
     [ "$name" != boot2 ] || run_seconds=$BOOT2_SECONDS
     sleep "$run_seconds"
@@ -782,6 +792,13 @@ inner() {
     check "new image: release tag is $RELTAG" json "$W/new-image.json" "j['release_tag'] == '$RELTAG'"
 
     unshare -m -p -f --kill-child "$SELF" --phase audit || fail "audit phase aborted"
+    if [ "${GATE_BACK:-0}" = 1 ]; then
+        if ! json "$W/old-image.json" "j.get('release_tag') == 'v5.4.0.5-r10'"; then
+            fail "back: previous image is not v5.4.0.5-r10"
+            return
+        fi
+        pass "old: verified v5.4.0.5-r10 before boot"
+    fi
     unshare -m -p -f --kill-child "$SELF" --phase old || fail "old phase aborted"
     cp "$W/mock/release-new.json" "$W/mock/release.json"
     unshare -m -p -f --kill-child "$SELF" --phase new &
@@ -799,6 +816,7 @@ inner() {
     printf 'truncated-qmlc' > "$W/datamnt/AppDataUser/AIR Music Technology/Engine/.cache/qml/powercut-truncated.qmlc"
     printf 'truncated-qmlc' > "$D/ui/qml-cache/powercut-truncated.qmlc"
     unshare -m -p -f --kill-child "$SELF" --phase boot2 || fail "boot2 phase aborted"
+    [ "${GATE_BACK:-0}" != 1 ] || wayback_round_trip "$W/datamnt"
 }
 
 case ${1:-} in
