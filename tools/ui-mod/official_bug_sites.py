@@ -170,10 +170,18 @@ def unordered_writes(engine):
     return "the function that said so is not there: trace the order of a commit, then cut it"
 
 
+def song_numbers(engine):
+    """A line of an official screen, not a place in the code: the list hands a ticked song on by a number that a script cannot hold exactly."""
+    if b"uniqueID: row.modelData.trackId" in engine.file:
+        return "Select.qml still hands the row's number on: the bug is still there"
+    return "that line is gone: read Select.qml, then tick songs at library number 40 with the official screens"
+
+
 # checklist row, what the DJ notices, how the whole program is asked
 WHOLE = [
     (506, "silence costs more than music: flush to zero", flush_zero),
     (465, "a drive pulled while its library is written: no journal", unordered_writes),
+    (1483, "fifth insertion: a neighbour of the ticked song is taken", song_numbers),
 ]
 
 

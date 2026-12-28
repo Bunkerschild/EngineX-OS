@@ -14,6 +14,8 @@ place are what they were.
 stems: "Stems" swiped on three neighbouring songs, Re-analyze swiped on one of them, Delete Stems swiped in the Stems list and on the held
 song's screen: each time exactly the Stems file named after that song's own number comes, goes or is written anew. A stand-in takes the
 songs apart, as in check_eject.py.
+manager, folder: the same files after Make Stems, Recalculate and Delete from the Web Console's Stems Manager, and after "Stems" swiped on a
+file in the Folder view.
 waiting (#593, by itself: --cases waiting --numbers 16): a song waits for its new Stems (the stand-in does not answer). Its old Stems stay
 aside while the Stems list is on the screen, and are back after the drive was out and in, and after the unit was switched off."""
 import argparse
@@ -37,7 +39,7 @@ import check_track_screen as page  # noqa: E402
 import twin  # noqa: E402
 from check_link_ondemand import wait_for  # noqa: E402
 
-SIDE, FIRST = buttons.SIDE, buttons.FIRST
+SIDE, FIRST, SECOND, SECOND_SONGS = buttons.SIDE, buttons.FIRST, buttons.SECOND, 5
 STRIDE = 1 << 48
 SONGS = 24
 HELP = page.HELP.replace("const find = (o, is, hidden) => {", "const find = (o0, is0, hidden0) => { n = 0; return find1(o0, is0, hidden0) };\n const find1 = (o, is, hidden) => {").replace(
@@ -134,20 +136,20 @@ class Numbers(buttons.Banks):
 
     # --- the drive -------------------------------------------------------------------------------------------------------
 
-    def slot(self) -> int:
-        """The library number the card has inside Engine now, 0 while its list is empty."""
-        return self.value("cm() && cm().rowCount() === %d ? Math.floor(cm().data(cm().index(0, 0), 273) / %d) : 0" % (SONGS, STRIDE))
+    def slot(self, count: int = SONGS) -> int:
+        """The library number the drive on the screen has inside Engine now, 0 while its list is empty."""
+        return self.value("cm() && cm().rowCount() === %d ? Math.floor(cm().data(cm().index(0, 0), 273) / %d) : 0" % (count, STRIDE))
 
-    def collection(self) -> int:
-        """The card's whole collection on the screen. A list can stay empty after an insertion (official too); the card then goes out and in."""
-        self.pick_source(FIRST)
+    def collection(self, drive: str = FIRST, count: int = SONGS) -> int:
+        """The drive's whole collection on the screen. A list can stay empty after an insertion (official too); the card then goes out and in."""
+        self.pick_source(drive)
         self.library_view()
         self.value("(g('/Client/Librarian/Collections').string = 'Craylist', 1)")
         time.sleep(1.0)
         for _ in range(6):
             if (self.value("g('/Client/Librarian/Collections').string") == "Craylist" and self.tap("find(top, o => o.visible && o.width > 0 && o.text === 'Collection' && box(o)[0] < p.width * 0.4)", 1.2)
-                    and self.slot()):
-                return self.slot()
+                    and self.slot(count)):
+                return self.slot(count)
             time.sleep(1.0)
         return 0
 
@@ -162,11 +164,11 @@ class Numbers(buttons.Banks):
             have = self.collection()
         raise AssertionError(f"library number {have} after 70 insertions, wanted {number}")
 
-    def on_drive(self, sql: str, args: tuple = ()) -> list:
-        """A copy of the card's library with its journal, read elsewhere."""
+    def on_drive(self, sql: str, args: tuple = (), drive: str = FIRST) -> list:
+        """A copy of the drive's library with its journal, read elsewhere."""
         folder = tempfile.mkdtemp(dir=twin.WORK)
         try:
-            self.in_ns("sh", "-c", f"cp '{twin.WORK / SIDE / 'root/media' / FIRST}/Engine Library/Database2'/m.db* {folder}/")
+            self.in_ns("sh", "-c", f"cp '{twin.WORK / SIDE / 'root/media' / drive}/Engine Library/Database2'/m.db* {folder}/")
             with closing(sqlite3.connect(f"{folder}/m.db")) as db:
                 return db.execute(sql, args).fetchall()
         finally:
@@ -175,9 +177,9 @@ class Numbers(buttons.Banks):
     def playlist(self, title: str) -> list[str]:
         return [r[0] for r in self.on_drive("SELECT t.title FROM Playlist p JOIN PlaylistEntity e ON e.listId = p.id JOIN Track t ON t.id = e.trackId WHERE p.title = ?", (title,))]
 
-    def stems(self) -> dict[int, str]:
-        """The Stems files on the card: the song's own number -> when the file was written."""
-        out = self.in_ns("sh", "-c", f"cd '{twin.WORK / SIDE / 'root/media' / FIRST}/Engine Library' && stat -c '%y|%n' Stems/*.stems 2>/dev/null", check=False).stdout
+    def stems(self, drive: str = FIRST) -> dict[int, str]:
+        """The Stems files on the drive: the song's own number -> when the file was written."""
+        out = self.in_ns("sh", "-c", f"cd '{twin.WORK / SIDE / 'root/media' / drive}/Engine Library' && stat -c '%y|%n' Stems/*.stems 2>/dev/null", check=False).stdout
         return {int(line.split("Stems/")[1].split()[0]): line.split("|")[0] for line in out.splitlines()}
 
     def queued(self) -> int:
@@ -213,15 +215,15 @@ class Numbers(buttons.Banks):
         self.view()
         assert self.tap(f"find(top, o => o.visible && o.width > 0 && o.text === {json.dumps(text)} && box(o)[0] < p.width * 0.4)", 2.5), ("not in the tree", text)
 
-    def made(self, want: set[int], before: dict[int, str], changed: set[int] = frozenset(), limit: float = 150.0) -> dict[int, str]:
+    def made(self, want: set[int], before: dict[int, str], changed: set[int] = frozenset(), limit: float = 150.0, drive: str = FIRST) -> dict[int, str]:
         """Waits for the Stems files to be these, with the ones in `changed` written anew."""
         end = time.time() + limit
         while True:
-            now = self.stems()
+            now = self.stems(drive)
             done = set(now) == want and not self.queued() and all(now.get(n) != before.get(n) for n in changed)
             if done or time.time() > end:
                 time.sleep(3)
-                return self.stems()
+                return self.stems(drive)
             time.sleep(1.5)
 
     def case_stems(self, wanted: int) -> None:
@@ -399,6 +401,119 @@ class Numbers(buttons.Banks):
         listed = self.stems_list()
         self.say(self.back(old) and title in listed, f"library {number}: switched off while the song waits: the old Stems are back and listed", self.stem_files())
 
+    # --- the Web Console's Stems Manager and the Folder view: no row on the screen says which song -------------------------
+
+    def console(self, path: str, body: dict | None = None):
+        code = (twin.WORK / SIDE / "data/enginex/state/access-token").read_text().strip()
+        cmd = ["nsenter", "-t", str(twin.init_pid_of(SIDE)), "-n", "--", "curl", "-s", "--max-time", "90", f"http://127.0.0.1:8080{path}", "-H", f"Authorization: Bearer {code}"]
+        if body is not None:
+            cmd += ["-H", "Content-Type: application/json", "-d", json.dumps(body)]
+        return json.loads(subprocess.run(cmd, capture_output=True, text=True, check=True).stdout)
+
+    def request(self, action: str, tid: int) -> tuple:
+        """What the Console's page posts for one song of its list, and how that ends."""
+        listed = self.console("/api/stems/missing" if action == "render" else "/api/stems/files")["files"]
+        row = next((f for f in listed if f.get("trackId") == tid), None)
+        if row is None:
+            return ("not listed", [f.get("trackId") for f in listed][:8])
+        self.console("/api/stems/requests", {"action": action, "items": [{k: row.get(k) for k in ("libraryUuid", "trackId", "token")}]})
+        end = time.time() + 120
+        while time.time() < end:
+            mine = [r for r in self.console("/api/stems/requests")["requests"] if r.get("trackId") == tid]
+            if mine and mine[-1]["status"] in ("done", "failed", "skipped"):
+                return (mine[-1]["status"], mine[-1].get("reason", ""))
+            time.sleep(1)
+        return ("still", "")
+
+    def case_manager(self, wanted: int) -> None:
+        number = self.raise_to(wanted)
+        own = dict(self.on_drive("SELECT title, id FROM Track"))
+        self.view()
+        index = 2 + 6 * self.args.numbers.index(wanted) + 3  # an odd and an even number further down
+        a, b_ = own[self.title(index)], own[self.title(index + 1)]
+        for tid in (a, b_):
+            before = self.stems()
+            made = self.request("render", tid)
+            now = self.made(set(before) | {tid}, before)
+            self.say(made[0] == "done" and set(now) == set(before) | {tid}, f"library {number}: Make Stems from the Web Console makes song {tid}'s and no other",
+                     {"request": made, "before": sorted(before), "after": sorted(now)})
+        before = self.stems()
+        again = self.request("recalculate", a)
+        now = self.made(set(before), before, {a})
+        self.say(again[0] == "done" and now.get(a) != before.get(a) and all(now[n] == before[n] for n in before if n != a),
+                 f"library {number}: Recalculate from the Web Console writes only song {a}'s anew", {"request": again, "before": before, "after": now})
+        before = self.stems()
+        gone = self.request("delete", b_)
+        now = self.made(set(before) - {b_}, before)
+        self.say(gone[0] == "done" and set(now) == set(before) - {b_} and all(now[n] == before[n] for n in now),
+                 f"library {number}: Delete from the Web Console removes only song {b_}'s", {"request": gone, "before": sorted(before), "after": sorted(now)})
+
+    def case_folder(self, wanted: int) -> None:
+        number = self.raise_to(wanted)
+        own = {Path(p).name: i for p, i in self.on_drive("SELECT path, id FROM Track")}
+        self.view()
+        self.tap("find(top, o => o.visible && typeof o.text === 'string' && o.text === 'Folder' && box(o)[0] < 90)", 2.0)
+        self.tap("find(top, o => o.visible && o.width > 0 && o.text === 'Music' && box(o)[0] < p.width * 0.4)", 2.5)
+        names = self.value("Array.from({length: cm().rowCount()}, (_, i) => String(cm().data(cm().index(i, 0), 274)))")
+        assert names and names[0] in own, ("the folder is not on the screen", names[:4], self.value("String(g('/Client/Librarian/Collections').string)"))
+        index = 2 + 6 * self.args.numbers.index(wanted) + 1
+        for i in (index, index + 1):
+            tid = own[names[i]]
+            before = self.stems()
+            self.scroll_to(i)
+            tapped = self.swipe_here(i, "Stems")
+            now = self.made(set(before) | {tid}, before)
+            self.say(tapped and set(now) == set(before) | {tid}, f"library {number}: Stems swiped in the Folder view makes song {tid}'s and no other",
+                     {"tapped": tapped, "file": names[i], "before": sorted(before), "after": sorted(now)})
+
+    def swipe_here(self, index: int, label: str) -> bool:
+        """swipe_button without leaving the view."""
+        self.swipe(row(index), 330, 0, wait=1.5, grab=(0.3, 0.5))
+        return self.tap(f"find({row(index)}, o => o.text === {json.dumps(label)} && o.visible && o.width > 0)", 2.5)
+
+    # --- two drives in at once -----------------------------------------------------------------------------------------
+
+    def both(self, note: str) -> tuple[int, int]:
+        numbers = (self.collection(), self.collection(SECOND, SECOND_SONGS))
+        print(f"INFO {note}: library number of {FIRST} {numbers[0]}, of {SECOND} {numbers[1]}", flush=True)
+        return numbers
+
+    def folder_stems(self, drive: str, index: int) -> None:
+        """"Stems" swiped on a file of the drive's Folder view: that song's Stems file, and no other on either drive."""
+        other = SECOND if drive == FIRST else FIRST
+        own = {Path(p).name: i for p, i in self.on_drive("SELECT path, id FROM Track", drive=drive)}
+        self.view()
+        self.pick_source(drive)
+        self.library_view()
+        self.tap("find(top, o => o.visible && typeof o.text === 'string' && o.text === 'Folder' && box(o)[0] < 90)", 2.0)
+        self.tap("find(top, o => o.visible && o.width > 0 && o.text === 'Music' && box(o)[0] < p.width * 0.4)", 2.5)
+        names = self.value("Array.from({length: cm().rowCount()}, (_, i) => String(cm().data(cm().index(i, 0), 274)))")
+        assert names and names[index] in own, ("the folder is not on the screen", drive, names[:4])
+        tid = own[names[index]]
+        before, rest = self.stems(drive), self.stems(other)
+        tapped = self.swipe_here(index, "Stems")
+        now = self.made(set(before) | {tid}, before, drive=drive)
+        self.say(tapped and set(now) == set(before) | {tid} and self.stems(other) == rest,
+                 f"Folder view of {drive}: Stems swiped on {names[index]} makes song {tid}'s there and nothing else",
+                 {"tapped": tapped, "before": sorted(before), "after": sorted(now), other: [sorted(rest), sorted(self.stems(other))]})
+
+    def case_two(self, wanted: int) -> None:
+        self.plug(SECOND)
+        seen = [self.both("both in")]
+        while seen[-1][1] < wanted and len(seen) < 24:
+            self.pull(SECOND)
+            self.plug(SECOND)
+            seen.append(self.both(f"{SECOND} out and in ({len(seen)})"))
+        self.folder_stems(SECOND, 2)
+        self.folder_stems(FIRST, 2)
+        self.pull(FIRST)
+        self.plug(FIRST)
+        seen.append(self.both(f"{FIRST} out and in, too"))
+        self.folder_stems(FIRST, 3)
+        self.folder_stems(SECOND, 3)
+        numbers = [n for pair in seen for n in pair]
+        self.say(all(n and n % 4 == 0 for n in numbers) and min(seen[-1]) >= wanted, f"two drives: every library number seen is a multiple of four", seen)
+
     def run(self) -> int:
         self.up()
         self.plug(FIRST)
@@ -415,7 +530,7 @@ class Numbers(buttons.Banks):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--numbers", default="16,40,200", type=lambda v: [int(x) for x in v.split(",")], help="library numbers, rising")
-    ap.add_argument("--cases", default="ticks,stems", type=lambda v: v.split(","), help="ticks, stems, waiting")
+    ap.add_argument("--cases", default="ticks,stems", type=lambda v: v.split(","), help="ticks, stems, manager, folder, waiting, two (two drives in at once)")
     ap.add_argument("--reuse", action="store_true", help="take what an earlier run of this work directory built")
     args = ap.parse_args()
     for name, value in {"card": "demo", "drive": [], "same_name": False, "pair": False, "stock": "", "mount_hook": "", "states": "making", "seconds": 150.0, "fs": "exfat", "engine_env": "",

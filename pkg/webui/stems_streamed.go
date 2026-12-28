@@ -69,7 +69,8 @@ func (g *tidalGateway) stemsStreamed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	onDeck := slices.ContainsFunc(q["deck"], func(d string) bool { return d != "" && g.streamedCopy(d, true) == p })
-	respond(w, map[string]any{"trackId": row.TrackID, "uuid": row.UUID, "onDeck": onDeck})
+	// The file is for a library above Engine's 32nd, which the deck cannot ask for by the song's number alone.
+	respond(w, map[string]any{"trackId": row.TrackID, "uuid": row.UUID, "onDeck": onDeck, "file": p})
 }
 
 // sameCopy tells whether two names are one file: the library and the Stems lists can spell it differently.

@@ -265,3 +265,12 @@ python3 tools/shadow-twin/growth.py $SOAK_DIR/runs/long-<name>.tsv
 ```
 
 `growth.py` reports the first value at or after ten minutes, the least-squares slope per hour, the spread of interval slopes, and the 24-hour projection. A missing post-ten-minute sample is reported as `n/a`.
+
+## Song numbers after many insertions (#606)
+
+`check_song_numbers.py` puts a drive in until its library has a high number inside Engine (16, 40, 200: the fifth insertion is 32, the first
+that a screen's script cannot hold) and then ticks, drags, swipes and deletes with a finger, checked on the drive:
+
+    SHADOW_TWIN_WORK=/var/tmp/numbers SHADOW_TWIN_BOARD=JP21 enginex-run sandbox -- python3 tools/shadow-twin/check_song_numbers.py
+    ... --cases manager,folder --numbers 40    a request of the Web Console's Stems Manager, and Stems from the Folder view
+    ... --cases waiting --numbers 16           #593: old Stems wait while Engine's Stems list is on screen, the drive goes, the unit goes off
