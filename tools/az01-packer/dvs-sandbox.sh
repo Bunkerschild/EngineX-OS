@@ -97,7 +97,7 @@ if [ "$INNER" != "--inner" ]; then
     mkdir -p "$W"
 
     case "$BOARD" in
-        JC11) IMG="${SBX_IMG:-$(ls "$LAB"/release-5.4.0.*/PRIME4-*-JC11-Update.img "$LAB/fw-5.4.0/PRIME4-5.4.0-Update.img" 2>/dev/null | head -1)}" ;;
+        JC11) IMG="${SBX_IMG:-$(ls "$LAB"/release-5.4.0.*/PRIME4-*-JC11*-Update.img "$LAB/fw-5.4.0/PRIME4-5.4.0-Update.img" 2>/dev/null | head -1)}" ;;
         JP07) IMG="${SBX_IMG:-$LAB/fw-5.4.0/SC5000-5.4.0-Update.img}" ;;
         JP13) IMG="${SBX_IMG:-$LAB/fw-5.4.0/SC6000-5.4.0-Update.img}" ;;
         JC11S) IMG="${SBX_IMG:-$LAB/fw-5.4.0-gen2/PRIME4PLUS-5.4.0-Update.img}" ;;

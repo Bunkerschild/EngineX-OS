@@ -1751,7 +1751,7 @@ MODELS = {
     'PRIME4G2': 'Denon DJ PRIME 4 G2', 'SYSTEMONE': 'Rane SYSTEM ONE',
 }
 PREFIXES = tuple(MODELS)
-# File-name model part of <PREFIX>-<VERSION>-EngineX-OS-<name>-Update.img
+# File-name model part of <PREFIX>-<VERSION>-EngineX-OS-<name>[-rNN]-Update.img
 MODEL_NAMES = {
     'SCLIVE4': 'Denon-SC-LIVE-4-JP21', 'SCLIVE2': 'Denon-SC-LIVE-2-JP20',
     'PRIME4PLUS': 'Denon-PRIME-4-Plus-JC11S', 'PRIMEGOPLUS': 'Denon-PRIME-GO-Plus-JP11S',
@@ -2018,7 +2018,9 @@ def build(version, suite, hook, ui_packs, out, prefix='SCLIVE4', edisksd_hook=No
     bundle_bytes = bundle.read_bytes()
     check_mode_c_budget(files, prefix, compressed_bytes=len(bundle_bytes))
     digest = hashlib.sha256(bundle_bytes).hexdigest()
-    img_path = out / f'{prefix}-{version}-EngineX-OS-{MODEL_NAMES[prefix]}-Update.img'
+    revision = release_tag[len(f'v{version}-r'):]  # a re-release has its number in the name, two digits (build-release.sh)
+    revision = f'-r{int(revision):02d}' if revision else ''
+    img_path = out / f'{prefix}-{version}-EngineX-OS-{MODEL_NAMES[prefix]}{revision}-Update.img'
     img_path.write_bytes(build_gen2_img(bundle_bytes, prefix, version))
     (out / 'SHA256SUMS.txt').write_text(f'{digest}  {bundle.name}\n')
     (out / 'host-install-userdata.py').write_bytes(files['host-install-userdata.py'][0])

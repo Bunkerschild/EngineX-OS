@@ -755,8 +755,33 @@ func localBundle(dir, prefix string) string {
 		local, _ = filepath.Glob(filepath.Join(dir, prefix+"-*"+bundleSuffix))
 	}
 	sort.Slice(local, func(i, j int) bool { return mtime(local[i]).After(mtime(local[j])) })
-	if len(local) > 0 {
-		return local[0]
+	return ofKeptRelease(dir, local)
+}
+
+var fileRevision = regexp.MustCompile(`-r([0-9]{2})-Update\.img$`)
+
+// revisionOf is the number of the re-release a file name carries (...-JP07-r02-Update.img), 1 for a name without one.
+func revisionOf(name string) int {
+	if m := fileRevision.FindStringSubmatch(name); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	return 1
+}
+
+// ofKeptRelease picks one of paths, all in dir: the first that the list of the release kept in dir names, because a
+// folder can hold the files of several releases and only one list (discussion 554). Without such a file the first one is
+// returned, and verifyCached says what is wrong with it.
+func ofKeptRelease(dir string, paths []string) string {
+	if sums, err := os.ReadFile(filepath.Join(dir, sumsFile)); err == nil {
+		for _, p := range paths {
+			if _, err := releasesig.LookupSHA256(sums, filepath.Base(p)); err == nil {
+				return p
+			}
+		}
+	}
+	if len(paths) > 0 {
+		return paths[0]
 	}
 	return ""
 }
@@ -775,19 +800,24 @@ func ownVersionPackage(o *options, prefix string) (string, error) {
 		return "", err
 	}
 	base := prefix + "-" + installerVersion + "-EngineX-OS-"
-	var path string
+	var images []string
+	bundle := ""
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasPrefix(name, base) {
 			continue
 		}
 		if strings.HasSuffix(name, "-Update.img") {
-			path = filepath.Join(dir, name)
-			break
+			images = append(images, filepath.Join(dir, name))
 		}
 		if name == base+"Data-Bundle.tar.gz" {
-			path = filepath.Join(dir, name)
+			bundle = filepath.Join(dir, name)
 		}
+	}
+	sort.SliceStable(images, func(i, j int) bool { return revisionOf(images[i]) > revisionOf(images[j]) })
+	path := ofKeptRelease(dir, images)
+	if path == "" {
+		path = bundle
 	}
 	if path == "" {
 		return "", nil

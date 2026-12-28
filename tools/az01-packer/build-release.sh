@@ -3,7 +3,9 @@
 # Run from the repository root on the build host (never on the deck):
 #   sh tools/az01-packer/build-release.sh <version> <fw-dir> <public-key> <fsck.hfsplus> <out-dir>
 # Each official AZ01 group is patched once and copied under each model's name:
-# Engine finds an image on USB by <PREFIX>-<digits and dots>-...Update.img.
+# Engine finds an image on USB by <PREFIX>-<digits and dots>-...Update.img. A same-version re-release has its number behind
+# the board, ...-JP07-r02-Update.img, so that two downloads can be told apart (discussion 554). Always two digits: of several
+# files of one version Engine takes the last by name (tried in the real 5.4.0 Engine), and r9 would come after r10.
 set -eu
 VERSION=${1:?version, e.g. 5.0.4.1}
 FW=${2:?directory with the official <PREFIX>-<base>-Update.img files, one base version}
@@ -21,6 +23,8 @@ esac
 # in here, so they are offered the re-release once and not again after installing it.
 TAG=${RELEASE_TAG:-v$VERSION}
 case $TAG in "v$VERSION"|"v$VERSION-r"[1-9]|"v$VERSION-r"[1-9][0-9]) ;; *) echo "RELEASE_TAG must be v$VERSION or v$VERSION-rN" >&2; exit 2 ;; esac
+REV=${TAG#"v$VERSION"}
+[ -z "$REV" ] || REV=$(printf -- '-r%02d' "${REV#-r}") # "" or -rNN
 [ ! -e "$OUT" ] || { echo "$OUT exists; refusing to overwrite" >&2; exit 2; }
 [ -z "${LKLFUSE:-}" ] || [ -x "$LKLFUSE" ] || { echo "missing executable LKLFUSE: $LKLFUSE" >&2; exit 2; }
 [ -z "${APFS_FUSE:-}" ] || [ -x "$APFS_FUSE" ] || { echo "missing executable APFS_FUSE: $APFS_FUSE" >&2; exit 2; }
@@ -260,7 +264,7 @@ build() { # <official image prefix> <model prefix> <release name>...
     while [ "$#" -ge 2 ]; do
         cmp -s "$FW/$base-$BASE-Update.img" "$FW/$1-$BASE-Update.img" ||
             { echo "$1 is not the same official image as $base" >&2; exit 1; }
-        cp "$WORK/$base.img" "$OUT/$1-$VERSION-EngineX-OS-$2-Update.img"
+        cp "$WORK/$base.img" "$OUT/$1-$VERSION-EngineX-OS-$2$REV-Update.img"
         shift 2
     done
     rm -f "$WORK/$base.img"
@@ -311,9 +315,9 @@ if [ -z "$ONLY_GROUP" ]; then
 fi
 
 cd "$OUT"
-# RELEASE-TAG.txt is the release tag and a newline. Release file names carry the version but not the
-# -rN revision, so the signed list names the tag through this file: a deck checks the hash of the tag
-# it is offered against it and refuses a genuine older revision shown under a newer tag (#239).
+# RELEASE-TAG.txt is the release tag and a newline. A file name proves nothing (and did not say the -rN
+# revision before 5.4.0.6), so the signed list names the tag through this file: a deck checks the hash of the
+# tag it is offered against it and refuses a genuine older revision shown under a newer tag (#239).
 printf '%s\n' "$TAG" > RELEASE-TAG.txt
 sha256sum *-Update.img RELEASE-TAG.txt > SHA256SUMS.txt
 # Not signed yet: build-installer.sh adds the installers to this list, then sign-release.sh signs it (#239).

@@ -15,7 +15,7 @@ if [ "${1:-}" != --inner ]; then
     image=$(realpath "$1")
     export W=$(realpath -m "$2")
     [ ! -e "$W" ] || { echo 'Use a new work directory' >&2; exit 2; }
-    case $(basename "$image") in *-JP07-Update.img) export PRODUCT=JP07 ;; *-JC11-Update.img) export PRODUCT=JC11 ;; *) exit 2 ;; esac
+    case $(basename "$image") in *-JP07-Update.img|*-JP07-r??-Update.img) export PRODUCT=JP07 ;; *-JC11-Update.img|*-JC11-r??-Update.img) export PRODUCT=JC11 ;; *) exit 2 ;; esac
     mkdir -p "$W"
     python3 "$REPO/tools/az01-packer/az01_packer.py" unpack "$image" --output "$W/image" > "$W/unpack.json"
     # Deliberately block the real Engine before main(), after loading its normal

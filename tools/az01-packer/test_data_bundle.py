@@ -739,6 +739,10 @@ class DataBundleTest(unittest.TestCase):
         src = self.extract(self.build())
         self.assertEqual((src / 'release-tag').read_text(), 'v5.3.0.1.1\n')
         r = self.build(out='r2', release_tag='v5.3.0.1.1-r2')
+        # The image says of which release it is, with two digits (discussion 554); the bundle inside keeps its name.
+        self.assertEqual(Path(r['image']).name, 'SCLIVE4-5.3.0.1.1-EngineX-OS-Denon-SC-LIVE-4-JP21-r02-Update.img')
+        self.assertEqual(Path(self.build(out='r12', release_tag='v5.3.0.1.1-r12')['image']).name,
+                         'SCLIVE4-5.3.0.1.1-EngineX-OS-Denon-SC-LIVE-4-JP21-r12-Update.img')
         with tarfile.open(r['bundle']) as t:
             names = t.getnames()
             tag = t.extractfile(f'{TOP}/release-tag').read()
@@ -3253,6 +3257,21 @@ pkill() { printf 'pkill %s\\n' "$*" >> "$KILLED"; }
         self.assertEqual(len(list(out_dir.glob('EngineX-Installer-5.4.0.1-*'))), 4)
         lines = (out_dir / 'SHA256SUMS.txt').read_text().splitlines()
         self.assertEqual(len(lines), 21, lines)  # the 20 artifacts and RELEASE-TAG.txt
+        # A re-release has its number in the installers' names as in those of the images (discussion 554), two digits.
+        for tag, name in (('v5.4.0.1-r2', '5.4.0.1-r02'), ('v5.4.0.1-r10', '5.4.0.1-r10'), ('v5.4.0.1', '5.4.0.1'), ('v5.4.0.2', None)):
+            again = self.tmp / f'release-out-{tag}'
+            again.mkdir()
+            (again / 'RELEASE-TAG.txt').write_text(f'{tag}\n')
+            (again / 'SC5000-x-Update.img').write_bytes(b'x')
+            res2 = subprocess.run(['sh', str(HERE / 'build-installer.sh'), '5.4.0.1', str(again)], env=env, capture_output=True, text=True)
+            if name is None:
+                self.assertEqual(res2.returncode, 2)
+                self.assertIn(f'holds {tag}, not version 5.4.0.1', res2.stderr)
+                continue
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual(sorted(p.name for p in again.glob('EngineX-Installer-*')), sorted(
+                f'EngineX-Installer-{name}-{t}' for t in ('linux-amd64.tar.gz', 'macos-amd64.zip', 'macos-arm64.zip', 'windows-amd64.zip')))
+            self.assertEqual((again / 'SHA256SUMS.txt').read_text().count(f'  EngineX-Installer-{name}-'), 4)
         self.assertIn('RELEASE-TAG.txt', [line.split('  ')[1] for line in lines])
         for line in lines:
             digest, fname = line.split('  ')
