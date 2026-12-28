@@ -1053,9 +1053,9 @@
       "sourceUrl": "https://github.com/Cd1s/EngineX-OS/tree/main/docs/mods/src/track-tags",
       "initialComments": [
         {
-          "author": "xBlain",
-          "body": "It colours the songs in your track list, so you see at a glance what fits.",
-          "date": "2026-12-28",
+          "author": "xblain",
+          "body": "See at a glance which song fits next.",
+          "date": "2026-12-27",
           "issueNumber": 603,
           "url": "https://github.com/Cd1s/EngineX-OS/issues/603"
         }
