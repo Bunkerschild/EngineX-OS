@@ -60,8 +60,9 @@ STICK = {
     "rb-m4a": ("m4a", 128.0, 0.377),
 }
 VOLUME = "RBGRID"
-# Engine counts the places of an AAC file from one frame before the music, and draws picture, grid and playhead there alike.
-PLAYER = {"m4a": 1024, "rb-m4a": 1024}
+# Engine counts the places of an AAC file from one frame before the music, and draws picture, grid and playhead there alike. Not so for a song of a
+# rekordbox stick: its picture is rekordbox's, which our hook puts where the sound is (heard: check_rb_sound_place.py, 0.22 ms beside a WAV in SYNC).
+PLAYER = {"m4a": 1024}
 SECONDS = 64
 PLACES = (0.11, 0.37, 0.62, 0.93)
 LIMIT_MS = float(os.environ.get("CSW_LIMIT_MS", "3"))  # the grid against the drawn kicks

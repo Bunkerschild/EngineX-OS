@@ -244,6 +244,16 @@ The `browse` case also judges what a unit shows once the other one has gone whil
 
 `--linked-off`: Show Linked Player off on both. `--only 'one|number|service|setting|power|browse|cable'` picks scenarios. The single unit's side of the same question, every control of the panel across restarts, is `tools/az01-packer/restart-keys-probe.qml` (see the README there).
 
+## Do the beats of a rekordbox stick's songs lie on the music? (`check_rb_sound_place.py`)
+
+The same music as WAV, AIFF, FLAC, MP3 (with and without the encoder's head) and M4A (ffmpeg's encoder, and with `--apple FILE` Apple's), each with rekordbox's analysis. A WAV
+plays on Layer A of one player, each of the others on Layer B in SYNC with it, and the beats are compared by what the sound card was given. An encoder's lead-in that is
+counted wrongly is heard as a song that comes too early or too late by just that much. `late` is a WAV whose grid was written 5 ms behind its music: it has to be found.
+
+```sh
+SHADOW_TWIN_WORK=/var/tmp/<built> enginex-run sandbox -- python3 tools/shadow-twin/check_rb_sound_place.py [--only m4a,mp3] [--apple FILE]
+```
+
 ## Long-run bench
 
 The long-run helpers keep the soak outside `enginex-run` because a 24-hour job must not hold the host-exclusive lock. They pin the two-player run to two cores, lower its priority, and record resource samples once a minute.
