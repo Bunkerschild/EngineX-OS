@@ -112,7 +112,8 @@ class Manager(dbus.service.Object):
 
 def main(root, drives, port, *start):
     DBusGMainLoop(set_as_default=True)
-    bus = dbus.bus.BusConnection(f"unix:path={root}/run/dbus/system_bus_socket")
+    where = "".join(chr(b) if chr(b).isalnum() or chr(b) in "-_/.*" else f"%{b:02x}" for b in f"{root}/run/dbus/system_bus_socket".encode())  # a "+" in a folder's name is no address
+    bus = dbus.bus.BusConnection(f"unix:path={where}")
     held = dbus.service.BusName(NAME, bus)  # noqa: F841 (the name goes with the object)
     manager = Manager(bus, root, drives)
     for name in start:

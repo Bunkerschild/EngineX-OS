@@ -112,6 +112,9 @@ def arm_findings(arm, rows):
     for r in records:
         if r[0] in ('STUCK', 'DEAD', 'KNOB', 'FAIL', 'PROBE-ERROR', 'CRASH'):
             out.append('%s: %s' % (r[0], '|'.join(r[1:])[:300]))
+    # An arm about drives that never saw its drives has tried nothing, however calm it was.
+    if any(r[:2] == ['TIMEOUT', 'drives come'] for r in records):
+        out.append('the USB drives never came: this arm has tried nothing')
     runs = arm / 'runs.tsv'
     for line in runs.read_text().splitlines() if runs.exists() else []:
         run, why, rc, reason = (line.split('\t') + ['', '', ''])[:4]
