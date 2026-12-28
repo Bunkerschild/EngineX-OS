@@ -1913,19 +1913,34 @@ SERVICES_MAIN = """
 		}
 		return {slot: slot, tid: tid}
 	}
-	// The address of a song above 2^53 while Engine still has its library, "" otherwise. Asked anew at every check: by the songs of the
-	// same library number whose numbers a double holds (those near this one and the first ones), which name library and drive.
-	function scExactAddress(id) {
-		const line = /^file:\\/\\/(\\/media\\/[^\\/]+\\/)[^?#]*\\?databaseUuid=([0-9a-f-]+)&/i
-		const address = scExactUri(id), own = line.exec(address), at = own ? scExactParts(id) : null
-		if (!at) return ""
-		let step = 1
-		for (let n = at.slot; n >= 32; n = Math.floor(n / 2)) step *= 2
-		const ids = [], base = at.slot * 281474976710656, near = at.tid - at.tid % step
-		for (let i = -256; i <= 256; i++) if (near + i * step > 0) ids.push(base + near + i * step)
-		for (let i = 1; i <= 256; i++) ids.push(base + i * step)
+	// Which songs a library number has. Engine's answer costs about half a millisecond on a build host for every song it finds (more on a
+	// unit) and next to nothing for one it does not, and one answer is enough: few numbers first.
+	readonly property var scLibraryLine: /^file:\\/\\/(\\/media\\/[^\\/]+\\/)[^?#]*\\?databaseUuid=([0-9a-f-]+)&trackId=([1-9]\\d*)/i // mount, library, song
+	// The first line of Engine's answer about these numbers that want() takes.
+	function scFirstAnswer(ids, want) {
 		const there = String(Planck.librarianController.collectionController.getTrackUrisFromUniversalIds(ids) || "").split("\\n")
-		return there.some(other => { const m = line.exec(other); return !!m && m[1] === own[1] && m[2] === own[2] }) ? address : ""
+		for (let k = 0; k < there.length; k++) {
+			const m = scLibraryLine.exec(there[k])
+			if (m && want(m)) return m
+		}
+		return null
+	}
+	// Numbers of library `slot` that a double holds: `near` on each side of song tid, and the `first` ones.
+	function scSlotSongs(slot, tid, near, first) {
+		let step = 1
+		for (let n = slot; n >= 32; n = Math.floor(n / 2)) step *= 2
+		const ids = [], base = slot * 281474976710656, at = tid - tid % step
+		for (let i = 1 - near; i <= near; i++) if (at + i * step > 0) ids.push(base + at + i * step)
+		for (let i = 1; i <= first; i++) ids.push(base + i * step)
+		return ids
+	}
+	// The address of a song above 2^53 while Engine still has its library, "" otherwise. Asked anew at every check: by another song of the
+	// same library number whose number a double holds, which names library and drive. More songs only when the near ones say nothing.
+	function scExactAddress(id) {
+		const address = scExactUri(id), own = scLibraryLine.exec(address), at = own ? scExactParts(id) : null
+		if (!at) return ""
+		const same = function(m) { return m[1] === own[1] && m[2] === own[2] }
+		return [[2, 3], [16, 16], [256, 256]].some(n => !!scFirstAnswer(scSlotSongs(at.slot, at.tid, n[0], n[1]), same)) ? address : ""
 	}
 	property string scWave: "denon"
 	property string scQuality: "flac"
@@ -11549,30 +11564,47 @@ SERVICES_MAIN = """
 		return high > 0 ? String(high) + String(10000000 + low).slice(1) : String(low)
 	}
 	// Above library number 31 (a drive's fifth insertion) Engine cannot be asked for every song by its number. It can be asked for the
-	// library: by songs whose numbers a double holds, which name library and drive. Every number from 32 to 1023 at once, halved until the
-	// one that answers is left; [{slot, mount}], two when the library is there twice. near and first: how many songs beside this one and
-	// from the library's start are asked for (a library can have gaps where songs were deleted).
-	function scHighSlots(uuid, tid, near_, first_) {
-		const line = /^file:\\/\\/(\\/media\\/[^\\/]+\\/)[^?#]*\\?databaseUuid=([0-9a-f-]+)&/i, found = []
-		const ask = function(first, end) {
-			const ids = []
-			for (let slot = first; slot < end; slot++) {
-				let step = 1
-				for (let n = slot; n >= 32; n = Math.floor(n / 2)) step *= 2
-				const base = slot * 281474976710656, near = tid - tid % step
-				for (let i = 1 - near_; i <= near_; i++) if (near + i * step > 0) ids.push(base + near + i * step)
-				for (let i = 1; i <= first_; i++) ids.push(base + i * step)
-			}
-			const there = String(Planck.librarianController.collectionController.getTrackUrisFromUniversalIds(ids) || "").split("\\n")
-			const hit = there.map(a => line.exec(a)).find(m => !!m && m[2].toLowerCase() === uuid)
-			if (!hit) return
-			if (end - first === 1) { found.push({slot: first, mount: hit[1]}); return }
-			const middle = Math.floor((first + end) / 2)
-			ask(first, middle)
-			if (found.length < 2) ask(middle, end)
+	// library: by songs whose numbers a double holds, which name library and drive. A drive's library numbers go up in fours. Those from
+	// `from` to below `to` at once, then halved by the one song that answered until its number is left; [{slot, mount, song}], two when
+	// the library is there twice. near and first: how many songs beside tid and from the library's start are asked for.
+	function scHighSlots(uuid, tid, from, to, near, first) {
+		const mine = function(m) { return m[2].toLowerCase() === uuid }
+		let ids = []
+		for (let slot = from; slot < to; slot += 4) ids = ids.concat(scSlotSongs(slot, tid, near, first))
+		const hit = scFirstAnswer(ids, mine), found = []
+		if (!hit) return found
+		const song = Number(hit[3]), slots = []
+		for (let slot = from; slot < to; slot += 4) {
+			let step = 1
+			for (let n = slot; n >= 32; n = Math.floor(n / 2)) step *= 2
+			if (song % step === 0) slots.push(slot)
 		}
-		ask(32, 1024)
+		const halve = function(some) {
+			const m = scFirstAnswer(some.map(slot => slot * 281474976710656 + song), mine)
+			if (!m) return
+			if (some.length === 1) { found.push({slot: some[0], mount: m[1], song: song}); return }
+			const middle = Math.floor(some.length / 2)
+			halve(some.slice(0, middle))
+			if (found.length < 2) halve(some.slice(middle))
+		}
+		halve(slots)
 		return found
+	}
+	// A library's number changes only when its drive is put in or the unit starts, and is never used again: the one found last is asked
+	// first, by the song that answered; a dead one answers nothing. Else the numbers of the first 28 insertions, then the rest.
+	property var scLibraryAt: ({}) // library uuid -> {slot, song}
+	function scHighSlot(uuid, tid) {
+		const kept = scLibraryAt[uuid]
+		const still = kept && scFirstAnswer([kept.slot * 281474976710656 + kept.song], m => m[2].toLowerCase() === uuid)
+		if (still) return {slot: kept.slot, mount: still[1]}
+		let hits = []
+		for (const r of [[32, 128, 2, 3], [32, 128, 8, 16], [128, 1024, 2, 3], [128, 1024, 8, 16]]) {
+			hits = scHighSlots(uuid, tid, r[0], r[1], r[2], r[3])
+			if (hits.length) break
+		}
+		if (hits.length !== 1) return null
+		scLibraryAt[uuid] = {slot: hits[0].slot, song: hits[0].song}
+		return hits[0]
 	}
 	// {uid, pin} of row tid of the library uuid above library number 31. The file is the caller's: the row's of the Folder view, or one
 	// of the places the server pinned ([{root, uri}]); Engine vouches for the library and its drive, and the server looks again before
@@ -11581,14 +11613,12 @@ SERVICES_MAIN = """
 		try {
 			// Only a drive's library can lie above number 31: without a drive's folder or file there is nothing to ask for.
 			if (typeof file === "string" ? file.indexOf("/media/") !== 0 : !file.some(p => /^\\/media\\/[^\\/]+\\/Engine Library$/.test(p.root))) return null
-			const want = String(uuid).toLowerCase()
-			let hits = scHighSlots(want, tid, 2, 3)
-			if (!hits.length) hits = scHighSlots(want, tid, 8, 16) // nothing near: once more with more songs
-			if (hits.length !== 1) return null
-			const mount = hits[0].mount, place = typeof file === "string" ? {uri: file} : file.find(p => p.root === mount + "Engine Library")
+			const want = String(uuid).toLowerCase(), hit = scHighSlot(want, tid)
+			if (!hit) return null
+			const mount = hit.mount, place = typeof file === "string" ? {uri: file} : file.find(p => p.root === mount + "Engine Library")
 			const path = place ? String(place.uri).normalize("NFC") : ""
 			if (path.indexOf(mount.normalize("NFC")) !== 0) return null
-			const uid = scExactText(hits[0].slot, tid)
+			const uid = scExactText(hit.slot, tid)
 			if (!scExactUri(uid)) scExactKeep(uid, "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\\?/g, "%3F") + "?databaseUuid=" + want + "&trackId=" + tid + "%20" + want + "&uri=#")
 			const pin = scReParse(uid)
 			return pin && pin.tid === tid && pin.uuid === want ? {uid: uid, pin: pin} : null
