@@ -3760,10 +3760,12 @@ static int cfxn_run(struct cfx_channel *c, unsigned ci, int main, void *node, in
             if (out[ch] != in[ch]) memmove(out[ch], in[ch], (size_t)frames * sizeof(float));
         return 1;
     }
-    if (main && !owner_main && amount > 0.0f && to_stock) {
-        /* A post-fader style handed back to stock with the knob still off centre (Off, or a failed bank): the processor on the spare
-         * node takes in what this node puts out, so stock's pre-fader effect must ease in over the same 30 ms as the processor eases
-         * out. Playing it at once would step the processor's own input (the mirror of the engage above). */
+    if (main && !owner_main && n->sk < 1.0f) {
+        /* A post-fader style gives the sound back to stock: with the knob still off centre (Off, or a failed bank), or because the knob is in the middle
+         * again while the style's tail rings out. The processor on the spare node takes in what this node puts out, so stock's pre-fader effect must ease
+         * in over the same 30 ms as the processor eases out. Playing it at once would step the processor's own input (the mirror of the engage above). In
+         * the middle it is transparent, but not at once: it was not asked while the style played, and comes back with what it held then. A knob that
+         * jumped back made a click of that, 10 to 12 dB under the song's peak. */
         float *x[2] = {n->z[0], n->z[1]};
         for (int ch = 0; ch < 2; ++ch) memcpy(x[ch], in[ch], (size_t)frames * sizeof(float));
         ((cfx_process_fn)cfx_process_original)(node, ins, in, outs, out, frames, a, b);
@@ -3776,7 +3778,7 @@ static int cfxn_run(struct cfx_channel *c, unsigned ci, int main, void *node, in
         n->sk = sk;
         return 1;
     }
-    return 0; /* stock runs here: in the centre band, and on the way back to it (stock's own effect eases in under the fade) */
+    return 0; /* stock runs here, whole again and bit for bit: in the centre band */
 }
 
 /* Audio thread. No lock, allocation or I/O; banks are cleared by the poll worker. */
