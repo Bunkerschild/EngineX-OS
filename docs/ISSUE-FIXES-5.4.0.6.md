@@ -118,6 +118,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **Color FX that click when they begin, or when the knob jumps back to the middle (found by our own sound tests)** | `tools/ui-mod/pioneer_fx.h`, `tools/ui-mod/pioneer_ms.h`, `tools/ui-mod/colorfx/`, `tools/ui-mod/engine_ui_hook.c` (`cfxn_run`) | 1491 | 620764bf7, 73600c802 | tone tests before and after; the real software again after the merge; not heard on a unit |
 | **Auto-Gain on SYSTEM ONE goes by a song's level** | `tools/ui-mod/engine_ui_hook.c` (`auto_gain_full_of`) | 1492 | 3a599a137 | measured in the official and in our software; not on a unit yet |
 | **Stems from the Folder view and the Stems Manager after many insertions (our own tests)** | `tools/ui-mod/build_packs.py` (`scHighSlot`), `pkg/webui/stems_streamed.go` | 1493 | b99657094, 98ff0d4e7 | real software at library numbers 16 and 40, times on a card of 3,000 songs; not on a unit |
+| **Memory held for Engine's blocked crash reporter (found by our own long runs)** | `tools/ui-mod/engine_ui_hook.c` (`telemetry-block`, one site for each program) | 1494 | 70adcd670 | the official software, ours before and ours with the block off side by side; not on a unit |
 
 ## 1b. Deferred to the next update
 
