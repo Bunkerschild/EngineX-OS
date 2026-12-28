@@ -16965,8 +16965,10 @@ SHADOW_LAYER = r"""
         }
         onSpanChanged: { gridAnchor = -Infinity; restartScroll(); refreshDetails() }
         // The stale cut-off and the grid window still need a clock between replies.
-        // A resting or stale sample does not move: its refreshes come with the sample.
-        Timer { interval: 200; repeat: true; running: scDisplay.live && scDisplay.visible && scDisplay.sample !== null && scDisplay.sample.playing && !scDisplay.sample.stale; onTriggered: { scDisplay.refreshPosition(true); scDisplay.refreshDetails() } }
+        // A resting or stale sample does not move: its refreshes come with the sample. But a lane that found no answer for 3 s, because this
+        // screen itself stood still (a song loads), goes on looking: the next answer says that nothing changed and brings no sample, and a
+        // deck at rest said OFFLINE until the DJ left the view and came back.
+        Timer { interval: 200; repeat: true; running: scDisplay.live && scDisplay.visible && scDisplay.sample !== null && !scDisplay.sample.stale && (scDisplay.sample.playing || scDisplay.stale); onTriggered: { scDisplay.refreshPosition(true); scDisplay.refreshDetails() } }
         readonly property real duration: metaDuration(meta)
         readonly property real waveformDuration: metaWaveDuration(meta)
         readonly property real waveformStart: meta && meta.waveformStartMs || 0 // the source Engine's own begins one coder frame early in an AAC file
