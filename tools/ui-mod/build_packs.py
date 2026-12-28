@@ -21819,6 +21819,18 @@ def edits(dev: bool):
         ('Planck.getProperty("/Engine/ShiftViewBehaviour/Shift/SinglePress").translator.trigger()',
          'module.scCyclePending++'),
     ]
+    # A player's "Shift + Eject" unloads the active layer's track, and the official module reads that layer's deck from the unnamed deck group.
+    # With Show Linked Player on (#49) Engine no longer treats the unit as a player: that group has no deck, so the press looked for
+    # /Engine/Deck/TryUnload and unloaded nothing. A player's button file has one deck group of its own (deckConfig): its deck is the one.
+    # An all-in-one declares its deck groups inside a Repeater, out of this module's sight, and stays as it is officially.
+    out["ControlSurfaceModules/ControlSurfaceModules/Media.qml"] = [(
+        "    readonly property string activeLayerIndex: pActiveLayer && pActiveLayer.translator\n"
+        "        ? pActiveLayer.translator.string\n"
+        '        : ""\n',
+        '    readonly property string activeLayerIndex: typeof deckConfig !== "undefined"\n'
+        "        ? deckConfig.activeDeckIndex\n"
+        '        : (pActiveLayer && pActiveLayer.translator ? pActiveLayer.translator.string : "")\n',
+    )]
     # SYSTEM ONE assigns Shift+Menu to Navigation's CycleView action.
     out["ControlSurfaceModules/ControlSurfaceModules/Navigation.qml"] = [
         ("    property bool ledAlwaysLit: false\n", "    property bool ledAlwaysLit: false\n" + cycle_queue),
