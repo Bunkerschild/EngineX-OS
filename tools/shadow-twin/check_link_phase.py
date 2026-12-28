@@ -210,6 +210,11 @@ class Pair:
         assert "sync-phase" in features, "the repair this bench is about has another name now"
         (self.twin.WORK / side / "data/enginex/hook-disable.conf").write_text("".join(f + "\n" for f in features))
 
+    def cable(self) -> None:
+        """How long a message takes from one player to the other, and how much that varies."""
+        for s in self.twin.SIDES:
+            self.twin.sh(f"tc -n {self.twin.SIDE_CFG[s]['netns']} qdisc replace dev eth0 root netem delay {self.args.delay}ms {self.args.delay / 2}ms distribution paretonormal")
+
     def js(self, side: str, code: str):
         return self.twin.evj(side, code, name="phase")
 
@@ -419,6 +424,7 @@ class Pair:
             time.sleep(10)
             self.judge("cable", f"cable out for ten seconds, {i + 1}", 1.0)
             self.cld.link("both", up=True)
+            self.cable()
             time.sleep(12)
             self.judge("cable", f"cable in again for twelve seconds, {i + 1}", 1.0)
             self.sync()
@@ -479,6 +485,7 @@ def main() -> int:
         if args.up:
             print("UP", flush=True)
             return 0
+        pair.cable()
         pair.quantize(True)
         for case in args.cases or CASES:
             print(f"== {case}", flush=True)
