@@ -10,7 +10,10 @@ its library has each of the given numbers, then does with a finger what a DJ doe
 
 ticks: in edit mode, four neighbouring songs ticked by finger, the list scrolled away and back, one tick taken off again, the rest dragged
 onto a playlist: the playlist holds exactly the ticked songs, the ticks show on their rows and on no other, the selection and the knob's
-place are what they were."""
+place are what they were.
+stems: "Stems" swiped on three neighbouring songs, then Delete Stems and Re-analyze swiped in the Stems list, and Delete Stems on the held
+song's screen: each time exactly the Stems file named after that song's own number comes, goes or is written anew. A stand-in takes the
+songs apart, as in check_eject.py."""
 import argparse
 import json
 import os
@@ -170,7 +173,94 @@ class Numbers(buttons.Banks):
     def playlist(self, title: str) -> list[str]:
         return [r[0] for r in self.on_drive("SELECT t.title FROM Playlist p JOIN PlaylistEntity e ON e.listId = p.id JOIN Track t ON t.id = e.trackId WHERE p.title = ?", (title,))]
 
+    def stems(self) -> dict[int, str]:
+        """The Stems files on the card: the song's own number -> when the file was written."""
+        out = self.in_ns("sh", "-c", f"cd '{twin.WORK / SIDE / 'root/media' / FIRST}/Engine Library' && stat -c '%y|%n' Stems/*.stems 2>/dev/null", check=False).stdout
+        return {int(line.split("Stems/")[1].split()[0]): line.split("|")[0] for line in out.splitlines()}
+
+    def queued(self) -> int:
+        return self.value("lc.stemsQueueManager.renderStemsQueueCount")
+
     # --- what a DJ does ----------------------------------------------------------------------------------------------------
+
+    def view(self) -> None:
+        """The library in front, the decks empty (a song on a deck refuses a deletion), no message in the way."""
+        self.answer("OK", 0.5)
+        self.value("[1, 2].map(n => { const u = g('/Engine/Deck' + n + '/Unload'); if (u) { u.state = false; u.state = true } return 1 })")
+        self.library_view()
+
+    def row_of(self, title: str) -> int:
+        rows = self.value("Array.from({length: cm().rowCount()}, (_, i) => String(cm().data(cm().index(i, 0), 257)))")
+        return rows.index(title)
+
+    def swipe_button(self, index: int, label: str, right: bool = True) -> bool:
+        """A short swipe opens the row's buttons (a long one loads the song), then a finger on the button."""
+        self.scroll_to(index)
+        self.swipe(row(index), 330 if right else -330, 0, wait=1.5, grab=(0.3 if right else 0.7, 0.5))
+        return self.tap(f"find({row(index)}, o => o.text === {json.dumps(label)} && o.visible && o.width > 0)", 2.5)
+
+    def answer(self, label: str, wait: float = 3.0) -> bool:
+        """A finger on this button of the message box in front."""
+        button = ('find(top, o => String(o.objectName) === "DialogButtonBoxButton" && o.visible && o.width > 0 && box(o)[1] < p.height'
+                  ' && !!find(o, t => t.text === %s))' % json.dumps(label))
+        if not self.value("!!" + button):
+            return False
+        return self.tap(button, wait)
+
+    def open_tree(self, text: str) -> None:
+        self.view()
+        assert self.tap(f"find(top, o => o.visible && o.width > 0 && o.text === {json.dumps(text)} && box(o)[0] < p.width * 0.4)", 2.5), ("not in the tree", text)
+
+    def made(self, want: set[int], before: dict[int, str], changed: set[int] = frozenset(), limit: float = 150.0) -> dict[int, str]:
+        """Waits for the Stems files to be these, with the ones in `changed` written anew."""
+        end = time.time() + limit
+        while True:
+            now = self.stems()
+            done = set(now) == want and not self.queued() and all(now.get(n) != before.get(n) for n in changed)
+            if done or time.time() > end:
+                time.sleep(3)
+                return self.stems()
+            time.sleep(1.5)
+
+    def case_stems(self, wanted: int) -> None:
+        number = self.raise_to(wanted)
+        own = dict(self.on_drive("SELECT title, id FROM Track"))
+        first = 2 + 6 * self.args.numbers.index(wanted)
+        self.view()
+        titles = [self.title(i) for i in (first, first + 1, first + 2)]
+        a, b_, c = (own[t] for t in titles)
+        shared = self.value("new Set(Array.from({length: cm().rowCount()}, (_, i) => cm().data(cm().index(i, 0), 273))).size")
+        start = self.stems()
+        for i in (first, first + 1, first + 2):
+            self.say(self.swipe_button(i, "Stems"), f"library {number}: Stems swiped on {titles[i - first]}")
+        got = self.made(set(start) | {a, b_, c}, start)
+        self.say(set(got) == set(start) | {a, b_, c}, f"library {number}: the Stems files are those of the three swiped songs ({SONGS - shared} rows share a number with another)",
+                 {"wanted": sorted(set(start) | {a, b_, c}), "there": sorted(got)})
+
+        self.open_tree("Stems")
+        assert self.swipe_button(self.row_of(titles[1]), "Delete Stems"), "no Delete Stems in the Stems list"
+        self.say(self.answer("Delete Stems"), f"library {number}: Delete Stems swiped in the Stems list asks first")
+        now = self.made(set(got) - {b_}, got)
+        self.say(set(now) == set(got) - {b_} and all(now[n] == got[n] for n in now), f"library {number}: the file of {titles[1]} is gone and no other touched",
+                 {"wanted gone": b_, "before": sorted(got), "after": sorted(now)})
+
+        self.open_tree("Stems")
+        assert self.swipe_button(self.row_of(titles[2]), "Re-analyze", right=False), "no Re-analyze in the Stems list"
+        self.say(self.answer("Analyze Again"), f"library {number}: Re-analyze swiped in the Stems list asks first")
+        again = self.made(set(now), now, {c})
+        self.say(set(again) == set(now) and again.get(c) != now.get(c) and all(again[n] == now[n] for n in again if n != c),
+                 f"library {number}: only the file of {titles[2]} is written anew", {"own": c, "before": now, "after": again})
+
+        self.open_tree("Collection")
+        self.scroll_to(first)
+        self.tap(row(first), 4.0, grab=(0.6, 0.5), held=1300)
+        self.say(self.tap("find(top, o => o.objectName === 'TrackInfo_DeleteStems' && o.visible)", 2.5) and self.answer("Delete Stems"),
+                 f"library {number}: Delete Stems on the held song's screen asks first")
+        last = self.made(set(again) - {a}, again)
+        self.say(set(last) == set(again) - {a} and all(last[n] == again[n] for n in last), f"library {number}: the file of {titles[0]} is gone and no other touched",
+                 {"wanted gone": a, "before": sorted(again), "after": sorted(last)})
+        self.view()
+
 
     def title(self, index: int) -> str:
         return self.value(f"String(cm().data(cm().index({index}, 0), 257))")
@@ -247,20 +337,22 @@ class Numbers(buttons.Banks):
         self.up()
         self.plug(FIRST)
         for wanted in self.args.numbers:
-            try:
-                self.case_ticks(wanted)
-            except (AssertionError, TimeoutError, RuntimeError) as e:
-                self.say(False, f"at library {wanted}", repr(e)[:400])
-                self.value("(g('/Client/Librarian/SongEditMode').state = false, 1)")
+            for case in self.args.cases:
+                try:
+                    getattr(self, "case_" + case)(wanted)
+                except (AssertionError, TimeoutError, RuntimeError, ValueError) as e:
+                    self.say(False, f"{case} at library {wanted}", repr(e)[:400])
+                    self.value("(g('/Client/Librarian/SongEditMode').state = false, 1)")
         return 1 if self.failed else 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--numbers", default="16,40,200", type=lambda v: [int(x) for x in v.split(",")], help="library numbers, rising")
+    ap.add_argument("--cases", default="ticks,stems", type=lambda v: v.split(","), help="ticks, stems")
     ap.add_argument("--reuse", action="store_true", help="take what an earlier run of this work directory built")
     args = ap.parse_args()
-    for name, value in {"card": "demo", "drive": [], "same_name": False, "pair": False, "stock": "", "mount_hook": "", "states": "", "seconds": 150.0, "fs": "exfat", "engine_env": "",
+    for name, value in {"card": "demo", "drive": [], "same_name": False, "pair": False, "stock": "", "mount_hook": "", "states": "making", "seconds": 150.0, "fs": "exfat", "engine_env": "",
                         "attach": False, "up": False, "demo": "", "pictures": None}.items():
         setattr(args, name, value)
     assert os.environ.get("SHADOW_TWIN_WORK"), "set a fresh SHADOW_TWIN_WORK"
