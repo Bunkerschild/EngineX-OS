@@ -1230,6 +1230,36 @@ def case_gain():
         six = fresh_level("sc-mixed")
         setting("trackGain=off", 2.0)
     raw("track gain: ((peak, rms) dB, (applied dB, LUFS)) at 0; off again; -6", {"at 0": tg, "off again": off_again, "at -6": six})
+    if B in ("JP11", "RMZ2"):
+        # Repeat the load race five times. posted_ns is the monotonic time at
+        # which the loudness result reached the Track Gain feed. A positive
+        # analysis_to_load means the result was already known at LOAD. A
+        # negative value means this load used the estimate first.
+        def feed_first():
+            try:
+                b = open(a.root + "/run/enginex/track-gain", "rb").read(32)
+                return struct.unpack("<IIIIffQ", b)
+            except (OSError, struct.error):
+                return None
+        repeated = []
+        for n in range(5):
+            load_song("sc-low", 1)
+            time.sleep(0.5)
+            before = feed_first()
+            request_ns = time.monotonic_ns()
+            load_song("sc-mixed", 1)
+            loaded_ns = time.monotonic_ns()
+            after = feed_first()
+            post_ns = after[6] if after else 0
+            repeated.append({
+                "load": n + 1,
+                "feed_serial_before": before[3] if before else None,
+                "feed_serial_after": after[3] if after else None,
+                "analysis_to_LOAD_s": round((request_ns - post_ns) / 1e9, 3) if post_ns else None,
+                "LOAD_to_feed_s": round((post_ns - request_ns) / 1e9, 3) if post_ns else None,
+                "load_call_s": round((loaded_ns - request_ns) / 1e9, 3),
+            })
+        raw("track gain: five fresh loads, analysis end to LOAD", repeated)
     apart_tg = tg["sc-mixed"][0][1] - tg["sc-mixed-10"][0][1]
     moved = [tg[n][0][1] - base[n][1] for n in tg]
     if max(abs(m) for m in moved) < 0.5:
