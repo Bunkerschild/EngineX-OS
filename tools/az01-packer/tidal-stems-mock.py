@@ -230,10 +230,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             "urls": ["http://127.0.0.1:%d/media/%s?track=%d" % (port, name, number)]}
                 if encryption != "NONE":
                     manifest["keyId"] = "c2FuZGJveA=="
+                gain, peak = -7.0, 0.99
+                if number == 77640617 and "TIDAL_PLAIN_LUFS" in os.environ:
+                    gain = -18.0 - float(os.environ["TIDAL_PLAIN_LUFS"])
+                    peak = 10 ** (float(os.environ["TIDAL_PLAIN_PEAK_DB"]) / 20)
                 return self.answer({"trackId": number, "assetPresentation": "FULL", "audioMode": "STEREO", "audioQuality": "LOSSLESS",
                                     "manifestMimeType": "application/vnd.tidal.bts", "manifestHash": "x",
                                     "manifest": base64.b64encode(json.dumps(manifest).encode()).decode(), "albumReplayGain": -7.0,
-                                    "albumPeakAmplitude": 0.99, "trackReplayGain": -7.0, "trackPeakAmplitude": 0.99})
+                                    "albumPeakAmplitude": 0.99, "trackReplayGain": gain, "trackPeakAmplitude": peak})
         if re.fullmatch(r"/v1/(genres|moods|featured|rising)", path):
             return self.answer([])
         return self.answer(page(query, []))  # nothing in this category, as a valid empty page
