@@ -303,19 +303,22 @@ func squeeze(s string) string {
 }
 
 // Two Mods that change the same screen each start and stop something of their own with it (#603: Track Tags dropped Automix DJ's
-// loading of its settings and Open Decks Manager's hands on the Control Center). Both run; a "return" in one does not end the other.
+// loading of its settings and Open Decks Manager's hands on the Control Center). Both run; neither a "return" nor an error in one ends the other.
 func TestCarryRunsBothStartHandlers(t *testing.T) {
 	theirs := change(t, oldPage,
 		"    property int gap: 8\n", "    property int gap: 8\n    function boot() {}\n    Component.onCompleted: boot()\n    Component.onDestruction: {\n        if (!line) return\n        line.visible = false\n    }\n")
 	ours := change(t, oldPage,
 		"    height: 40\n", "    height: 40\n    function load() {}\n    function drop() {}\n    Component.onCompleted: { if (!page.gap) return; load() }\n    Component.onDestruction: function() { drop() }\n")
+	said := func(step string) string {
+		return "catch (e) { console.warn(\"EngineX Mods: a " + step + " step failed: \" + e + \" (\" + e.fileName + \":\" + e.lineNumber + \")\") }"
+	}
 	got, r := carry(t, oldPage, theirs, ours)
 	if len(r.Left) != 0 {
 		t.Fatalf("left out: %q\n%s", r.Left, got)
 	}
 	for _, want := range []string{
-		"Component.onCompleted: {\n(() => {\n{ if (!page.gap) return; load() }\n})();\n(() => {\nboot()\n})();\n}",
-		"Component.onDestruction: {\n(function() { drop() })();\n(() => {\n{\n        if (!line) return\n        line.visible = false\n    }\n})();\n}",
+		"Component.onCompleted: {\ntry { (() => {\n{ if (!page.gap) return; load() }\n})(); } " + said("start") + "\ntry { (() => {\nboot()\n})(); } " + said("start") + "\n}",
+		"Component.onDestruction: {\ntry { (function() { drop() })(); } " + said("stop") + "\ntry { (() => {\n{\n        if (!line) return\n        line.visible = false\n    }\n})(); } " + said("stop") + "\n}",
 		"function boot() {}", "function load() {}", "function drop() {}",
 	} {
 		if strings.Count(got, want) != 1 {
