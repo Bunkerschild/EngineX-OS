@@ -426,6 +426,28 @@ class GoUnitTest(unittest.TestCase):
             self.assertEqual((one["ran"], one["failed"]), (["one/x TestA"], []))
             self.assertEqual(list((Path(tmp) / "work/bin").iterdir()), [])
 
+    def test_a_package_in_a_module_of_its_own(self):
+        """A Mod of a community author brings its own go.mod (docs/mods/src/track-tags/src): it is built there, also a package below it, next to the tree's own."""
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            tree = Path(tmp) / "tree"
+            files = {"go.mod": "module example.com/a/b\n\ngo 1.24\n",
+                     "tools/dev/c-tests.txt": "",
+                     "one/x/x_test.go": 'package x\nimport "testing"\nfunc TestA(t *testing.T) {}\n',
+                     "mods/tags/src/go.mod": "module some-tags\n\ngo 1.24\n",
+                     "mods/tags/src/main.go": 'package main\nimport "some-tags/web"\nfunc main() { web.Run() }\n',
+                     "mods/tags/src/main_test.go": 'package main\nimport "testing"\nfunc TestE(t *testing.T) { main() }\n',
+                     "mods/tags/src/web/web.go": "package web\nfunc Run() {}\n",
+                     "mods/tags/src/web/web_test.go": 'package web\nimport "testing"\nfunc TestF(t *testing.T) { t.Error("no") }\n'}
+            for name, text in files.items():
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).write_text(text)
+            subprocess.run(["git", "init", "-q", str(tree)], check=True)
+            runner = suites.Runner({"head": tree}, Path(tmp) / "work")
+            unit = next(u for u in runner.units.values() if u["kind"] == "gotest")
+            r = runner.run(dict(id=unit["id"], key="k"))
+            self.assertEqual(sorted(r["ran"]), ["mods/tags/src TestE", "mods/tags/src/web TestF", "one/x TestA"], r)
+            self.assertEqual((r["passed"], [t for t, _ in r["failed"]]), (2, ["mods/tags/src/web TestF"]), r)
+
 
 class GoEventsTest(unittest.TestCase):
     """What test2json prints, turned into rows."""

@@ -488,11 +488,27 @@ class Runner:
 
     def build(self, item, pkgs, out, tree, env, log, race=True):
         """Test programs of some packages. out is a directory (all of them) or the one program's name."""
-        t = time.time()
+        t, rc = time.time(), 0
+        homes = {p: self.module(tree, p) for p in pkgs}
+        builds = [(tree, str(out), ["./" + p for p in pkgs if homes[p] == tree])]
+        for p in pkgs:   # by itself: a module's first package has the module's name, and here a program has its directory's
+            if homes[p] != tree:
+                name = os.path.basename((tree / p).resolve()) + ".test"
+                builds.append((homes[p], f"{out}{name}" if str(out).endswith("/") else str(out), ["./" + os.path.relpath(tree / p, homes[p])]))
         with self.one_build(item):
-            rc = self.call(["go", "test", *(RACE if race else []), "-p", str(HOST_JOBS), "-c", "-o", str(out)] + ["./" + p for p in pkgs],
-                           tree, dict(env, GOMAXPROCS=str(HOST_JOBS)), log)
+            for home, to, names in builds:
+                if names:
+                    rc = self.call(["go", "test", *(RACE if race else []), "-p", str(HOST_JOBS), "-c", "-o", to] + names,
+                                   home, dict(env, GOMAXPROCS=str(HOST_JOBS)), log) or rc
         return rc, round(time.time() - t, 1)
+
+    @staticmethod
+    def module(tree, pkg):
+        """The directory of the module that a package belongs to: a Mod of a community author can bring a go.mod of its own, and the tree's module does not contain it."""
+        here = tree / pkg
+        while here != tree and not (here / "go.mod").is_file():
+            here = here.parent
+        return here
 
     def go_run(self, pkg, binary, select, tree, env, log):
         # Two threads each: races need at least two, and three units run next to each other.

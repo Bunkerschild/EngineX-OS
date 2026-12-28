@@ -8,7 +8,7 @@ receipts of several makers, as the unit that made them keeps them: each song has
 Source off.
 
 The wide screen: SHADOW_TWIN_BOARD=JP07 SHADOW_TWIN_PANEL=270 (JC11: 90) with --demo; the upright one of SYSTEM ONE: RMZ2, 180, SHADOW_TWIN_CARD=card0
-and SHADOW_TWIN_HEADLESS=800x1280. The other second-generation models draw offscreen here, on a square, so where something stands cannot be judged there.
+and SHADOW_TWIN_HEADLESS=800x1280. The other second-generation models draw offscreen here, on a screen of 1280x800 (twin.py): no pictures.
 
     SHADOW_TWIN_WORK=/var/tmp/ts SHADOW_TWIN_BOARD=JP21 python3 tools/shadow-twin/check_track_screen.py [--pictures]
     ... --up       only start it, for the next runs:  --attach

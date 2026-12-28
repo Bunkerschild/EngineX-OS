@@ -404,11 +404,12 @@ class TrackTags(check_mod_screens.Screens):
         self.say(bool([t for t in expect if t in got]) and not bad, f"{what}: colours on the rows with a tag and on no other", {"wrong": bad, "rows": sorted(got)})
 
     def changed(self, before: dict, after: dict) -> dict[str, list[str]]:
-        """{title: the columns that are not what they were}"""
+        """{title: the columns that are not what they were}. Engine writes the whole row of a song that was played, and an empty text for one that was
+        missing (NULL): that says the same and is no change."""
         with closing(sqlite3.connect(twin.WORK / "tt-m.db")) as db:
             cols = [r[1] for r in db.execute("PRAGMA table_info(Track)")]
         title = cols.index("title")
-        return {r[title]: [cols[i] for i, v in enumerate(r) if before.get(k, r)[i] != v] for k, r in after.items() if before.get(k) != r}
+        return {r[title]: [cols[i] for i, v in enumerate(r) if (was := before.get(k, r)[i]) != v and {was, v} != {None, ""}] for k, r in after.items() if before.get(k) != r}
 
     def chips_open(self, title: str) -> bool:
         if not self.say(self.hold(title), f"tap and hold on {title} opens Track Info"):

@@ -735,7 +735,10 @@ def case_list(names, ends, keep=True):
     v = looks[-1]
     say("INFO", "after the last song", [(d["song"], d["plays"]) for d in v["decks"]])
     first = next((k for k, v in enumerate(looks) if any(d["plays"] and d["song"] == names[-1] for d in v["decks"])), len(looks) - 1)
-    end = next((k for k in range(first, len(looks)) if any(d["plays"] and d["song"] == names[0] for d in looks[k]["decks"])), len(looks))
+    # In a list of two songs the first one still plays while the last one comes in: the list has begun again only when it comes back after it had gone.
+    has_first = lambda k: any(d["plays"] and d["song"] == names[0] for d in looks[k]["decks"])
+    gone = next((k for k in range(first, len(looks)) if not has_first(k)), len(looks))
+    end = next((k for k in range(gone, len(looks)) if has_first(k)), len(looks))
     mixes = [m for m in transitions(looks[:end])]
     with open(a.out + "/looks.json", "w") as f:
         json.dump(looks, f)

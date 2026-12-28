@@ -136,7 +136,7 @@ SHADOW_TWIN_WORK=/var/tmp/rb-check enginex-run sandbox -- python3 tools/shadow-t
 SHADOW_TWIN_WORK=/var/tmp/rb-check enginex-run sandbox -- python3 tools/shadow-twin/check_rb_no_reanalysis.py --full                             # the whole matrix
 ```
 
-`SHADOW_TWIN_BOARD` selects another model: `JP13`, `JC11` (PRIME 4), `JP11` (PRIME GO), `JP21` (SC LIVE 4), `JP24` (PRIME 4 G2, 64-bit) or `RMZ2` (SYSTEM ONE, 64-bit); `JP07` is the default. The second-generation models draw offscreen, so there are no screenshots of them; `SHADOW_TWIN_CARD=card0` makes the two 64-bit ones draw on that card for screenshots (slow: their Mesa only has softpipe).
+`SHADOW_TWIN_BOARD` selects another model: `JP13`, `JC11` (PRIME 4), `JP11` (PRIME GO), `JP21` (SC LIVE 4), `JP24` (PRIME 4 G2, 64-bit) or `RMZ2` (SYSTEM ONE, 64-bit); `JP07` is the default. The second-generation models draw offscreen, on a screen of the unit's own size, so there are no screenshots of them; `SHADOW_TWIN_CARD=card0` makes the two 64-bit ones draw on that card for screenshots (slow: their Mesa only has softpipe).
 
 ---
 

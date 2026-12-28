@@ -19,6 +19,7 @@ import re
 import shutil
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import threading
@@ -119,14 +120,20 @@ def drive_service(root: str, port: str, fs: str, same_name: str, *images: str) -
 
         def go_in(self, done, fail):
             at = time.monotonic()
-            loop = subprocess.run(["losetup", *(["-r"] if "protected" in kind else []), "-f", "--show", str(self.image)], check=True, capture_output=True, text=True).stdout.strip()
             dev, point = Path(root) / "dev" / self.node, self.folder()
             dev.unlink(missing_ok=True)
-            subprocess.run(["mknod", str(dev), "b", "7", loop.removeprefix("/dev/loop")], check=True)
+            held = os.stat(self.image)
+            if stat.S_ISBLK(held.st_mode):  # a device of the bench's own (dm-log-writes and the like), mounted as it is
+                loop = ""
+                os.mknod(dev, stat.S_IFBLK | 0o600, held.st_rdev)
+            else:
+                loop = subprocess.run(["losetup", *(["-r"] if "protected" in kind else []), "-f", "--show", str(self.image)], check=True, capture_output=True, text=True).stdout.strip()
+                subprocess.run(["mknod", str(dev), "b", "7", loop.removeprefix("/dev/loop")], check=True)
             point.mkdir(parents=True, exist_ok=True)
             options = "nosuid,nodev,noexec," + {"vfat": "utf8=1,shortname=mixed", "exfat": "iocharset=utf8"}[fs]
             r = inside("mount", "-t", fs, "-o", options, f"/dev/{self.node}", f"/media/{self.name}")
-            subprocess.run(["losetup", "-d", loop], check=False)
+            if loop:
+                subprocess.run(["losetup", "-d", loop], check=False)
             note(did="mount", drive=self.name, rc=r.returncode, s=round(time.monotonic() - at, 2), said=(r.stdout + r.stderr).strip()[-900:])
 
             def answer():

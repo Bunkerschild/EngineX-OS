@@ -28,7 +28,7 @@ screen · [known, not repaired](#known-not-repaired) · [repairs without a check
 In this order. `OLD` is the 5.4.0 program we know, `NEW` the new one, both the file `usr/Engine/Engine` out of the official images. There are three
 different programs: first generation, SC LIVE 4 and its family, and the 64-bit one of PRIME 4 G2 and SYSTEM ONE.
 
-1. **Is the code of each bug still there?** `python3 tools/ui-mod/official_bug_sites.py OLD NEW`, half a minute for each of the three programs. It answers for 21 of the
+1. **Is the code of each bug still there?** `python3 tools/ui-mod/official_bug_sites.py OLD NEW`, half a minute for each of the three programs. It answers for 22 of the
    bugs below ("Code check") and gives the new addresses.
 2. **Did the official screens change?** Build the UI pack (`tools/ui-mod/build_packs.py`) from the new files. It stops at every official screen file whose text at a
    repaired place is no longer the one we know ("Pack build"): read that file before the repair is made to fit again.
@@ -167,6 +167,7 @@ Nothing in the last column yet means: never seen repaired up to 5.4.0.
 | What the DJ notices | Seen in | Row, issue | Switch | What we change | How to see it in a new version | Repaired officially in |
 | --- | --- | --- | --- | --- | --- | --- |
 | "Database corrupted" in the middle of a set, playlists empty | reported 2017 to 2026, *not proven* what damages it | 465, #336 | runs when a drive is mounted | `pkg/dbhealer/snapshot.go`: a copy that was checked, put back when the library is damaged | no check yet | - |
+| After a drive was pulled, or the power went, while the library was written: songs are missing from a sorted list and the next change to one says the database is malformed, or a song's cues, grid and waveform are gone | measured 5.4.0: Engine writes the library before its journal is on the drive, because its file layer claims that writes arrive in order (traced in the official program; all three 5.4.0 programs and 5.3.0 have the claim). Cut at every write of a session with EngineX before this repair: 26 of 294 cards damaged | 465, #336 | runs when a drive is mounted | `pkg/dbhealer/indexes.go`: indexes made anew; `pkg/dbhealer/rowcopy.go`: values that cannot be unpacked come back from the verified copy. The writing itself is left as it is | code check; `python3 tools/shadow-twin/check_power_cut.py cuts engine` | - |
 | The unit restarts when a drive goes while one of its playlists is being removed | measured 5.4.0 (5 of 6, SC5000); read 5.3.0 (same line) | 955, #336 | UI `Craylist.qml`, `Historylist.qml` | the list is only removed while its drive is there | pack build | - |
 | The unit restarts when a drive goes while one of its playlists is dragged | measured 5.4.0 (up to 10 of 24) | 956, #336 | UI `Craylist.qml` | the dragged row is let go of | pack build | - |
 | The unit can restart when a drive goes while a list still slides | read 5.4.0; measured with memory that is overwritten when freed, not seen on a unit | 974, #499 | UI, the track list | the waiting row is dropped with its drive | pack build | - |
@@ -213,7 +214,7 @@ Nothing in the last column yet means: never seen repaired up to 5.4.0.
 
 | What the DJ notices | Seen in | Row, issue | Switch | What we change | How to see it in a new version | Repaired officially in |
 | --- | --- | --- | --- | --- | --- | --- |
-| The unit restarts when the network of the other linked unit drops | reported; run 5.4.0, read 5.3.0 (same code); 32 and 64 bit | 845, #360 | `link-tcp` | Link's clock starts its call last | code check; `link-clock-start` | - |
+| The unit restarts when the network of the other linked unit drops | reported; run 5.4.0, read 5.3.0 (same code); 32 and 64 bit. In a simulated set of an hour with ten short cable pulls (5.4.0, two SC5000) one player ended with `ASSERTION FAILED: prior > 0` on the same thread, two minutes after the last sign of trouble there; with our program the same number of pulls did nothing (one run each, so whether it is the same fault is not shown) | 845, #360 | `link-tcp` | Link's clock starts its call last | code check; `link-clock-start` | - |
 | The unit hangs at the start picture after a power cut damaged one of its kept screen files | measured 5.3.0 (SC6000M): five crashes, then nothing | 7, 502 | none | EngineX keeps screen files of its own and throws them away after a crash (`engine-ui-guard`) | by hand: overwrite 512 bytes in the middle of one `.qmlc` file, start the official software | - |
 | All user data can be erased by itself when a check at the start fails | read 5.0.4, 5.3.0, 5.4.0: `encrypt-fs.sh` | - | none | `enginex-debloat` takes the command out | step 3 above | - |
 | Factory Reset on battery: the unit stays on "Shutting down" (PRIME GO) | measured 5.0.4 (the official updater refuses, the script ends as if all were well); read 5.3.0, 5.4.0 (same script) | - | none | `engine-ui-guard stop` starts Engine again | step 3 above | - |
@@ -260,6 +261,7 @@ Nothing in the last column yet means: never seen repaired up to 5.4.0.
 | Covers can disappear after songs were removed from a drive: the software deletes the picture files that one of the drive's databases no longer needs, though the library, the history and two more share the folder | read 5.3.0, the same statement is in 5.4.0; never seen happening | #584 |
 | A LOAD that is pressed in the very moment in which the song before it is put on the deck is ignored; press it again | seen 5.4.0 on a test bench, SC6000 | - |
 | A USB drive is pulled out while a set is recorded onto it: the box says "Error when writing to device", but behind it, and again when Record is opened later, the Record screen says "Success. Your recording was saved to the destination". The drive that fills up is told rightly | seen 5.4.0 on a test bench, PRIME 4, three times of three; not tried with every feature of ours off | - |
+| The beat effect Hold Echo goes on after it is switched off: the deck stays louder, by up to 15 dB on the bench, for as long as nothing else is chosen. Another beat effect on the same unit ends it | seen 5.4.0 on a test bench, PRIME 4: the same with the official software and ours | - |
 | Key Lock on and the tempo all the way down at -100 %: a steady tone goes on sounding although the song stands | measured 5.4.0, PRIME 4, with the official stretcher and ours | - |
 | With Key Lock on, a change of the tempo is heard late and then goes too far: the old speed for 55 to 65 ms, then past the new one (a step of -2 % plays -3.2 % and +2 % plays +3.1 %, at 0.16 to 0.2 s), steady after 0.45 to 0.55 s. The overshoot is the song catching up with its place, 1.2 ms behind it at 65 ms. With steps of 8 % the old speed stays 0.19 s | reported since 2022 on an SC5000M; measured 5.4.0 with the official reader and time stretcher of the first-generation software, off the unit | #464 |
 | An MP3 without a head that says its length (no Xing, Info or VBRI frame) is taken for as long as its size and its first bit rate make it: with a large picture at its end it goes on in silence, and one that begins at 320 kbit/s and goes on with less ends early (34 of 60 s) | measured 5.4.0, SC6000 and PRIME 4 G2 | - |
@@ -269,7 +271,7 @@ Nothing in the last column yet means: never seen repaired up to 5.4.0.
 Our debt: for these a new official version cannot be asked quickly whether it still has the bug. The ones where most is at stake come first.
 
 1. **The master goes silent after a pop** (437): never reproduced; needs a bench in which the sound card stops.
-2. **The library is damaged during a set** (465): nobody knows what damages it.
+2. **The library is damaged during a set** (465): one way is known now (a drive pulled or the power gone while it is written); whether that is what users reported is not.
 3. **Hangs at the start after a power cut** (7, 502): known how to do it by hand, only done with 5.3.0; belongs into a script.
 4. **A drive is pulled while a playlist is removed or dragged** (955, 956, 974), **or one of its songs is asked for by its path while it is out** (1397): measured by hand; there is no script that
    does it with the official software alone.

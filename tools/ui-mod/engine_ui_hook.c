@@ -20442,6 +20442,35 @@ __attribute__((noinline)) static int stems_home_place(int olddirfd, const char *
     return 1;
 }
 
+/* #593: the old Stems that this Engine has put aside itself (watches on them). Engine reads the Stems folder again a moment later when its Stems list is on
+ * the screen, and stems_old_back put them back then: the removal was never seen, Recalculate ended with "the deck did not answer" and Re-analyze with
+ * "Engine did not remove the old Stems". They stay aside while this Engine runs and their drive stays in: a drive that was out is another one to the kernel,
+ * and so is every drive after a start, and there they go back as before. */
+static int stems_aside_fd = -1, stems_aside[64];
+static unsigned stems_aside_n;
+static void stems_aside_note(const char *old) {
+    int fd = __atomic_load_n(&stems_aside_fd, __ATOMIC_ACQUIRE);
+    if (fd < 0) {
+        int none = -1;
+        fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (fd >= 0 && !__atomic_compare_exchange_n(&stems_aside_fd, &none, fd, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            (void)syscall(SYS_close, fd);
+            fd = none;
+        }
+    }
+    const int wd = fd >= 0 ? inotify_add_watch(fd, old, IN_DELETE_SELF) : -1; // a watch does not hold the drive
+    if (wd > 0) __atomic_store_n(&stems_aside[__atomic_fetch_add(&stems_aside_n, 1, __ATOMIC_RELAXED) % 64], wd, __ATOMIC_RELEASE);
+}
+static int stems_aside_ours(const char *old) {
+    const int fd = __atomic_load_n(&stems_aside_fd, __ATOMIC_ACQUIRE);
+    const int wd = fd >= 0 ? inotify_add_watch(fd, old, IN_DELETE_SELF) : -1; // the same number only for the very file that is watched
+    if (wd < 0) return 0;
+    for (int i = 0; i < 64; i++)
+        if (__atomic_load_n(&stems_aside[i], __ATOMIC_ACQUIRE) == wd) return 1;
+    (void)inotify_rm_watch(fd, wd);
+    return 0;
+}
+
 /* #549: Engine deletes the Stems of a song that is made again: they wait in stems-old until the new ones are there. 1: done, Engine may believe them gone. */
 __attribute__((noinline)) static int stems_old_keep(const char *path) {
     char old[PATH_MAX], ours[PATH_MAX];
@@ -20458,6 +20487,7 @@ __attribute__((noinline)) static int stems_old_keep(const char *path) {
     int moved = syscall(SYS_renameat2, AT_FDCWD, path, AT_FDCWD, old, 0) == 0; // the one that the song had; one of ours behind it goes for good, as always
     if (moved && second) (void)syscall(SYS_unlinkat, AT_FDCWD, ours, 0);
     if (!moved && errno == ENOENT && second && sc_stems_old(path, 1, old, sizeof old)) moved = syscall(SYS_renameat2, AT_FDCWD, ours, AT_FDCWD, old, 0) == 0;
+    if (moved) stems_aside_note(old);
     errno = why;
     return moved;
 }
@@ -20663,7 +20693,8 @@ static struct { DIR *engines, *ours; uint64_t *had; int n, room, sorted; } stems
 static int stems_dirs_open;                           // how many are in use; nothing is looked up at 0
 
 /* #549: a library's Stems folder is read (a drive has come in, the unit has started). Old Stems that still wait for new ones go back to their place, before
- * the first name is read: Engine shows Stems only of the names that it reads now. Should new ones come all the same, they replace them (stems_old_again). */
+ * the first name is read: Engine shows Stems only of the names that it reads now. Should new ones come all the same, they replace them (stems_old_again).
+ * Not the ones that this Engine has just put aside (#593, stems_aside_ours). */
 __attribute__((noinline)) static void stems_old_back(const char *stems) {
     static const char library[] = "/Engine Library/Stems";
     char at[PATH_MAX], file[PATH_MAX], from[PATH_MAX];
@@ -20685,6 +20716,7 @@ __attribute__((noinline)) static void stems_old_back(const char *stems) {
             (void)syscall(SYS_unlinkat, AT_FDCWD, from, 0);
             continue;
         }
+        if (stems_aside_ours(from)) continue;
         (void)syscall(SYS_unlinkat, AT_FDCWD, file, 0); // an empty one at most
         if (second) (void)syscall(SYS_unlinkat, AT_FDCWD, home, 0);
         if (!syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, ours && second ? home : file, 1) && second && raw_access(ours ? file : home, F_OK) == 0)
