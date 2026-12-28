@@ -31,7 +31,7 @@
 
 #include "dvs_decoder.h"
 #include "timecoder.h"
-#include "timecoder_mk2.h"
+#include "tc_synth.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -274,77 +274,29 @@ static bool synth_lfsr_timecode(const char *profile,
     return true;
 }
 
-/* Synthesize a clean Traktor MK2 (2500 Hz / 3000 Hz) quadrature carrier with
- * upper/lower offset-modulated 110-bit LFSR subcodes matching timecoder_mk2.c. */
+/* A clean second-generation Traktor record (2500 Hz, the CD 3000 Hz) as a real one is (tc_synth.h). It was one channel with a tone of two sizes here before, which is not
+ * what the record has: every test passed, and no deck ran evenly with a real one (#506). */
 static bool synth_mk2_timecode(const char *profile,
                                unsigned int sample_rate,
                                double duration_sec,
                                audio_buf_t *out)
 {
-    const struct timecode_def *def = NULL;
-    size_t ndefs = timecoder_definition_count();
-    for (size_t i = 0; i < ndefs; i++) {
-        const struct timecode_def *d = timecoder_definition_at(i);
-        if (d && strcmp(d->name, profile) == 0) {
-            def = d;
-            break;
-        }
-    }
-    if (!def || !(def->flags & TIMECODER_TRAKTOR_MK2))
+    struct tc_synth rec;
+    if (!tc_synth_open(&rec, profile, duration_sec))
         return false;
-
-    size_t nframes = (size_t)(duration_sec * (double)sample_rate);
-    int16_t *pcm = calloc(nframes * 2, sizeof(int16_t));
-    if (!pcm)
-        return false;
-
-    /* MK2 carrier is def->resolution Hz; secondary zero-crossings happen twice per cycle
-     * (positive -> upper bitstream, negative -> lower bitstream). */
-    size_t nbits = (size_t)(duration_sec * (double)def->resolution) + 256;
-    uint8_t *bits = malloc(nbits);
-    if (!bits) {
-        free(pcm);
+    const size_t nframes = (size_t)(duration_sec * (double)sample_rate);
+    int16_t *pcm = rec.def->flags & TIMECODER_TRAKTOR_MK2 ? calloc(nframes * 2, sizeof(int16_t)) : NULL;
+    if (!pcm) {
+        tc_synth_close(&rec);
         return false;
     }
-
-    struct timecode_def tmp_def = *def;
-    mk2bits_t st = def->seed_mk2;
-    for (size_t k = 0; k < nbits; k++) {
-        mk2bits_t msb = u128_rshift(st, def->bits - 1);
-        bits[k] = (uint8_t)(msb.low & 1u);
-        st = fwd_mk2(st, &tmp_def);
-    }
-
-    /* In xwax MK2:
-     *   detect_zero_crossing runs on deriv_decoder (90 deg ahead of signal!).
-     *   When secondary deriv crosses zero (signal at +/- peak!), mk2_process_timecode
-     *   samples secondary delayed by 2 samples (the peak amplitude).
-     *   detect_bit_flip triggers when slope exceeds rms/1.5 at bit transitions:
-     *   upper (secondary.positive == false -> one=1) wants upward jump for 1, downward for 0.
-     *   lower (secondary.positive == true -> one=0) wants downward jump for 1, upward for 0. */
-    const double freq = (double)def->resolution;
-    const double base_amp = 14000.0;
-    const double delta_amp = 9500.0;
-
     for (size_t i = 0; i < nframes; i++) {
-        double t = (double)i / (double)sample_rate;
-        double cyc = t * freq;
-        size_t k = (size_t)floor(cyc);
-        if (k >= nbits)
-            k = nbits - 1;
-        double ph = 2.0 * M_PI * cyc;
-        double c = cos(ph);
-        double s = sin(ph);
-        /* Modulate secondary peak amplitudes with zero DC component so the
-         * rumble HPF preserves the wave while peak slope detectors track bits. */
-        double amp_s = bits[k] ? (base_amp + delta_amp) : (base_amp - delta_amp);
-        double prim = base_amp * c;
-        double sec = amp_s * s;
-        pcm[i * 2 + 0] = (int16_t)lrint(sec);  /* secondary = left */
-        pcm[i * 2 + 1] = (int16_t)lrint(prim); /* primary = right */
+        double l, r;
+        tc_synth_sample(&rec, (double)i / (double)sample_rate * (double)rec.def->resolution, &l, &r);
+        pcm[i * 2 + 0] = (int16_t)lrint(23500.0 * l);
+        pcm[i * 2 + 1] = (int16_t)lrint(23500.0 * r);
     }
-
-    free(bits);
+    tc_synth_close(&rec);
     out->pcm = pcm;
     out->nframes = nframes;
     out->sample_rate = sample_rate;
@@ -671,7 +623,8 @@ static void print_row(const metrics_t *m)
 }
 
 /* A record so loud that the input is full, and half as loud again: a preamp that is turned up, or a line signal on a microphone input. Up to
- * that it is read like any other; the numbers inside must not run over. */
+ * that it is read like any other; the numbers inside must not run over. A second-generation Traktor record says its bits with the middle of its tone, and cut off that is
+ * soon gone: up to a tenth too loud it is read. Louder it is not, and as soon as it is quieter it is again. */
 static void run_loud(const char *profile, bool is_mk2, double level)
 {
     audio_buf_t s = {0};
@@ -685,11 +638,12 @@ static void run_loud(const char *profile, bool is_mk2, double level)
     dvs_state_t st;
     memset(&st, 0, sizeof st);
     const size_t from = 20u * 44100u;
+    const bool gone = is_mk2 && level > 1.1; /* it is too loud for a second, then not any more */
     size_t at = from;
     for (; dec && at < from + 2u * 44100u; at += 256u) {
         int16_t b[512];
         for (int i = 0; i < 512; i++) {
-            const double v = s.pcm[at * 2 + (size_t)i] * level * 32767.0 / peak;
+            const double v = s.pcm[at * 2 + (size_t)i] * (gone && at > from + 44100u ? 0.5 : level) * 32767.0 / peak;
             b[i] = (int16_t)(v > 32767.0 ? 32767.0 : v < -32768.0 ? -32768.0 : v);
         }
         dvs_decoder_process(dec, b, 256, &st);
@@ -774,6 +728,7 @@ int main(void)
     }
 
     static const char *const loud[] = {"serato_2a", "serato_cd", "traktor_a", "pioneer_a", "traktor_mk2_a"};
+    run_loud("traktor_mk2_a", true, 1.1);
     for (size_t i = 0; i < sizeof loud / sizeof *loud; i++) {
         run_loud(loud[i], i == 4u, 1.0);
         run_loud(loud[i], i == 4u, 1.5);

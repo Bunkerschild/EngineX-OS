@@ -1423,6 +1423,29 @@ static void test_rear_switch(const char *dir) {
     aux_ready = 0;
 }
 
+/* What enginex-dvsd says about a record's cable goes to the audio thread only for the deck that still reads that input (dvs_curve.h). */
+static void test_what_the_daemon_says_of_a_cable(void) {
+    struct dvs_inputs in;
+    memset(&in, 0, sizeof in);
+    const uint32_t was[2] = {dvs_ring.pair[0], dvs_ring.pair[1]};
+    dvs_ring.pair[0] = 1u; dvs_ring.pair[1] = 2u;
+    in.reply_pair[0] = 1u; in.reply_pair[1] = 2u;
+    in.reply_curve = 3u; in.reply_dull = 0x84u;
+    dvs_inputs_publish(&in, 1u);
+    assert(dvs_ring.curve == 3u && dvs_ring.dull == 0x84u);
+    in.reply_pair[1] = 1u; /* an answer about the input it was on before */
+    dvs_inputs_publish(&in, 1u);
+    assert(dvs_ring.curve == 1u && dvs_ring.dull == 4u);
+    in.reply_pair[1] = 2u;
+    in.reply_curve = 2u; /* Deck 1 has a preamp now: a coil says nothing there */
+    dvs_inputs_publish(&in, 1u);
+    assert(dvs_ring.curve == 2u && dvs_ring.dull == 0x80u);
+    dvs_inputs_forget_daemon(&in);
+    dvs_inputs_publish(&in, 1u);
+    assert(dvs_ring.curve == 0u && dvs_ring.dull == 0u);
+    dvs_ring.pair[0] = was[0]; dvs_ring.pair[1] = was[1];
+}
+
 int main(void) {
     char dir[] = "/tmp/test-dvs-route-XXXXXX";
     assert(mkdtemp(dir));
@@ -1431,6 +1454,7 @@ int main(void) {
     hf_path = strdup(hf);
     hf_reload();
     test_cursor_unit();
+    test_what_the_daemon_says_of_a_cable();
     test_a_busy_daemon_holds_nobody_up();
     test_channel_peaks_and_mute(dir);
     test_deck_finds_its_record(dir);

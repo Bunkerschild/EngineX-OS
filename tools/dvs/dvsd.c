@@ -415,7 +415,10 @@ static void ctx_answer(struct dvsd_ctx *ctx) {
     for (int d = 0; d < 4; d++) {
         r.carrier[d] = ctx->dec[d] && ctx->cur_mode[d] ? ctx->states[d].carrier_hz : 0;
         r.pair[d] = ctx->tel.pair[d];
-        if (ctx->dec[d] && ctx->cur_mode[d] && ctx->states[d].curve) r.curve |= (uint8_t)(1u << d);
+        if (ctx->dec[d] && ctx->cur_mode[d] && ctx->states[d].curve) {
+            r.curve |= (uint8_t)(1u << d);
+            r.dull |= (uint16_t)(ctx->states[d].dull << 4 * d);
+        }
     }
     if (ctx->fd < 0 || memcmp(&r, &ctx->said, sizeof r) == 0) return;
     /* 28 bytes into an empty local socket: all of it, or the hook is gone and the next read says so. */
