@@ -693,18 +693,21 @@ class Eject(Bench):
     def in_making(self, i):
         """Engine makes the Stems of three songs of the card (--card kinds, --restart); every second time one of them plays."""
         self.new_card()
-        shown = browse_rows(SIDE)
         if i % 2:
             self.load(0, self.decks[0])
             self.play(self.decks[0])
+        # For three to four seconds after an insertion the list can be empty, with the official software too. Read once in that moment, no Stems were asked for.
+        shown = wait_for(lambda: (b := browse_rows(SIDE)) and len(b["rows"]) >= len(self.songs) and b, timeout=20, interval=0.3, label="the songs of the card")
         left = lambda: twin.evj(SIDE, "(() => { const q = Planck.librarianController.stemsQueueManager; return JSON.stringify([q.renderStemsQueueCount, q.renderProgress]) })()")  # noqa: E731
+        asked = []
         for row in shown["rows"][1:4]:
-            twin.evj(SIDE, "(() => { const lc = Planck.librarianController, cm = lc.currentCollectionController.collectionModel, at = cm.index(%d, 0);"
+            asked += [twin.evj(SIDE, "(() => { const lc = Planck.librarianController, cm = lc.currentCollectionController.collectionModel, at = cm.index(%d, 0);"
                            " for (let r = 256; r < 420; r++) { let v; try { v = cm.data(at, r) } catch (e) { continue }"
                            "  if (!/^[0-9]+$/.test(String(v)) || String(v) === '0') continue;"
                            "  if (String(lc.collectionController.getTrackUrisFromUniversalIds([v]) || '').indexOf('/Matrix/') < 0) continue;"
                            "  lc.stemsQueueManager.startRenderTracks(String(v)); return JSON.stringify([r, String(v)]) }"
-                           " return JSON.stringify('no track') })()" % row["i"])
+                           " return JSON.stringify('no track') })()" % row["i"])]
+        assert len(asked) == 3 and all(isinstance(a, list) for a in asked), asked
         wait_for(lambda: any(name_of(p) == "stem-fx-parts" for p in os.listdir("/proc") if p.isdigit()), timeout=40, interval=0.2, label="the Stems are being made")
         time.sleep(0.5 * (i % 5))
         self.queue = left()
