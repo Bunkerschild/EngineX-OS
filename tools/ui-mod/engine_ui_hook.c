@@ -2779,6 +2779,7 @@ void avcodec_free_context(void **avctx) {
 // #58: the toggle is master_limiter=1 in settings.conf, polled once a second
 // off the audio thread; the limiter itself runs in hook_master_output.
 static int lim_enabled, gain_enabled; // gain_enabled: #64 auto_gain=1
+static uint32_t gain_full_bits[8];     // #64: each output pair's full level for Auto-Gain (master_limiter.h), float bits; 0: full scale
 // #511 Output EQ: EngineX's own three-band tone control of Main (and Booth), output_eq*= in settings.conf. The settings thread stores
 // the gains, hook_master_output runs it before the limiter. Never on a player: it has no Main output, its mixer has the EQ.
 static uint32_t oeq_gain_bits[SC_OEQ_BANDS] = {0x3f800000u, 0x3f800000u, 0x3f800000u}; // 1.0
@@ -4666,6 +4667,18 @@ static int headphone_pair_of(const char *code) {
     return 0;
 }
 
+/* #64 Auto-Gain: where a full-level song comes out on an output pair (sc_gain.full), 1 being full scale. One number for each model that takes its output
+ * down, measured in its real 5.4.0 Engine with a full-level tone, the trim at its 0 mark, fader and MASTER up; a model that is not listed has nothing to
+ * spare. PRIME GO, GO+ and SYSTEM ONE take the Main output down but not the headphones: there the headphones stay against full scale. */
+static float auto_gain_full_of(const char *code, int pair) {
+    static const struct { char code[6]; float full; char phones_too; } boards[] = {
+        {"JC11", 0.1810f, 1}, {"JC11S", 0.1810f, 1}, {"JC16", 0.4006f, 1}, {"JP11", 0.4006f, 0}, {"JP11S", 0.4006f, 0}, {"RMZ2", 0.3490f, 0},
+    };
+    for (unsigned i = 0; i < sizeof boards / sizeof *boards; i++)
+        if (!strcmp(code, boards[i].code)) return !boards[i].phones_too && pair == headphone_pair_of(code) ? 1.0f : boards[i].full;
+    return 1.0f;
+}
+
 /* #534: the headphone pair of every model that has a headphone socket, for the sound of a Mod: with the PRIME 4 and PRIME 4+, whose mixer chip plays the
  * software's third pair and has the knob. full: how loud a song at full level comes out there with the knob at full, measured in each model's real 5.4.0
  * Engine with the channel's CUE on: a Mod at full is as loud as that. knob: Engine's own volume is the knob. */
@@ -4813,8 +4826,18 @@ static void lim_poll_step(int fs_event, int inotify_active) {
     int phono_ok = player_bypass && hf_on(HF_DSP_GUARDS) && hf_on(HF_PHONO_OUT);
     int eff_phono_a = phono_ok ? phono_a : SC_PHONO_LINE;
     int eff_phono_b = phono_ok ? phono_b : SC_PHONO_LINE;
+    {
+        char code[16] = "";
+        if (alsa_read_trimmed_line(product_code_path, code, sizeof code))
+            for (int p = 0; p < 8; p++) {
+                const float full = auto_gain_full_of(code, p);
+                uint32_t bits;
+                memcpy(&bits, &full, sizeof bits);
+                __atomic_store_n(&gain_full_bits[p], bits, __ATOMIC_RELAXED);
+            }
+    }
     __atomic_store_n(&lim_enabled, on, __ATOMIC_RELAXED);
-    __atomic_store_n(&gain_enabled, gain, __ATOMIC_RELAXED);
+    __atomic_store_n(&gain_enabled, gain, __ATOMIC_RELEASE);
     {
         char code[16] = "";
         // Hardware reason: only the PRIME 4's second output pair is measured to be Booth; on others it can be the headphones.
@@ -7561,7 +7584,7 @@ static uint32_t hook_master_output(void *host, void *context, int in_channels, c
     int tg_active = tg_inst && __atomic_load_n(&tg_level, __ATOMIC_RELAXED) != SC_TG_OFF;
     // While a PRIME 4 hands CH3 over (mixer_inputs.h) the master gets 14 dB on its way out. Auto-Gain ahead of that would only press it into the
     // limiter there: 7 dB of it, all the time. It rests, and changes over in the same silence.
-    int gain = !tg_active && __atomic_load_n(&gain_enabled, __ATOMIC_RELAXED) && !MI_GET(mi.now);
+    int gain = !tg_active && __atomic_load_n(&gain_enabled, __ATOMIC_ACQUIRE) && !MI_GET(mi.now);
     // Auto-Gain (#64) always runs into the limiter, so a boost never clips.
     // So does the Output EQ, on the pairs it plays on.
     int lim_all = gain || __atomic_load_n(&lim_enabled, __ATOMIC_RELAXED);
@@ -7570,6 +7593,8 @@ static uint32_t hook_master_output(void *host, void *context, int in_channels, c
         for (int ch = 0; ch < out_channels && ch < 16; ch += 2) {
             float *r = ch + 1 < out_channels ? out[ch + 1] : NULL;
             if (gain) {
+                const uint32_t full = __atomic_load_n(&gain_full_bits[ch / 2], __ATOMIC_RELAXED);
+                memcpy(&master_gain[ch / 2].full, &full, sizeof full);
                 sc_gain_set_rate(&master_gain[ch / 2], rate);
                 sc_gain_planar(&master_gain[ch / 2], out[ch], r, (unsigned)frames);
             }

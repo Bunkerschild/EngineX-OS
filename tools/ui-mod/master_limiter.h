@@ -211,7 +211,11 @@ static inline void sc_room_planar(struct sc_room *s, float *l, float *r, unsigne
  * ~2 s, and moves linearly sample by sample inside a block (no zipper noise).
  * A block whose peak is under -42 dBFS freezes everything, so silence, intros
  * and noise floors are never pulled up. Time constants are scaled to the
- * output rate Engine opened. */
+ * output rate Engine opened.
+ *
+ * Both levels count against `full`, where a full-level song comes out on this output: on some units the mixer takes the master far under
+ * full scale (PRIME 4: 14.8 dB), and measured against full scale every song there was a quiet one and got all +9 dB. Below full scale a
+ * boost never puts a peak above `full`, so that nothing comes out louder than the official software plays a full-level song. */
 #define SC_GAIN_TARGET 0.600f /* -4.4 dBFS: about 2.9 dB below the limiter knee */
 #define SC_GAIN_MAX 2.82f     /* +9 dB */
 #define SC_GAIN_GATE 0.008f   /* -42 dBFS */
@@ -223,6 +227,8 @@ struct sc_gain {
     float level, gain; /* 0 means not started: unity gain */
     float fall, down, up;
     unsigned rate;
+    float full;          /* where a full-level song comes out on this output; 0: at full scale, where the limiter holds a boost */
+    float hold, release; /* below full scale: the recent peak that holds a boost under `full`, instant up, ~100 ms down */
 };
 
 static inline void sc_gain_set_rate(struct sc_gain *s, unsigned rate)
@@ -238,6 +244,7 @@ static inline void sc_gain_set_rate(struct sc_gain *s, unsigned rate)
     s->fall = SC_GAIN_FALL * scale;
     s->down = SC_GAIN_DOWN * scale;
     s->up = SC_GAIN_UP * scale;
+    s->release = 1.0f - SC_LIM_RELEASE_INV_TAU / (float)rate;
 }
 
 static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigned frames)
@@ -245,6 +252,7 @@ static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigne
     if (!s || !l || !frames)
         return;
     sc_gain_set_rate(s, s->rate);
+    const float full = s->full > 0.0f && s->full < 1.0f ? s->full : 1.0f;
     float peak = 0.0f;
     for (unsigned i = 0; i < frames; i++) {
         float a = l[i] < 0.0f ? -l[i] : l[i], b = r ? (r[i] < 0.0f ? -r[i] : r[i]) : 0.0f;
@@ -252,11 +260,11 @@ static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigne
         if (b <= 3.0e38f && b > peak) peak = b;
     }
     float g0 = s->gain > 0.0f ? s->gain : 1.0f, g1 = g0;
-    if (peak >= SC_GAIN_GATE) {
+    if (peak >= SC_GAIN_GATE * full) {
         float n = (float)frames, fall = n / s->fall;
         if (fall > 1.0f) fall = 1.0f;
         s->level = peak > s->level ? peak : s->level + (peak - s->level) * fall;
-        float target = SC_GAIN_TARGET / s->level;
+        float target = SC_GAIN_TARGET * full / s->level;
         if (target > SC_GAIN_MAX) target = SC_GAIN_MAX;
         if (target < 1.0f) target = 1.0f;
         float k = n / (target < g0 ? s->down : s->up);
@@ -264,14 +272,25 @@ static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigne
         if (g1 - target < 1e-4f && target - g1 < 1e-4f) g1 = target; /* float steps stall one ulp short of unity */
     }
     s->gain = g1;
-    if (g0 == 1.0f && g1 == 1.0f)
+    if (g0 == 1.0f && g1 == 1.0f) {
+        s->hold = 0.0f;
         return; /* unity: leave the block untouched */
+    }
+    float hold = s->hold;
     for (unsigned i = 0; i < frames; i++) {
         float g = g0 + (g1 - g0) * (float)(i + 1) / (float)frames;
+        if (full < 1.0f) { /* a loud part after a quiet one comes before the gain is down again */
+            float a = l[i] < 0.0f ? -l[i] : l[i], b = r ? (r[i] < 0.0f ? -r[i] : r[i]) : 0.0f;
+            hold *= s->release;
+            if (a <= 3.0e38f && a > hold) hold = a;
+            if (b <= 3.0e38f && b > hold) hold = b;
+            if (g > 1.0f && g * hold > full) g = hold < full ? full / hold : 1.0f;
+        }
         l[i] *= g;
         if (r)
             r[i] *= g;
     }
+    s->hold = hold;
 }
 
 #endif
