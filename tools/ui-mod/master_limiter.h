@@ -234,7 +234,7 @@ struct sc_gain {
     float fall, down, up;
     unsigned rate;
     float full;          /* where a full-level song comes out on this output; 0: at full scale, where the limiter holds a boost */
-    float hold, release; /* below full scale: the recent peak that holds a boost under `full`, instant up, ~100 ms down */
+    float hold, release; /* below full scale: the recent peak against `full` that holds a boost under it, instant up, ~100 ms down */
     float part[SC_GAIN_PARTS]; /* the greatest peak of each of the last half seconds of music, against `full` */
     unsigned at, frames;       /* the one that is being filled, and how much of it */
 };
@@ -302,14 +302,15 @@ static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigne
         return; /* unity: leave the block untouched */
     }
     float hold = s->hold;
+    const float per_full = 1.0f / full;
     for (unsigned i = 0; i < frames; i++) {
         float g = g0 + (g1 - g0) * (float)(i + 1) / (float)frames;
         if (full < 1.0f) { /* a loud part after a quiet one comes before the gain is down again */
             float a = l[i] < 0.0f ? -l[i] : l[i], b = r ? (r[i] < 0.0f ? -r[i] : r[i]) : 0.0f;
             hold *= s->release;
-            if (a <= 3.0e38f && a > hold) hold = a;
-            if (b <= 3.0e38f && b > hold) hold = b;
-            if (g > 1.0f && g * hold > full) g = hold < full ? full / hold : 1.0f;
+            if (a <= 3.0e38f && a * per_full > hold) hold = a * per_full;
+            if (b <= 3.0e38f && b * per_full > hold) hold = b * per_full;
+            if (g > 1.0f && g * hold > 1.0f) g = hold < 1.0f ? 1.0f / hold : 1.0f;
         }
         l[i] *= g;
         if (r)
