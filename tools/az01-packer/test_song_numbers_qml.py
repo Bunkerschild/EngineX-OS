@@ -238,7 +238,8 @@ def function(name: str) -> str:
 
 
 FUNCTIONS = ("scExactId", "scExactKeep", "scExactUri", "scExactParts", "scExactAddress", "scReParse", "scReUri", "scReRoute", "scReNorm",
-             "scStemState", "scStemPlace", "scOfficialUri", "scFileOfId", "scStemStream", "scReRemoved", "scStemByComputer", "scStemSrcTag", "scStemSlot")
+             "scStemState", "scStemPlace", "scOfficialUri", "scFileOfId", "scStemStream", "scReRemoved", "scStemByComputer", "scStemSrcTag", "scStemSlot",
+             "scExactText", "scHighSlots", "scHighRowId", "scStemRowId", "scMgrIs", "scMgrPinOf", "scMgrPinned", "scMgrMaps")
 
 # Engine as it is: exact numbers inside, a double wherever a script asks by number; its selection alone answers in text.
 DECK = r"""
@@ -416,6 +417,63 @@ def analyze_row_id() -> str:
             if found:
                 return found.group(0)
     raise AssertionError("no scAnalyzeRowId")
+
+
+# --- the Folder view and the Stems Manager: no row to read the number from ----------------------------------------------
+
+FOUND = r"""
+// the text of a number above 2^53, against BigInt
+for (const slot of [32, 33, 63, 127, 500, 1023, 65535]) for (const song of [1, 7, 9999999, 10000000, 123456789, 281474976710655])
+    assert.equal(scExactText(slot, song), exact(slot, song), `${slot} ${song}`);
+assert.equal(scExactText(0, 42), '42');
+
+const file = song => `/media/USB/Music/USB-${song}.mp3`;
+const places = song => [{root: '/media/OTHER/Engine Library', uri: '/media/OTHER/x.mp3'}, {root: '/media/USB/Engine Library', uri: file(song)}];
+const request = song => ({libraryUuid: UUID.usb, trackId: song, pin: {libraryUuid: UUID.usb, trackId: song, places: [{root: '/media/USB/Engine Library', file: file(song)}]}});
+function world(libraries) {
+    drives = {};
+    for (const [library, name, uuid, songs] of libraries) drives[library] = {name, uuid, songs: new Set(songs)};
+    scExactUris = {}; scExactKeys = [];
+}
+// every library number up to 1023, odd and even songs, beside an internal library and another drive
+for (const library of [32, 40, 64, 200, 1000]) for (const song of [1, 2, 3, 8, 4001]) {
+    world([[0, 'data', 'int', [1, 2, 3]], [16, 'SD', UUID.sd, [1, 2, 3, 8]], [library, 'USB', UUID.usb, [1, 2, 3, 4, 8, 64, 4001]]]);
+    const want = exact(library, song);
+    for (const given of [file(song), places(song)]) {
+        const found = scStemRowId(UUID.usb, song, given);
+        assert.ok(found, `library ${library} song ${song}`);
+        assert.deepEqual([found.uid, found.pin.tid, found.pin.uuid, found.pin.root, found.pin.uri], [want, song, UUID.usb, '/media/USB/Engine Library', file(song)]);
+    }
+    const hit = scMgrMaps(request(song));
+    assert.equal(hit.uid, want, `the Stems Manager's request at library ${library}`);
+    assert.equal(hit.pin.uri, file(song));
+}
+// below 32 nothing is new, and no file is needed
+world([[16, 'USB', UUID.usb, [1, 2, 3]]]);
+assert.equal(scStemRowId(UUID.usb, 3).uid, String(Number(exact(16, 3))));
+assert.equal(scMgrMaps(request(3)).uid, String(Number(exact(16, 3))));
+// refused: the library twice, not there, no song of it a double holds, a file on another drive, no file at all
+world([[40, 'USB', UUID.usb, [1, 2, 3, 4]], [44, 'USB2', UUID.usb, [1, 2, 3, 4]]]);
+assert.equal(scStemRowId(UUID.usb, 3, file(3)), null);
+assert.deepEqual(scMgrMaps(request(3)), {why: 'identity'});
+world([[40, 'SD', UUID.sd, [1, 2, 3, 4]]]);
+assert.equal(scStemRowId(UUID.usb, 3, file(3)), null);
+assert.deepEqual(scMgrMaps(request(3)), {why: 'identity'});
+world([[40, 'USB', UUID.usb, [1]]]);
+assert.equal(scStemRowId(UUID.usb, 1, file(1)), null);
+world([[40, 'USB', UUID.usb, [1, 2, 3, 4]]]);
+assert.equal(scStemRowId(UUID.usb, 3, '/media/OTHER/Music/x.mp3'), null);
+assert.equal(scStemRowId(UUID.usb, 3, [{root: '/media/OTHER/Engine Library', uri: '/media/OTHER/x.mp3'}]), null);
+assert.equal(scStemRowId(UUID.usb, 3), null);
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "Node is required to run the screens' JavaScript")
+class Found(unittest.TestCase):
+    def test_the_folder_view_and_the_stems_manager_find_a_song_at_every_library_number(self):
+        source = "\n".join([DECK, *(function(n) for n in FUNCTIONS), "function scStemOriginOf() { return null }", FOUND])
+        result = subprocess.run(["node", "-e", source], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
 
 
 @unittest.skipUnless(shutil.which("node"), "Node is required to run the screens' JavaScript")

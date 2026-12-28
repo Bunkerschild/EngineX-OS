@@ -15,6 +15,7 @@ from test_stems_reanalyze_qml import PRELUDE, bp, extract_fn, present_functions,
 FUNCS = ["scRePrepare", "scReUri", "scReNorm", "scReParse", "scStemOriginOf", "scRePin", "scReSame", "scReQueueMatches", "scReEsc", "scReQueueLog",
          "scReChanged", "scReOccupancy", "scReNotice", "scReCheck", "scReConfirm", "scReBegin", "scReRemoved",
          "scReRenderFailed", "scReQueued", "scReRenderConfirmed", "scReRenderLate", "scStemOriginFetch", "scReWarning",
+         "scExactText", "scHighSlots", "scHighRowId", "scExactUri", "scExactKeep",  # above library number 31
          "scMgrIs", "scMgrPinOf", "scMgrPinned", "scMgrMaps", "scMgrStart", "scMgrReport", "scMgrPoll",
          "scReStartRender", "scReVerified", "scReJobState", "scReResumeJobs", "scMgrVerify", "scStemSlot", "scMgrCheckRemoved", "scReFinishRemoval"]
 

@@ -11541,20 +11541,72 @@ SERVICES_MAIN = """
 		x.send()
 		return true
 	}
+	// The exact text of (library number << 48) | song, without BigInt: in parts of seven digits.
+	function scExactText(slot, tid) {
+		let low = slot * 6710656 + tid % 10000000
+		const high = slot * 28147497 + Math.floor(tid / 10000000) + Math.floor(low / 10000000)
+		low %= 10000000
+		return high > 0 ? String(high) + String(10000000 + low).slice(1) : String(low)
+	}
+	// Above library number 31 (a drive's fifth insertion) Engine cannot be asked for every song by its number. It can be asked for the
+	// library: by songs whose numbers a double holds, which name library and drive. Every number from 32 to 1023 at once, halved until the
+	// one that answers is left; [{slot, mount}], two when the library is there twice.
+	function scHighSlots(uuid, tid) {
+		const line = /^file:\\/\\/(\\/media\\/[^\\/]+\\/)[^?#]*\\?databaseUuid=([0-9a-f-]+)&/i, found = []
+		const ask = function(first, end) {
+			const ids = []
+			for (let slot = first; slot < end; slot++) {
+				let step = 1
+				for (let n = slot; n >= 32; n = Math.floor(n / 2)) step *= 2
+				const base = slot * 281474976710656, near = tid - tid % step
+				for (let i = -1; i <= 2; i++) if (near + i * step > 0) ids.push(base + near + i * step)
+				for (let i = 1; i <= 3; i++) ids.push(base + i * step)
+			}
+			const there = String(Planck.librarianController.collectionController.getTrackUrisFromUniversalIds(ids) || "").split("\\n")
+			const hit = there.map(a => line.exec(a)).find(m => !!m && m[2].toLowerCase() === uuid)
+			if (!hit) return
+			if (end - first === 1) { found.push({slot: first, mount: hit[1]}); return }
+			const middle = Math.floor((first + end) / 2)
+			ask(first, middle)
+			if (found.length < 2) ask(middle, end)
+		}
+		ask(32, 1024)
+		return found
+	}
+	// {uid, pin} of row tid of the library uuid above library number 31. The file is the caller's: the row's of the Folder view, or one
+	// of the places the server pinned ([{root, uri}]); Engine vouches for the library and its drive, and the server looks again before
+	// anything is removed or made (stems/requests). null: no library answers, or two do.
+	function scHighRowId(uuid, tid, file) {
+		try {
+			// Only a drive's library can lie above number 31: without a drive's folder or file there is nothing to ask for.
+			if (typeof file === "string" ? file.indexOf("/media/") !== 0 : !file.some(p => /^\\/media\\/[^\\/]+\\/Engine Library$/.test(p.root))) return null
+			const want = String(uuid).toLowerCase(), hits = scHighSlots(want, tid)
+			if (hits.length !== 1) return null
+			const mount = hits[0].mount, place = typeof file === "string" ? {uri: file} : file.find(p => p.root === mount + "Engine Library")
+			const path = place ? String(place.uri).normalize("NFC") : ""
+			if (path.indexOf(mount.normalize("NFC")) !== 0) return null
+			const uid = scExactText(hits[0].slot, tid)
+			if (!scExactUri(uid)) scExactKeep(uid, "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\\?/g, "%3F") + "?databaseUuid=" + want + "&trackId=" + tid + "%20" + want + "&uri=#")
+			const pin = scReParse(uid)
+			return pin && pin.tid === tid && pin.uuid === want ? {uid: uid, pin: pin} : null
+		} catch (e) {
+			return null
+		}
+	}
 	// Engine's id of row tid of the library uuid, with what names its job: {uid, pin}, null when no slot has it. The id is
 	// (library slot << 48) | the library's own number, and a slot changes between starts: the slot is the one where this number is a song
-	// of this library. 31 slots, the last that fits a number of the screen's.
-	function scStemRowId(uuid, tid) {
+	// of this library. Engine answers for every song of the slots 0 to 31; above them it takes the song's file (scHighRowId).
+	function scStemRowId(uuid, tid, file) {
 		for (let slot = 0; slot < 32; slot++) {
 			const uid = String(slot * 281474976710656 + tid), pin = scReParse(uid)
 			if (pin && pin.tid === tid && pin.uuid === uuid) return {uid: uid, pin: pin}
 		}
-		return null
+		return file ? scHighRowId(uuid, tid, file) : null
 	}
 	// The file's library row r: its Stems, as from a playlist.
 	function scStemFileSong(path, key, r) {
 		if (r.readOnly) return root.scStemFileNo(key, r)
-		const found = root.scStemRowId(r.uuid, r.trackId)
+		const found = root.scStemRowId(r.uuid, r.trackId, path)
 		if (!found) return root.scStemFileNo(key, null)
 		const uid = found.uid, pin = found.pin
 		// A song with its Stems: the question of the Stems list and of a playlist's Re-analyze.
@@ -11916,7 +11968,7 @@ SERVICES_MAIN = """
 		root.scStreamedCopy(uri, function(copy) {
 			if (!copy) { scReChanged("", false); return }
 			if (copy.onDeck) { scReNotice("This track is loaded on a deck. Eject it from every deck before deleting its Stems."); return }
-			const found = root.scStemRowId(copy.uuid, copy.trackId)
+			const found = root.scStemRowId(copy.uuid, copy.trackId, copy.file)
 			if (!found) { scReChanged("", false); return }
 			scReAsk(found.uid, false, uri)
 		})
@@ -12394,8 +12446,12 @@ SERVICES_MAIN = """
 			if (found) return {why: "identity"}
 			found = uid
 		}
+		let pin = found ? scMgrPinned(found, pinned) : null
+		if (!pin) { // above library number 31, by the file the server pinned
+			const high = scHighRowId(want, tid, pinned.places), there = high ? scMgrPinned(high.uid, pinned) : null
+			if (there) return {uid: high.uid, pin: there}
+		}
 		if (!found) return {why: "identity"}
-		const pin = scMgrPinned(found, pinned)
 		return pin ? {uid: found, pin: pin} : {why: "changed"}
 	}
 	property string scMgrFirst: "" // the request that makes a song's first Stems, the last one started (#549)
@@ -12772,7 +12828,7 @@ SERVICES_MAIN = """
 			else {
 				// A download kept on a card is imported into that card's library: its number there is not Engine's id of the song.
 				if (rows.last && rows.last.drive) {
-					const found = root.scStemRowId(rows.last.uuid, id)
+					const found = root.scStemRowId(rows.last.uuid, id, path)
 					if (!found) { console.warn("EngineX stems step=no-row id=" + rows[0] + " track=" + id); root.scStemMark(rows, ""); stop(); return }
 					id = found.uid
 					rows.pin = found.pin
