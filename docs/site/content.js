@@ -3,34 +3,36 @@
 (function () {
   const L = (s, t, e) => ({ s, t, e });
   const V = "5.4.0.6";
+  // The release the links below lead to, v<V> or v<V>-rN: python3 tools/site/release_links.py <tag> writes it here and into the READMEs.
   const TAG = "v5.4.0.6";
-  const BASE = "https://github.com/Cd1s/EngineX-OS/releases/latest/download/";
+  const R = TAG.replace(`v${V}`, "").replace(/^-r(\d)$/, "-r0$1"); // a re-release has its number in its file names, -r02
+  const BASE = `https://github.com/Cd1s/EngineX-OS/releases/download/${TAG}/`;
 
   const MODELS = [
-    ["SC5000", "Denon DJ SC5000 Prime", "JP07", "gen1", `SC5000-${V}-EngineX-OS-Denon-SC5000-Prime-JP07-Update.img`],
-    ["SC5000M", "Denon DJ SC5000M Prime", "JP08", "gen1", `SC5000M-${V}-EngineX-OS-Denon-SC5000M-Prime-JP08-Update.img`],
-    ["SC6000", "Denon DJ SC6000 Prime", "JP13", "gen1", `SC6000-${V}-EngineX-OS-Denon-SC6000-Prime-JP13-Update.img`],
-    ["SC6000M", "Denon DJ SC6000M Prime", "JP14", "gen1", `SC6000M-${V}-EngineX-OS-Denon-SC6000M-Prime-JP14-Update.img`],
-    ["PRIME 4", "Denon DJ PRIME 4", "JC11", "gen1", `PRIME4-${V}-EngineX-OS-Denon-PRIME-4-JC11-Update.img`],
-    ["PRIME 2", "Denon DJ PRIME 2", "JC16", "gen1", `PRIME2-${V}-EngineX-OS-Denon-PRIME-2-JC16-Update.img`],
-    ["PRIME GO", "Denon DJ PRIME GO", "JP11", "gen1", `PRIMEGO-${V}-EngineX-OS-Denon-PRIME-GO-JP11-Update.img`],
-    ["Mixstream Pro", "Numark Mixstream Pro", "NH08", "gen1", `MIXSTREAMPRO-${V}-EngineX-OS-Numark-Mixstream-Pro-NH08-Update.img`],
-    ["SC LIVE 4", "Denon DJ SC LIVE 4", "JP21", "gen2", `SCLIVE4-${V}-EngineX-OS-Denon-SC-LIVE-4-JP21-Update.img`],
-    ["SC LIVE 2", "Denon DJ SC LIVE 2", "JP20", "gen2", `SCLIVE2-${V}-EngineX-OS-Denon-SC-LIVE-2-JP20-Update.img`],
-    ["PRIME 4+", "Denon DJ PRIME 4+", "JC11S", "gen2", `PRIME4PLUS-${V}-EngineX-OS-Denon-PRIME-4-Plus-JC11S-Update.img`],
-    ["PRIME GO+", "Denon DJ PRIME GO+", "JP11S", "gen2", `PRIMEGOPLUS-${V}-EngineX-OS-Denon-PRIME-GO-Plus-JP11S-Update.img`],
-    ["Mixstream Pro+", "Numark Mixstream Pro+", "NH08S", "gen2", `MIXSTREAMPROPLUS-${V}-EngineX-OS-Numark-Mixstream-Pro-Plus-NH08S-Update.img`],
-    ["Mixstream Pro Go", "Numark Mixstream Pro Go", "NH10", "gen2", `MIXSTREAMPROGO-${V}-EngineX-OS-Numark-Mixstream-Pro-Go-NH10-Update.img`],
-    ["PRIME 4 G2", "Denon DJ PRIME 4 G2", "JP24", "gen2_64", `PRIME4G2-${V}-EngineX-OS-Denon-PRIME-4-G2-JP24-Update.img`],
-    ["SYSTEM ONE", "Rane SYSTEM ONE", "RMZ2", "gen2_64", `SYSTEMONE-${V}-EngineX-OS-Rane-SYSTEM-ONE-RMZ2-Update.img`],
+    ["SC5000", "Denon DJ SC5000 Prime", "JP07", "gen1", `SC5000-${V}-EngineX-OS-Denon-SC5000-Prime-JP07${R}-Update.img`],
+    ["SC5000M", "Denon DJ SC5000M Prime", "JP08", "gen1", `SC5000M-${V}-EngineX-OS-Denon-SC5000M-Prime-JP08${R}-Update.img`],
+    ["SC6000", "Denon DJ SC6000 Prime", "JP13", "gen1", `SC6000-${V}-EngineX-OS-Denon-SC6000-Prime-JP13${R}-Update.img`],
+    ["SC6000M", "Denon DJ SC6000M Prime", "JP14", "gen1", `SC6000M-${V}-EngineX-OS-Denon-SC6000M-Prime-JP14${R}-Update.img`],
+    ["PRIME 4", "Denon DJ PRIME 4", "JC11", "gen1", `PRIME4-${V}-EngineX-OS-Denon-PRIME-4-JC11${R}-Update.img`],
+    ["PRIME 2", "Denon DJ PRIME 2", "JC16", "gen1", `PRIME2-${V}-EngineX-OS-Denon-PRIME-2-JC16${R}-Update.img`],
+    ["PRIME GO", "Denon DJ PRIME GO", "JP11", "gen1", `PRIMEGO-${V}-EngineX-OS-Denon-PRIME-GO-JP11${R}-Update.img`],
+    ["Mixstream Pro", "Numark Mixstream Pro", "NH08", "gen1", `MIXSTREAMPRO-${V}-EngineX-OS-Numark-Mixstream-Pro-NH08${R}-Update.img`],
+    ["SC LIVE 4", "Denon DJ SC LIVE 4", "JP21", "gen2", `SCLIVE4-${V}-EngineX-OS-Denon-SC-LIVE-4-JP21${R}-Update.img`],
+    ["SC LIVE 2", "Denon DJ SC LIVE 2", "JP20", "gen2", `SCLIVE2-${V}-EngineX-OS-Denon-SC-LIVE-2-JP20${R}-Update.img`],
+    ["PRIME 4+", "Denon DJ PRIME 4+", "JC11S", "gen2", `PRIME4PLUS-${V}-EngineX-OS-Denon-PRIME-4-Plus-JC11S${R}-Update.img`],
+    ["PRIME GO+", "Denon DJ PRIME GO+", "JP11S", "gen2", `PRIMEGOPLUS-${V}-EngineX-OS-Denon-PRIME-GO-Plus-JP11S${R}-Update.img`],
+    ["Mixstream Pro+", "Numark Mixstream Pro+", "NH08S", "gen2", `MIXSTREAMPROPLUS-${V}-EngineX-OS-Numark-Mixstream-Pro-Plus-NH08S${R}-Update.img`],
+    ["Mixstream Pro Go", "Numark Mixstream Pro Go", "NH10", "gen2", `MIXSTREAMPROGO-${V}-EngineX-OS-Numark-Mixstream-Pro-Go-NH10${R}-Update.img`],
+    ["PRIME 4 G2", "Denon DJ PRIME 4 G2", "JP24", "gen2_64", `PRIME4G2-${V}-EngineX-OS-Denon-PRIME-4-G2-JP24${R}-Update.img`],
+    ["SYSTEM ONE", "Rane SYSTEM ONE", "RMZ2", "gen2_64", `SYSTEMONE-${V}-EngineX-OS-Rane-SYSTEM-ONE-RMZ2${R}-Update.img`],
   ].map(([short, name, board, gen, file]) => ({ short, name, board, gen, file, url: BASE + file }));
 
   const INSTALLER_BASE = BASE;
   const INSTALLERS = [
-    ["Windows 10/11 x64", `EngineX-Installer-${V}-windows-amd64.zip`],
-    ["macOS Apple Silicon", `EngineX-Installer-${V}-macos-arm64.zip`],
-    ["macOS Intel", `EngineX-Installer-${V}-macos-amd64.zip`],
-    ["Linux x86_64", `EngineX-Installer-${V}-linux-amd64.tar.gz`],
+    ["Windows 10/11 x64", `EngineX-Installer-${V}${R}-windows-amd64.zip`],
+    ["macOS Apple Silicon", `EngineX-Installer-${V}${R}-macos-arm64.zip`],
+    ["macOS Intel", `EngineX-Installer-${V}${R}-macos-amd64.zip`],
+    ["Linux x86_64", `EngineX-Installer-${V}${R}-linux-amd64.tar.gz`],
   ].map(([name, file]) => ({ name, file, url: INSTALLER_BASE + file }));
 
   const SECTIONS = [
@@ -87,9 +89,9 @@
       nav: L("下载", "下載", "Downloads"),
       blocks: [
         { k: "p", x: L(
-          `当前版本：**EngineX OS ${V}**（基于官方 Engine OS 5.4.0）。16 款机型统一使用 \`*-Update.img\` 升级包。`,
-          `目前版本：**EngineX OS ${V}**（基於官方 Engine OS 5.4.0）。16 款機型統一使用 \`*-Update.img\` 升級包。`,
-          `Current version: **EngineX OS ${V}** (on official Engine OS 5.4.0). All 16 models use unified \`*-Update.img\` files.`
+          `当前版本：**EngineX OS ${TAG.slice(1).replace("-", " ")}**（基于官方 Engine OS 5.4.0）。16 款机型统一使用 \`*-Update.img\` 升级包。`,
+          `目前版本：**EngineX OS ${TAG.slice(1).replace("-", " ")}**（基於官方 Engine OS 5.4.0）。16 款機型統一使用 \`*-Update.img\` 升級包。`,
+          `Current version: **EngineX OS ${TAG.slice(1).replace("-", " ")}** (on official Engine OS 5.4.0). All 16 models use unified \`*-Update.img\` files.`
         ) },
         { k: "h", id: "installer-dl", x: L("电脑安装器（二代机首次安装 / 恢复原厂）", "電腦安裝器（二代機首次安裝 / 恢復原廠）", "Desktop Installer (first-time Gen-2 & restore)") },
         { k: "installers" },
@@ -112,7 +114,7 @@
           },
           {
             t: L("打开 **设置 → 关于 / 更新**，看到新版本提示后点 **更新** 即可自动校验并升级。", "開啟 **設定 → 關於 / 更新**，看到新版本提示後點 **更新** 即可自動驗證並升級。", "Open **Settings → About / Update** and tap **Update**. The deck verifies and installs the update automatically."),
-            d: L("没有网络时，也可以把新的 `*-Update.img` 放进 U 盘根目录离线升级。", "沒有網路時，也可以把新的 `*-Update.img` 放進隨身碟根目錄離線升級。", "Prefer offline? Put the new `*-Update.img` on a USB stick instead."),
+            d: L("没有网络时，也可以把新的 `*-Update.img` 放进 U 盘根目录离线升级。同一版本再次发布时，文件名会带上发布序号（`…-r02-Update.img`）；U 盘里有好几个文件时，碟机会选最新的那个。", "沒有網路時，也可以把新的 `*-Update.img` 放進隨身碟根目錄離線升級。同一版本再次發布時，檔名會帶上發布序號（`…-r02-Update.img`）；隨身碟裡有好幾個檔案時，播放機會選最新的那個。", "Prefer offline? Put the new `*-Update.img` on a USB stick instead. A later release of the same version has its number in the name (`…-r02-Update.img`), and of several files on the stick the deck takes the newest."),
             shot: "06-preferences-enginex-github-update.png",
             cap: L("设置 → 关于 / 更新：点击「更新」在线升级", "設定 → 關於 / 更新：點擊「更新」線上升級", "Settings → About / Update: tap Update"),
           },

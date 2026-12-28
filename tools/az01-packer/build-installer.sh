@@ -1,12 +1,22 @@
 #!/bin/sh
 # Usage: sh tools/az01-packer/build-installer.sh <VERSION> <OUT_DIR>
-# Writes the 4 EngineX-Installer-<VERSION>-<platform> archives into OUT_DIR with the
+# Writes the 4 EngineX-Installer-<VERSION>[-rNN]-<platform> archives into OUT_DIR (the revision of a same-version
+# re-release is taken from OUT_DIR/RELEASE-TAG.txt, as in the names of the images) with the
 # flat layout shipped since 5.3.0.3: launcher + enginex-installer[.exe] + az01_packer.py
 # + explicit legacy helpers and dependency notices. Zips are written with Python (no `zip` on
 # the build host) so the executable bits survive for macOS users.
 set -eu
 V=$1
 OUT=$(cd "$2" && pwd)
+N=$V
+if [ -f "$OUT/RELEASE-TAG.txt" ]; then
+	N=$(cat "$OUT/RELEASE-TAG.txt")
+	case $N in
+	"v$V") N=$V ;;
+	"v$V-r"[1-9]|"v$V-r"[1-9][0-9]) N=$V-r$(printf %02d "${N#"v$V-r"}") ;;
+	*) echo "$OUT holds $N, not version $V" >&2; exit 2 ;;
+	esac
+fi
 cd "$(dirname "$0")/../.."
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
@@ -43,7 +53,7 @@ for t in linux-amd64 macos-amd64 macos-arm64 windows-amd64; do
 		printf '#!/bin/sh\ncd "$(dirname "$0")" || exit 1\nexec ./enginex-installer --detect\n' >"$d/Detect-EngineX.sh"
 		printf '#!/bin/sh\ncd "$(dirname "$0")" || exit 1\nexec ./enginex-installer --restore-stock "$@"\n' >"$d/Restore-Official-Firmware.sh"
 		chmod 755 "$d/Detect-EngineX.sh" "$d/install-enginex.sh" "$d/Restore-Official-Firmware.sh"
-		tar --owner=0 --group=0 -C "$d" -czf "$OUT/EngineX-Installer-$V-$t.tar.gz" .
+		tar --owner=0 --group=0 -C "$d" -czf "$OUT/EngineX-Installer-$N-$t.tar.gz" .
 		continue
 		;;
 	macos)
@@ -66,7 +76,7 @@ for t in linux-amd64 macos-amd64 macos-arm64 windows-amd64; do
 		chmod 644 "$d/Detect-EngineX.bat" "$d/Install-EngineX.bat" "$d/Restore-Official-Firmware.bat"
 		;;
 	esac
-	python3 -I - "$d" "$OUT/EngineX-Installer-$V-$t.zip" <<'EOF'
+	python3 -I - "$d" "$OUT/EngineX-Installer-$N-$t.zip" <<'EOF'
 import os, sys, zipfile
 src, dst = sys.argv[1:]
 with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
@@ -84,11 +94,11 @@ done
 (
 	cd "$OUT"
 	set --
-	for f in *-Update.img EngineX-Installer-"$V"-* RELEASE-TAG.txt; do
+	for f in *-Update.img EngineX-Installer-"$N"-* RELEASE-TAG.txt; do
 		[ -e "$f" ] && set -- "$@" "$f"
 	done
 	sha256sum "$@" > SHA256SUMS.txt
 	# This is the list that is published and signed (sign-release.sh, #239); an older signature is for older bytes.
 	rm -f SHA256SUMS.txt.sig
 )
-ls -l "$OUT"/EngineX-Installer-"$V"-*
+ls -l "$OUT"/EngineX-Installer-"$N"-*

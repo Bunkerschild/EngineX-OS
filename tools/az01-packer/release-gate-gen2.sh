@@ -821,9 +821,9 @@ OLD_IMG=$(realpath "$1"); NEW_IMG=$(realpath "$2"); NEWV=$3
 W=$(realpath -m "${4:-$(mktemp -d /var/tmp/enginex-gate2.XXXXXX)}")
 [ ! -e "$W/results.txt" ] || { echo "$W was used before; give a new work dir" >&2; exit 2; }
 NEW_NAME=$(basename "$NEW_IMG"); OLD_NAME=$(basename "$OLD_IMG")
-[[ $NEW_NAME =~ ^([A-Z0-9]+)-$NEWV-EngineX-OS-(.*)-([A-Z0-9]+)-Update\.img$ ]] || { echo "unexpected new image name $NEW_NAME" >&2; exit 2; }
+[[ $NEW_NAME =~ ^([A-Z0-9]+)-$NEWV-EngineX-OS-(.*)-([A-Z]+[0-9]+S?)(-r[0-9]{2})?-Update\.img$ ]] || { echo "unexpected new image name $NEW_NAME" >&2; exit 2; }
 PREFIX=${BASH_REMATCH[1]} MODEL=${BASH_REMATCH[2]} PRODUCT_FROM_NAME=${BASH_REMATCH[3]}
-[[ $OLD_NAME =~ ^$PREFIX-([0-9.]+)-EngineX-OS-.*-$PRODUCT_FROM_NAME-Update\.img$ ]] || { echo "old image must be the same model: $OLD_NAME" >&2; exit 2; }
+[[ $OLD_NAME =~ ^$PREFIX-([0-9.]+)-EngineX-OS-.*-$PRODUCT_FROM_NAME(-r[0-9]{2})?-Update\.img$ ]] || { echo "old image must be the same model: $OLD_NAME" >&2; exit 2; }
 OLDV=${BASH_REMATCH[1]}
 model_setup
 [ "$PRODUCT" = "$PRODUCT_FROM_NAME" ] || { echo "$NEW_NAME names board $PRODUCT_FROM_NAME, $PREFIX is $PRODUCT" >&2; exit 2; }
