@@ -348,7 +348,11 @@ class Eject(Bench):
             finally:
                 subprocess.run(["umount", str(mnt)], check=True)
             made.rename(pristine)
-        subprocess.run(["cp", "--sparse=always", str(pristine), str(image)], check=True)
+        # A file of its own: the card that was pulled is written to until Engine has closed its last file on it, and in the same file those writes
+        # damaged the new card ("Corrupted Database", or a list that stays empty).
+        fresh = image.with_suffix(".next")
+        subprocess.run(["cp", "--sparse=always", str(pristine), str(fresh)], check=True)
+        fresh.rename(image)
         (image.parent / "card").write_text(pristine.name)
         return image
 
@@ -406,7 +410,10 @@ class Eject(Bench):
             return bool(mine) and "Checking Device" not in json.dumps(mine)
         wait_for(ready, timeout=40, interval=0.3, label="the card is looked through")
         time.sleep(0.3)
-        twin.ev(SIDE, "Planck.getProperty('/Client/Librarian/Collection/Search').translator.string = ''; 'no search'")  # what `search` typed stays, over an Eject too
+        # What `search` typed stays, over an Eject too. Only then: a write into the empty field while Engine opens the card leaves its list empty now and
+        # then, in the official software as well, and no finger does that.
+        twin.ev(SIDE, "(() => { const t = Planck.getProperty('/Client/Librarian/Collection/Search').translator; if (t.string === '') return 'no search';"
+                      " t.string = ''; return 'search cleared' })()")
         self.select(VOLUME, len(self.songs))
 
     def load(self, song: int, deck: int, wait: bool = True) -> None:  # noqa: the bench's own, not Bench.load
