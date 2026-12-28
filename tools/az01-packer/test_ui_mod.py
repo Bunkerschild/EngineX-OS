@@ -6136,6 +6136,38 @@ scope.live=true; scope.wave=false; scope.graphical=false; scope.sample=sample(10
 assert.strictEqual(scope.cueInfo,ci); assert.equal(asked,1);
 """)
 
+    def test_a_resting_lane_does_not_go_on_saying_offline(self):
+        # The maintainer, 2026-12-27: a song loads and is analysed here, then the other player shows as disconnected and stays so until the DJ
+        # leaves the view and comes back. This screen had stood still for over 3 s, the view came back before the next answer, and that
+        # answer changes nothing of a deck at rest: nobody looked again.
+        layer = bp.SHADOW_LAYER
+        clock = re.search(r"(?m)^        Timer \{ interval: 200; repeat: true; running: (.*?); onTriggered: \{ (.*?) \} \}$", layer)
+        self.assertIsNotNone(clock)
+        self.js(r"""
+const scroll={running:false,from:0,to:0,duration:0,stop(){this.running=false},start(){this.running=true}}, scMoving={x:0};
+const meta={key:'A',durationMs:200000,waveformDurationMs:200000,beats:[],cues:[],loops:[],detail:true,waveformWidth:20480,tileWidth:2048,waveformTiles:[]};
+const lane=wave=>({live:true,visible:true,wave,overview:!wave,graphical:true,deck:2,sample:null,cues:scShadowEmptyArray,loops:scShadowEmptyArray,meta,
+  position:0,stale:false,cueInfo:null,grid:scShadowEmptyArray,gridAnchor:-Infinity,gridSlots:0,tileLo:0,tileHi:31,scrollSpeed:0,width:1000,
+  scroll,scMoving,root:globalThis,duration:200000,waveformDuration:200000,span:8000,playhead:0.5,start:0,totalPixels:20480,tilePixels:2048});
+for (const wave of [true,false]) {
+  const scope=lane(wave);
+""" + self.layer_js() + r"""
+  const runs=()=>{const scDisplay=scope;return !!(""" + clock.group(1) + r""")}, tick=()=>{const scDisplay=scope;""" + clock.group(2) + r"""};
+  scShadowLive.seen=now;
+  scope.sample={key:'A',meta,positionMs:29310,at:now,playing:false,pitch:0,stale:false}; scope.refreshSample();
+  assert.equal(scope.stale,false); assert.equal(runs(),false);           // at rest: no clock
+  now+=3500;                                                            // a song loads here: no answer was read meanwhile
+  scope.visible=false; scope.visible=true; scope.restartScroll();       // and the DJ is back at the decks
+  assert.equal(scope.stale,true);
+  now+=20; scShadowLive.seen=now;                                       // the next answer: nothing changed, no new sample
+  assert.equal(runs(),true,'nobody looks again');
+  tick(); assert.equal(scope.stale,false,'the lane goes on saying OFFLINE');
+  assert.equal(runs(),false);                                           // and the clock rests again
+  scope.sample=Object.assign({},scope.sample,{stale:true}); scope.refreshSample();
+  assert.equal(scope.stale,true); assert.equal(runs(),false);           // really gone: the service says so, and its next word brings a sample
+}
+""")
+
     def test_shadow_layer_moves_only_on_the_render_thread(self):
         layer = bp.SHADOW_LAYER
         # Hidden stock lanes must not follow the shadow state at all.
@@ -6159,7 +6191,8 @@ assert.strictEqual(scope.cueInfo,ci); assert.equal(asked,1);
         self.assertIn("model: scDisplay.loops", layer)
         # 7c29415: an empty shadow slot runs no 200 ms clock.
         self.assertIn("running: scDisplay.live && scDisplay.visible && scDisplay.sample !== null", layer)
-        self.assertIn("scDisplay.sample !== null && scDisplay.sample.playing && !scDisplay.sample.stale; onTriggered", layer)
+        # Nor does a deck at rest or a player that is gone (what runs when: test_a_resting_lane_does_not_go_on_saying_offline).
+        self.assertIn("scDisplay.sample !== null && !scDisplay.sample.stale && (scDisplay.sample.playing || scDisplay.stale); onTriggered", layer)
         self.assertIn('Binding { target: scDisplay.owner; property: "opacity"; value: 0; when: scDisplay.visible; restoreMode: Binding.RestoreBindingOrValue }', layer)
         self.assertIn("layer.enabled: live && !wave", layer)
         self.assertIn("onVisibleChanged: { restartScroll(); if (visible) refreshDetails() }", layer)
