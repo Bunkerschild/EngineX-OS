@@ -188,10 +188,20 @@ perf_gov_cool=
 if [ -z "$battery" ] && [ "$hot" -le 80000 ] && { [ "$perf_mode" = minimal ] || [ "$perf_mode" = ultra ]; }; then
     perf_gov_cool=1
 fi
-if [ "$perf_mode" = standard ] && [ "$turbo_cap" = none ]; then
+# The second-generation models keep the official full clock on mains in every mode: officially they never leave it, and a real SC LIVE 4
+# stayed at 65 C with four decks playing for 12 minutes (#298). The clock that follows the load was measured and chosen for the first
+# generation; the newer models got it only by the way, with the battery profile of 5.3.0.5-r2.
+cpu_full=$perf_gov_cool newer=
+_compat=$(tr '\000' ' ' 2>/dev/null < "${ENGINEX_DT_COMPAT_FILE:-$SYS/firmware/devicetree/base/compatible}") || _compat=
+for b in $_compat; do
+    case $b in inmusic,jp21 | inmusic,jp20 | inmusic,jc11s | inmusic,jp11s | inmusic,nh08s | inmusic,nh10 | inmusic,jp24 | inmusic,rmz2) newer=1 ;; esac
+done
+if [ -n "$newer" ] && [ -z "$battery" ] && [ "$hot" -le 80000 ]; then cpu_full=1; fi
+if [ "$perf_mode" = standard ] && [ "$turbo_cap" = none ] && [ -z "$newer" ]; then
     profile="$mode:$thermal"
 else
     profile="$mode:$thermal:$perf_mode:${perf_gov_cool:+perf}${perf_gov_cool:-dyn}:$turbo_cap"
+    [ -z "$newer" ] || profile="$profile:${cpu_full:+full}"
 fi
 if [ -n "$if_changed" ] && [ -n "$state_file" ] && [ "$prev_state" = "$profile" ]; then
     exit 0
@@ -199,8 +209,8 @@ fi
 # Audio first. In Standard/Club on mains CPUs stay dynamic with a 1.2 GHz (1.10 V) floor; on
 # battery use 816 MHz (1.00 V stock RK3288 OPP, still safely above the 408 MHz xrun zone) and
 # relax ondemand boost hold so light playback avoids unnecessary high-voltage bursts.
-# In Minimal/Ultra on mains when cool (<=80 C), restore stock performance governor for zero
-# ramp latency while keeping thermal fallback >80 C (#237/#298).
+# In Minimal/Ultra on mains when cool (<=80 C), and on the newer models in every mode, restore
+# stock performance governor for zero ramp latency while keeping thermal fallback >80 C (#237/#298).
 if [ -n "$battery" ]; then
     cpu_floor=816000
     cpu_up=80
@@ -218,7 +228,7 @@ for cpu in 0 1 2 3; do
     elif [ "$turbo_cap" = open ]; then
         write_knob "$dir/scaling_max_freq" "$cpu0_max" quiet
     fi
-    if [ -n "$perf_gov_cool" ]; then
+    if [ -n "$cpu_full" ]; then
         write_knob "$dir/scaling_governor" performance
     else
         write_knob "$dir/scaling_governor" ondemand
@@ -227,7 +237,7 @@ for cpu in 0 1 2 3; do
 done
 # Ramp up early on mains and hold the raised clock for 10 samples. stream-sync is niced
 # and must not raise the clock.
-if [ -z "$perf_gov_cool" ]; then
+if [ -z "$cpu_full" ]; then
     write_knob "$SYS/devices/system/cpu/cpufreq/ondemand/up_threshold" "$cpu_up" quiet
     write_knob "$SYS/devices/system/cpu/cpufreq/ondemand/sampling_down_factor" "$cpu_down" quiet
     write_knob "$SYS/devices/system/cpu/cpufreq/ondemand/ignore_nice_load" 1 quiet

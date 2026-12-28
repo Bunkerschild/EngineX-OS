@@ -2625,6 +2625,68 @@ ok 'enginex-suite-exec keys a symlinked archive on its target, falls back silent
 )
 ok 'Performance modes (Minimal/Ultra governors, Gen-1 Turbo <80 C cap + crash fallback, Ultra Bluetooth/SoundSwitch/TIDAL gating) verified'
 
+# The second-generation models run at the official full clock on mains, in every mode; the first generation keeps the clock that
+# follows the load. Fails before: the six 32-bit ones (SC LIVE 4 and 2, PRIME 4+, PRIME GO+, Mixstream Pro+ and Pro Go) came down to
+# 1.2 GHz in Standard and Club since 5.3.0.5-r2; the kernel of the two 64-bit ones has no such governor and stayed where it was.
+(
+    fc=$TMP/full-clock
+    cpu=$fc/sys/devices/system/cpu/cpu3/cpufreq
+    od=$fc/sys/devices/system/cpu/cpufreq/ondemand
+    unit() { # <board> <mode> <millidegrees> [battery status]: a fresh unit as its kernel starts it, then the script once
+        rm -rf "$fc"; mkdir -p "$fc/ui" "$od" "$fc/sys/class/thermal/thermal_zone0" "$fc/sys/class/power_supply/ac" "$fc/proc"
+        local c
+        for c in 0 1 2 3; do
+            mkdir -p "$fc/sys/devices/system/cpu/cpu$c/cpufreq"
+            printf 'performance\n' > "$fc/sys/devices/system/cpu/cpu$c/cpufreq/scaling_governor"
+            printf '126000\n' > "$fc/sys/devices/system/cpu/cpu$c/cpufreq/scaling_min_freq"
+            printf '1608000\n' | tee "$fc/sys/devices/system/cpu/cpu$c/cpufreq/scaling_max_freq" > "$fc/sys/devices/system/cpu/cpu$c/cpufreq/cpuinfo_max_freq"
+        done
+        printf '95\n' > "$od/up_threshold"
+        printf 'inmusic,%s\0inmusic,az05\0rockchip,rk3288\0' "$1" > "$fc/compat"
+        printf 'performance_mode=%s\n' "$2" > "$fc/ui/settings.conf"
+        printf 'Mains\n' > "$fc/sys/class/power_supply/ac/type"
+        printf '%s\n' "$([ -n "${4:-}" ] && echo 0 || echo 1)" > "$fc/sys/class/power_supply/ac/online"
+        if [ -n "${4:-}" ]; then
+            mkdir -p "$fc/sys/class/power_supply/bat"
+            printf 'Battery\n' > "$fc/sys/class/power_supply/bat/type"
+            printf '%s\n' "$4" > "$fc/sys/class/power_supply/bat/status"
+        fi
+        at "$3"
+    }
+    at() { # <millidegrees>
+        printf '%s\n' "$1" > "$fc/sys/class/thermal/thermal_zone0/temp"
+        ENGINEX_UI_DIR=$fc/ui ENGINEX_SYS_ROOT=$fc/sys ENGINEX_PROC_ROOT=$fc/proc ENGINEX_DT_COMPAT_FILE=$fc/compat \
+            ENGINEX_POWER_STATE_FILE=$fc/state sh "$PERF" --if-changed > /dev/null 2>&1
+    }
+    says() { printf '%s %s %s' "$(cat "$cpu/scaling_governor")" "$(cat "$cpu/scaling_min_freq")" "$(cat "$od/up_threshold")"; }
+    for board in jp21 jp20 jc11s jp11s nh08s nh10 jp24 rmz2; do
+        for mode in standard club minimal ultra; do
+            unit "$board" "$mode" 65000
+            [[ $(says) == 'performance 126000 95' ]] || fail "$board in $mode must keep the official clock: $(says)"
+        done
+        unit "$board" standard 81000
+        [[ $(says) == 'ondemand 1200000 50' ]] || fail "$board above 80 C must follow the load: $(says)"
+        at 74000
+        [[ $(cat "$cpu/scaling_governor") == performance ]] || fail "$board must be back at the official clock when it is cool: $(says)"
+    done
+    for board in jp11s nh10; do # the two with a battery
+        unit "$board" standard 60000 Discharging
+        [[ $(says) == 'ondemand 816000 80' ]] || fail "$board on its battery must save it: $(says)"
+        printf 'Charging\n' > "$fc/sys/class/power_supply/bat/status"; printf '1\n' > "$fc/sys/class/power_supply/ac/online"
+        at 60000
+        [[ $(cat "$cpu/scaling_governor") == performance ]] || fail "$board back on mains must have the official clock: $(says)"
+    done
+    for board in jp07 jp08 jp11 jp13 jp14 jc11 jc16 nh08; do
+        for mode in standard club; do
+            unit "$board" "$mode" 65000
+            [[ $(says) == 'ondemand 1200000 50' ]] || fail "$board in $mode keeps the clock that follows the load: $(says)"
+        done
+        unit "$board" ultra 65000
+        [[ $(cat "$cpu/scaling_governor") == performance ]] || fail "$board in ultra: $(says)"
+    done
+)
+ok 'the second-generation models run at the official full clock on mains in every mode; the first generation, a battery and heat are as before'
+
 python3 -m unittest discover -s "$ROOT/sim/qengine" -p test_smoke.py >/dev/null
 [[ ! -s $HOST_COMMAND_LOG ]] || fail "unexpected host command: $(cat "$HOST_COMMAND_LOG")"
 ok 'host systemctl, pkill, killall, reboot and ip were never called'
