@@ -963,6 +963,9 @@ func libraryHasPlaylists(ctx context.Context, db *sql.DB) (bool, error) {
 	return has, err
 }
 
+// readLibraryAhead reads a library once from its start to its end; a test counts it.
+var readLibraryAhead = rbstate.ReadAhead
+
 // beforeIntegrityCheck, when a test sets it, runs before the check of the whole library. Nil in production.
 var beforeIntegrityCheck func(ctx context.Context)
 
@@ -1592,7 +1595,7 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 		}
 		passBegan, passAll := time.Now(), timeLeft(ctx)
 		ahead := false // the library was read from its start to its end
-		readAhead := func(c context.Context) { ahead = ahead || rbstate.ReadAhead(c, path) }
+		readAhead := func(c context.Context) { ahead = ahead || readLibraryAhead(c, path) }
 		// integrityCheck reads the whole library, once a mount, and restores a damaged one. When only
 		// cctx, a part of the mount's time, ends first it says so by leaving preChecked false.
 		integrityCheck := func(cctx context.Context) (mountCheck, error) {
@@ -2034,10 +2037,13 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 			mem = readChecked(mount, dbUUID)
 			// Every step from here on reads the library, table by table: a request to the drive for every page. Read once from its
 			// start to its end it is in memory for all of them. Of a library that takes longer than half of the time there is, the rest
-			// is read by the check of the whole library, if there is time for one.
-			half, cancel := halfOfTheTime(ctx)
-			readAhead(half)
-			cancel()
+			// is read by the check of the whole library, if there is time for one. With a short budget there is time for the paths
+			// alone: half of it went into reading what nobody looked at.
+			if !shortBudget {
+				half, cancel := halfOfTheTime(ctx)
+				readAhead(half)
+				cancel()
+			}
 		}
 		passRes, err := runMountTrackPass(ctx, db, mount, &r, mountTrackPassOptions{
 			runNFD:     true,

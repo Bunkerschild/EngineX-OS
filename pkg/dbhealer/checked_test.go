@@ -573,3 +573,31 @@ func TestACoverInTheLibraryIsReadOnce(t *testing.T) {
 		t.Fatalf("a new large cover: %d resized", r.Artwork)
 	}
 }
+
+// An insertion with very little time left has it for the paths alone: half of it went into reading the library ahead, and a large
+// one got through its paths half as fast, or not at all.
+func TestAShortInsertionReadsNothingAheadOfThePaths(t *testing.T) {
+	mount, _ := checkedLibrary(t, 40)
+	reads := 0
+	was := readLibraryAhead
+	readLibraryAhead = func(ctx context.Context, path string) bool {
+		reads++
+		return was(ctx, path)
+	}
+	t.Cleanup(func() { readLibraryAhead = was })
+
+	insert(t, mount) // with all the time there is
+	if reads == 0 {
+		t.Fatal("the library was not read ahead at all, so this test proves nothing")
+	}
+	reads = 0
+	before := -1
+	reached := takeShortMountPath(t, func() { before = reads })
+	insert(t, mount)
+	if *reached == 0 {
+		t.Fatal("the mount did not take the short-budget order, so this test proves nothing")
+	}
+	if before != 0 {
+		t.Fatalf("read ahead %d times before the paths had their turn", before)
+	}
+}
