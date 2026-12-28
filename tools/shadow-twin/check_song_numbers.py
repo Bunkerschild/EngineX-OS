@@ -211,6 +211,15 @@ class Numbers(buttons.Banks):
         shared = len(rows) - len({r[2] for r in rows})
         self.say(not wrong and len(rows) == SONGS, f"library {number}: the exact number of all {len(rows)} rows ({shared} share a number on the screen; {ms} ms)", wrong[:4])
         self.say(self.selection() == before, f"library {number}: asking left the selection and the current row", [before, self.selection()])
+        # Several rows selected (Engine's own list allows it): all of them are selected again afterwards.
+        got = self.q("""const c = cc(), s = c.collectionSelectionModel, m = cm(), was = [];
+ const rows = () => { const out = []; for (let i = 0; i < s.selectedIndexes.length; i++) out.push(s.selectedIndexes[i].row); return out.sort((a, b) => a - b) };
+ for (let i = 0; i < s.selectedIndexes.length; i++) was.push(s.selectedIndexes[i]);
+ s.clearSelection(); for (const i of [2, 5, 9]) s.select(m.index(i, 0), 2 | 32);
+ const set = rows(); root.scExactId(c, 7, m.data(m.index(7, 0), 273)); const after = rows();
+ s.clearSelection(); for (const w of was) s.select(w, 2 | 32);
+ return JSON.stringify([set, after])""")
+        self.say(got[0] == [2, 5, 9] and got[1] == got[0], f"library {number}: three selected rows are selected again after asking for a fourth", got)
 
     def case_ticks(self, wanted: int) -> None:
         number = self.raise_to(wanted)
