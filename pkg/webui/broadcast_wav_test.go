@@ -174,7 +174,7 @@ func TestSavedShoutcastConfigWithoutAnEncoderIsNotPushed(t *testing.T) {
 // The console card offers the two modes: Icecast with the fixed WAV format, and Shoutcast with
 // AAC at 128, 192 (default) or 320 kbps. MP3 and Ogg stay gone. Only the Save button sets the
 // protocol and bitrate: Start and Stop leave them alone. The card title ("Shoutcast / Icecast")
-// is true again, and status and errors of the Shoutcast mode are in all four languages.
+// is true again, and status and errors of the Shoutcast mode are in all five languages.
 // (Until 5.3.0.6 the card was WAV only: TestConsoleBroadcastCardIsWAVOnly.)
 func TestConsoleBroadcastCardOffersIcecastWAVAndShoutcastAAC(t *testing.T) {
 	b, err := assets.ReadFile("index.html")

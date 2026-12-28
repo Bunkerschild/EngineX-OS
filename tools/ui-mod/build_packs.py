@@ -14867,14 +14867,15 @@ POWER_ENTRY = """
 LANGUAGE_ENTRY = """
 		EntryBase.ListEntry {
 			text: "Language"
-			readonly property var ids: """ + json.dumps(LANGUAGES) + """
-			values: """ + json.dumps(list(LANGUAGE_NAMES.values()), ensure_ascii=False) + """
+			readonly property var ids: @LANG_IDS@
+			values: @LANG_NAMES@
 			currentValue: values[Math.max(0, ids.indexOf(root.scLang))]
 			onSelected: function(index) {
 				if (ids[index] !== root.scLang) root.scCall("lang=" + ids[index])
 			}
 		},
-"""
+""".replace("@LANG_IDS@", json.dumps(LANGUAGES)).replace(
+    "@LANG_NAMES@", json.dumps(list(LANGUAGE_NAMES.values()), ensure_ascii=False))
 
 PERFORMANCE_MODE_ENTRY = """
 		EntryBase.ListEntry {

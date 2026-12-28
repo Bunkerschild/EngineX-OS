@@ -53,7 +53,7 @@ Date	日期	日期	Fecha	Datum
 Day Mode	日间模式	日間模式	Modo día	Tagmodus
 Decks	碟机	碟機	Decks	Decks
 Decrease BPM	降低 BPM	降低 BPM	Disminuir BPM	BPM senken
-Default Beat Jump Size	默认节拍跳跃长度	預設節拍跳躍長度	Tamaño de beat jump inicial	Beat Jump ab Werk
+Default Beat Jump Size	默认节拍跳跃长度	預設節拍跳躍長度	Tamaño de beat jump inicial	Standard-Beat-Jump-Länge
 Default Loop Size	默认 Loop 长度	預設 Loop 長度	Tamaño de loop inicial	Standard-Looplänge
 Default Scratch Mode	默认搓碟模式	預設刷碟模式	Modo scratch predeterminado	Standard-Scratchmodus
 Default Speed Range	默认变速范围	預設變速範圍	Rango de velocidad predeterminado	Standard-Tempobereich
@@ -790,7 +790,7 @@ No Update Available	没有可用更新	沒有可用更新	No hay actualizaciones
 No source drive available	没有可用的来源盘	沒有可用的來源磁碟	No hay unidad de origen	Kein Quelllaufwerk verfügbar
 Beatgrid, cue, loop and waveform data will not be saved. Played state will not be shown. To enable these features, connect a compatible drive.	节拍网格、Cue、Loop 和波形数据不会被保存，也不会显示已播放状态。要启用这些功能，请连接兼容的存储设备。	節拍網格、Cue、Loop 和波形資料不會被儲存，也不會顯示已播放狀態。要啟用這些功能，請連接相容的儲存裝置。	Los datos de beatgrid, cue, loop y forma de onda no se guardarán y no se mostrará el estado de reproducido. Para activar estas funciones, conecta una unidad compatible.	Beatgrid, Cues, Loops und Wellenformen werden nicht gespeichert. Der Spielstatus wird nicht angezeigt. Schließe dafür ein kompatibles Laufwerk an.
 Note: Existing streaming/cloud logins will be removed and tracks loaded to deck will be ejected.	注意：现有的流媒体/云端登录将被移除，已加载到碟机的曲目将被退出。	注意：現有的串流/雲端登入將被移除，已載入碟機的曲目將被退出。	Nota: se eliminarán los inicios de sesión de streaming/nube y se expulsarán las pistas cargadas en los decks.	Hinweis: Streaming- und Cloud-Anmeldungen werden entfernt und geladene Tracks ausgeworfen.
-OK	确定	確定	Aceptar	OK
+OK	确定	確定	Aceptar	Bestätigen
 Offline Device Limit Reached	已达到离线设备上限	已達離線裝置上限	Límite offline alcanzado	Limit für Offline-Geräte erreicht
 Offline Library Management	离线曲库管理	離線曲庫管理	Gestión de la biblioteca sin conexión	Offline-Bibliothek verwalten
 Offline Track Total	离线曲目总数	離線曲目總數	Total de pistas sin conexión	Offline-Tracks gesamt
@@ -808,7 +808,7 @@ Please ensure your internal drive has been formatted to exFAT	请确认内置硬
 Please reboot to activate.	请重启以启用。	請重新啟動以啟用。	Reinicia para activarlo.	Zum Aktivieren neu starten.
 Please shutdown device	请关闭设备	請關閉裝置	Apaga el dispositivo	Bitte Gerät ausschalten
 Recording error	录音出错	錄音錯誤	Error de grabación	Aufnahmefehler
-Release	发行	發行	Edición	Loslassen
+Release	发行	發行	Edición	VÖ-Datum
 Remove All Tracks	移除全部曲目	移除全部曲目	Quitar todas las pistas	Alle Tracks entfernen
 Remove Offline Tracks	移除离线曲目	移除離線曲目	Quitar pistas sin conexión	Offline-Tracks entfernen
 Retry	重试	重試	Reintentar	Erneut versuchen

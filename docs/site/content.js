@@ -1324,9 +1324,9 @@
       nav: L("操控与语言", "操控與語言", "Controls"),
       blocks: [
         { k: "p", x: L(
-          "保持原厂操作手感，把常用切换放进下拉控制中心，并支持简体中文、繁體中文、English 与 Español 实时切换。",
-          "維持原廠操作手感，把常用切換放進下拉控制中心，並支援繁體中文、简体中文、English 與 Español 即時切換。",
-          "Everything feels like stock Engine OS, with quick toggles in Control Center and live switching between English, Simplified Chinese, Traditional Chinese, and Spanish."
+          "保持原厂操作手感，把常用切换放进下拉控制中心，并支持简体中文、繁體中文、English、Español 与 Deutsch 实时切换。",
+          "維持原廠操作手感，把常用切換放進下拉控制中心，並支援繁體中文、简体中文、English、Español 與 Deutsch 即時切換。",
+          "Everything feels like stock Engine OS, with quick toggles in Control Center and live switching between English, Simplified Chinese, Traditional Chinese, Spanish and German."
         ) },
         { k: "shots", items: [
           { name: "08-control-center.png", cap: L("下拉控制中心：连续播放旁的自动混音、波形样式与智能同步", "下拉控制中心：連續播放旁的自動混音、波形樣式與智慧同步", "Control Center: Auto Mix beside Continue, Waveform Style, Smart Sync") },
