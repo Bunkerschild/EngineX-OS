@@ -399,6 +399,22 @@ func healPerformance(ctx context.Context, tx *sql.Tx, r *Report) error {
 				}
 			}
 			clean := key != 0
+			if !r.history {
+				// First of all what cannot be unpacked, so that everything below sees the song as it was.
+				n, waveform, err := restoreUnreadable(ctx, tx, p.id, map[string]*[]byte{"trackData": &p.track, "beatData": &p.beat,
+					"quickCues": &p.cues, "overviewWaveFormData": &p.overview})
+				if err != nil {
+					return err
+				}
+				r.ValuesRestored += n
+				if waveform {
+					r.Waveforms++
+					r.restoredWaveforms++
+				}
+				if n > 0 || !readable(p.cues) { // what no copy had is looked at again: nothing else would mark it
+					clean = false
+				}
+			}
 			if !r.history && p.analyzed {
 				back, err := giveBackOwnAnalysis(ctx, tx, p.id, p.track, p.beat, p.cues, p.loops, free)
 				if err != nil {

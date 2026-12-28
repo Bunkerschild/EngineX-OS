@@ -47,6 +47,10 @@ type Report struct {
 	CoversKnown              int       `json:"covers_known,omitempty"` // the same for the cover files
 	SongsLeft                bool      `json:"songs_left,omitempty"`   // the rest of them is looked at at the next mount
 	CoversLeft               bool      `json:"covers_left,omitempty"`
+	ValuesRestored           int       `json:"values_restored,omitempty"` // unreadable values taken from the verified copy (rowcopy.go)
+	restoredWaveforms        int       // of them, the ones counted in Waveforms as well
+	PerformanceOrphans       int       `json:"performance_orphans,omitempty"`
+	IndexesRebuilt           []string  `json:"indexes_rebuilt,omitempty"` // indexes.go
 	Artwork                  int       `json:"artwork_resized"`
 	ArtworkReconciled        int       `json:"artwork_reconciled,omitempty"`
 	OrphanArtwork            int       `json:"orphan_artwork_references"`
@@ -1070,8 +1074,11 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 	dbDir := filepath.Dir(path)
 	var restored bool
 	var restoreWarnings []string
+	indexes := &verifiedIndexes{mount: mount}
 	attachRestoreMeta := func(rep *Report) {
 		rep.RestoredFromBackup = restored
+		rep.IndexesRebuilt, rep.PerformanceOrphans = indexes.rebuilt, indexes.performanceRows
+		rep.PlaylistEntityOrphans += indexes.entries
 		if len(restoreWarnings) > 0 {
 			rep.Warnings = append(append([]string(nil), restoreWarnings...), rep.Warnings...)
 		}
@@ -1247,6 +1254,10 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 	var lastManifest dbSnapshotManifest
 	var extractEmbedded func(context.Context, string) ([]byte, error)
 	var artCache *artworkDirCache
+	// Where values that cannot be read any more are taken from (rowcopy.go).
+	copies := &rowCopy{mount: mount}
+	defer copies.close()
+	ctx = withRowCopy(ctx, copies)
 	// What the last mounts found in order (checked.go), for the mounts alone: a full heal looks at everything. It is kept however
 	// this one ends.
 	var mem *checked
@@ -1599,12 +1610,24 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 		// integrityCheck reads the whole library, once a mount, and restores a damaged one. When only
 		// cctx, a part of the mount's time, ends first it says so by leaving preChecked false.
 		integrityCheck := func(cctx context.Context) (mountCheck, error) {
+			if preChecked {
+				return mountCheckDone, nil // checked just before (indexes.go)
+			}
 			var chk string
 			readAhead(cctx)
 			if beforeIntegrityCheck != nil {
 				beforeIntegrityCheck(cctx)
 			}
-			chkErr := db.QueryRowContext(cctx, "PRAGMA quick_check").Scan(&chk)
+			var chkErr error
+			if indexes.due {
+				before := len(indexes.rebuilt)
+				chk, chkErr = indexes.check(cctx, db)
+				if made := indexes.rebuilt[before:]; len(made) > 0 {
+					restoreWarnings = append(restoreWarnings, fmt.Sprintf("made %d indexes anew that did not agree with their tables: %s", len(made), strings.Join(made, ", ")))
+				}
+			} else {
+				chkErr = db.QueryRowContext(cctx, "PRAGMA quick_check").Scan(&chk)
+			}
 			if chkErr != nil && errors.Is(cctx.Err(), context.DeadlineExceeded) {
 				passed(passAll, 0, true)
 			}
@@ -1848,6 +1871,19 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 				return mountCheckStop, qerr
 			}
 			return mountCheckDone, nil
+		}
+		// A drive that was not ejected is compared here, before anything writes into its library: a change to a row that an index has
+		// lost ends in "malformed", which puts the whole verified copy in the library's place (indexes.go).
+		indexes.arrive()
+		if indexes.due && !shortBudget && leftOut == "" && !restored {
+			cctx, cancel := allBut(ctx, editsReserve)
+			out, cerr := integrityCheck(cctx)
+			cancel()
+			if out == mountCheckRetry {
+				continue
+			} else if out == mountCheckStop {
+				return r, cerr
+			}
 		}
 		if !shortBudget {
 			out, cerr := changedLibraryCheck()
@@ -2253,6 +2289,9 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 				return recoverMarkerFailed(r, mount, rmErr)
 			}
 		}
+		if r.ValuesRestored > 0 {
+			r.Warnings = append(r.Warnings, fmt.Sprintf("took %d values that could not be read any more from the verified copy of the library", r.ValuesRestored))
+		}
 		status, note := r.howFar(r.SongsKnown, r.SongsLeft)
 		st.end(status, libraryChanges(r), note, libraryDetail, r.Playlists, r.PlaylistEntities, r.Waveforms, r.Loops, r.OwnAnalyses, r.Artwork, r.ReanalysisPending)
 		artCache = newArtworkDirCache()
@@ -2347,7 +2386,8 @@ func (r Report) howFar(known int, left bool) (status, note string) {
 
 // libraryChanges is the number of rows the base heal of a library changed.
 func libraryChanges(r Report) int {
-	return r.Playlists + r.PlaylistEntities + r.Waveforms + r.Loops + r.OwnAnalyses + r.Stars + r.HistoryAnalysed + r.Artwork
+	return r.Playlists + r.PlaylistEntities + r.Waveforms + r.Loops + r.OwnAnalyses + r.Stars + r.HistoryAnalysed + r.Artwork +
+		r.ValuesRestored - r.restoredWaveforms + r.PerformanceOrphans + len(r.IndexesRebuilt)
 }
 
 // historyAnalysis is healHistoryAnalysis as a part of the history's step. What it cannot do now waits for the next mount. It never fails that step: an
