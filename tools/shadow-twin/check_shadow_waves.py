@@ -297,8 +297,8 @@ def rows_case(names: list[str], args, keep: Path) -> list[str]:
     bad: list[str] = []
     seen = {side: {x["n"] for x in waves(side)} for side in "AB"}
     lines = 0
-    for i, (name, f) in enumerate(files.items()):
-        label = f"row {name}"
+    for i, (name, f) in enumerate(list(files.items()) * (2 if args.twice else 1)):
+        label = f"row {name}" + (", again" if i >= len(files) else "")
         try:
             for side in "AB":
                 ev(side, "if (PlanckGUI.views.sourceScreenView.visible) PlanckGUI.views.sourceScreenView.close(); 'shut'")
@@ -519,6 +519,7 @@ def main() -> int:
     ap.add_argument("--old-suite", default="", help="that release's enginex-suite")
     ap.add_argument("--slow-both", action="store_true", help="--rows: the receiving unit's own calculation takes a unit's time too")
     ap.add_argument("--first", action="store_true", help="--rows: also measure when the receiving unit's lane first shows a waveform")
+    ap.add_argument("--twice", action="store_true", help="--rows: load every song a second time: Engine has written its own count of samples into the row by then")
     ap.add_argument("--seconds", type=int, default=240, help="--rows: how long the songs are")
     ap.add_argument("--slow", type=int, default=125, help="--rows: milliseconds A's Engine takes for 1,000 blocks of its waveform")
     ap.add_argument("--style", default="", help="Waveform Style of both units (bands, rgb or Engine's index), or A's and B's as 0,1")
