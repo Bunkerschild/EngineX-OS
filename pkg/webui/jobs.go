@@ -1026,7 +1026,7 @@ func (j *Jobs) fetchAt(wait context.Context, session string, t providers.Track, 
 	case <-ownerFlight.done:
 		return ownerFlight.path, ownerFlight.err
 	case <-wait.Done():
-		if open != nil {
+		if open != nil || told.played != nil {
 			j.mu.Lock()
 			drop := !ownerFlight.shared && j.fetches[key] == ownerFlight
 			if drop {
@@ -1851,28 +1851,24 @@ var errNotASong = errors.New("nas: the server's answer is not a song")
 
 func (j *Jobs) finishDownloadedTrack(p string) (*deemixclient.Download, error) {
 	ext := strings.ToLower(filepath.Ext(p))
-	if ext == ".m4a" || ext == ".aac" {
+	q, ierr := deemixclient.Inspect(p)
+	if ierr != nil && providers.NotASong(p, ext) {
+		_ = os.Remove(p)
+		return nil, errNotASong
+	}
+	if (ext == ".m4a" || ext == ".aac") && ierr == nil {
 		mp4Path := strings.TrimSuffix(p, filepath.Ext(p)) + ".mp4"
 		if os.Rename(p, mp4Path) == nil {
-			p = mp4Path
-			ext = ".mp4"
+			p, ext = mp4Path, ".mp4"
 		}
 	}
-	q, ierr := deemixclient.Inspect(p)
 	if ierr != nil {
-		if providers.NotASong(p, ext) {
-			_ = os.Remove(p) // the next LOAD asks the server again
-			return nil, errNotASong
-		}
 		fmtName := strings.TrimPrefix(ext, ".")
 		if fmtName == "" {
 			fmtName = "mp3"
 		}
-		q = deemixclient.Quality{
-			Label:    "[" + strings.ToUpper(fmtName) + "]",
-			Format:   fmtName,
-			Lossless: fmtName == "flac" || fmtName == "wav" || fmtName == "aif" || fmtName == "aiff",
-		}
+		q = deemixclient.Quality{Label: "[" + strings.ToUpper(fmtName) + "]", Format: fmtName,
+			Lossless: fmtName == "flac" || fmtName == "wav" || fmtName == "aif" || fmtName == "aiff"}
 	}
 	j.p.Deemix.Trim(p)
 	return &deemixclient.Download{Path: p, Quality: q}, nil
