@@ -16,7 +16,7 @@ All routes are on the web console port (`:8080`, or `:8443` over HTTPS when opti
 Authorization: Bearer XXXX-XXXX
 ```
 
-Requests that a tunnel edge relayed (headers `Cf-Connecting-Ip`, `Cf-Ray`, `Cdn-Loop` or `Tailscale-User-Login`, the Cloudflare tunnel and Tailscale Serve) are refused with `403 remote load is not available through the tunnel`. Use the LAN address. The switch cannot be changed through a tunnel either: the Quick Tunnel and the Tailscale console forward reach a console listener of their own (`127.0.0.1:8081`) that has no `/v1/*` routes, and `/v1/*` on `:8080` refuses relayed requests.
+Requests that a tunnel edge relayed (headers `Cf-Connecting-Ip`, `Cf-Ray`, `Cdn-Loop` or `Tailscale-User-Login`, the Cloudflare tunnel and Tailscale Serve) are refused with `403 remote load is not available through the tunnel`. Use the LAN address. The switch cannot be changed through a tunnel either: the Quick Tunnel and the Tailscale console forward reach a console listener of their own (`127.0.0.1:18088`) that has no `/v1/*` routes, and `/v1/*` on `:8080` refuses relayed requests.
 
 Tailscale: with the Tailscale VPN on, tailnet peers reach the web console through that forward and are treated like LAN clients: `/api/remote-load` works with the access code, and the switch and the deck's poll route are out of their reach.
 

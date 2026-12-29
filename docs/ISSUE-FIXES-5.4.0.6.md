@@ -154,6 +154,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **Work after a LOAD (#606, final round)** | `pkg/webui/track_gain_backfill.go`, `pkg/webui/track_gain.go`, `pkg/webui/stream_overview.go` | 1531 | 4b3b4a9b6 | counted in PRIME 4's software: 11 openings of a library before, 7 after |
 | **Library search and capitals (#606 No. 46, official)** | `tools/ui-mod/unicode_like.h`, `tools/ui-mod/engine_ui_hook.c` | 1532 | 7aa5ad2ed | SC5000's and PRIME 4 G2's software: 22 songs each for `Кино`, `кино` and `КИНО`, all 26 letters give the same lists as before; 25,000 songs at a quarter of a core: 0.9 to 1.5 times the time |
 | **Room in a first-generation image** | `tools/az01-packer/build-release.sh`, `tools/ui-mod/icons/splash/1280x800/*.jpg`, `tools/ui-mod/icons/splash/800x1280/*.jpg` | 1533 | 5fe2970d1, 634f6dda3 | the pictures decoded with two programs: every pixel the same before and after |
+| **The Mod Splash Manager could not be switched on: its port was taken by our own listener** | `pkg/webui/forward.go` | 1534 | the merge of this row | its page on a real unit |
 
 ## 1b. Deferred to the next update
 
