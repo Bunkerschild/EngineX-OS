@@ -1023,6 +1023,26 @@ u.load(2, s, false); u.run(5000); u.deck[2].pos = 30130; u.run(5000); on(u); ass
         for deck in "1234":
             self.assertIn('Connections { target: root.scTr("/Engine/Deck%s/Track/SongAnalyzed"); ignoreUnknownSignals: true; function onStateChanged() { scAmPlaceTimer.restart() } }' % deck, page)
 
+    def test_a_song_listened_to_in_the_headphones_for_over_a_minute_is_still_the_next_one(self):
+        # It counted as played after a minute, fader down or not, and the next song of the list was loaded over it.
+        self.sim(self.LIST + """
+const long = [song(1, 120, 170000), ...list.slice(1)], mine = () => song(50, 120, 200000, {cue: 2000})
+const set = (shut, ms, opts) => { const u = make(Object.assign({decks: 2, list: long, others: [mine()]}, opts)); u.begin(1, 0); u.run(1000); shut(u)
+  u.deck[2].song = mine(); u.run(3000); u.deck[2].plays = true; u.run(ms); u.deck[2].plays = false; u.run(1000); return u }
+const down = u => u.touchMixer(2, "Volume/Level", 0), across = u => { u.mixer["2Crossfader/SendRight"] = true; u.touchMixer(0, "x", 0.02) }
+for (const [shut, open] of [[down, u => u.touchMixer(2, "Volume/Level", 1)], [across, u => u.touchMixer(0, "x", 0.5)]]) {
+  const u = set(shut, 65000); open(u); u.until(x => x.root.scAm.phase === "mix"); assert.equal(u.deck[2].song.id, 50); assert.equal(u.said("press Track/NextTrack").length, 0)
+}
+// heard in the room for over a minute and then faded out, still playing: played
+let u = set(u => {}, 1); u.deck[2].plays = true; u.run(70000); down(u); u.run(30000); u.deck[2].plays = false; u.run(1000)
+assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
+// to its very end in the headphones: over, whoever heard it
+u = set(down, 1); u.cont = false; u.deck[2].pos = 190000; u.deck[2].plays = true; u.run(12000); assert.equal(u.deck[2].plays, false)
+assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
+// a player does not know the mixer's faders: a minute is played, as before
+u = set(down, 65000, {player: true}); assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
+""")
+
     def test_the_three_choices_and_the_official_switch(self):
         self.sim("""
 const u = make({list: []}), r = u.root, calls = () => u.log.splice(0).map(l => l[1])

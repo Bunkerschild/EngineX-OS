@@ -53,16 +53,17 @@
 	// How long each deck has played the song it holds, also while Auto Mix is off. Chosen in the middle of a set it finds the song that was mixed out before
 	// still on the other deck; on a unit with two decks it had no free deck then until that song was taken off by hand (#590). Counted at PLAY, at a stop and
 	// at a load, nothing runs for it. A minute, and not scAmPlayedMs: who listens to the next song in the headphones has not played it. Or to its end.
+	// What the looks of a running Auto Mix have seen with the fader down does not count at all (shut).
 	property var scAmBefore: ({})
 	function scAmBeforeTold(d, now) {
-		const look = scAmLook(d), b = scAmBefore[d] || (scAmBefore[d] = {song: "", ms: 0, heard: 0, since: 0, open: false}), open = scAmOpen(d)
+		const look = scAmLook(d), b = scAmBefore[d] || (scAmBefore[d] = {song: "", ms: 0, heard: 0, shut: 0, since: 0, open: false}), open = scAmOpen(d)
 		if (b.since) { b.ms += Math.max(0, now - b.since); if (b.open || open) b.heard += Math.max(0, now - b.since) } // heard: the room could, not the headphones alone
 		if (b.song !== look.song) {
-			b.song = look.song; b.ms = 0; b.heard = 0; b.place = -1
+			b.song = look.song; b.ms = 0; b.heard = 0; b.shut = 0; b.place = -1
 			if (typeof scAmPlaceTimer !== "undefined") scAmPlaceTimer.restart()
 		}
 		// A stop at its end. A song that has just been loaded stands where the last one ended for a moment, and it has not been played.
-		else if (b.since && !look.plays && look.len > 0 && look.len - look.pos < 1000) b.ms = 60000
+		else if (b.since && !look.plays && look.len > 0 && look.len - look.pos < 1000) { b.ms = 60000; b.shut = 0 }
 		b.since = look.plays ? now : 0; b.open = open
 	}
 	// Where a LOAD has left a song is said nowhere: CuePosition is 0 also for a song with a saved Cue, and one without a Cue comes to stand on its
@@ -87,7 +88,7 @@
 	}
 	function scAmWasPlayed(d, song) {
 		const b = scAmBefore[d]
-		return !!song && (scAm.played[d] === song || (!!b && b.song === song && b.ms >= 60000))
+		return !!song && (scAm.played[d] === song || (!!b && b.song === song && b.ms - b.shut >= 60000))
 	}
 	Connections { target: root.scTr("/Engine/Deck1/PlayState"); ignoreUnknownSignals: true; function onStateChanged() { root.scAmBeforeTold(1, Date.now()) } }
 	Connections { target: root.scTr("/Engine/Deck2/PlayState"); ignoreUnknownSignals: true; function onStateChanged() { root.scAmBeforeTold(2, Date.now()) } }
@@ -291,7 +292,11 @@
 				}
 				else touched = true
 			}
-			else if (look.plays) { if (scAmOpen(d)) h.ms += Math.min(1000, now - h.at) }
+			else if (look.plays) {
+				const b = scAmBefore[d], ms = Math.min(1000, now - h.at)
+				if (scAmOpen(d)) h.ms += ms
+				else if (b && b.song === look.song) b.shut += ms
+			}
 			// A song that has never been on this unit: when its analysis ends, Engine puts it on its first beat, 50 ms later. No hand.
 			else if (h.pos < 5 && look.analysed && (!h.analysed || h.fresh > 0)) {}
 			else if (h.seekLooks > 0) {} // we have put it there, or its load has
