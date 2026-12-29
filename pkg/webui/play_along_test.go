@@ -862,6 +862,30 @@ func TestAlongBeforeEngineGivesUp(t *testing.T) {
 	}
 }
 
+func TestAlongOtherFileErrorPrecedesEOF(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "old.mp3")
+	newPath := filepath.Join(dir, "new.mp3")
+	old := bytes.Repeat([]byte("a"), 100_000)
+	if err := os.WriteFile(oldPath, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newPath, bytes.Repeat([]byte("b"), 100_000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newAlongSource()
+	a.comes(oldPath, 300_000)
+	r := a.reader(t.Context())
+	buf := make([]byte, 100_000)
+	if n, err := r.Read(buf); n != len(buf) || err != nil {
+		t.Fatalf("first read %d %v", n, err)
+	}
+	a.comes(newPath, 100_000)
+	if _, err := r.Read(make([]byte, 1)); !errors.Is(err, errAlongOther) {
+		t.Fatalf("retry result=%v, want errAlongOther", err)
+	}
+}
+
 // A DJ changes their mind twice: the song was let go of, and is loaded again while its download still runs. The deck does not wait for the
 // last byte, and nothing is downloaded a second time.
 func TestAlongASongThatIsWantedAgain(t *testing.T) {
