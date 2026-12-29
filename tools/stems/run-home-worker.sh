@@ -277,7 +277,7 @@ prepare_high() {
   fi
 }
 prepared=
-if [ "$backend" != hpss ] && [ "$backend" != engine ]; then
+if [ -z "$drive_list$drive_join" ] && [ "$backend" != hpss ] && [ "$backend" != engine ]; then
   if [ "$is_apple_silicon" = 1 ] && [ "$engine" != torch ] && prepare_mlx; then
     # Leave auto as auto: a later MLX init failure may use installed Torch.
     prepared=mlx

@@ -118,10 +118,11 @@ class StartStems(unittest.TestCase):
             with self.subTest(shell):
                 rc, out, calls = self.go('1\n', f'{self.space}\n', '2\n', '2\n', 'y\n', '12, x\n', '12, 15\n', '3\n', 'y\n', shell=shell)
                 self.assertEqual(rc, 0, out)
-                self.assertEqual(calls, [['--drive', str(self.space), '--list'],
+                self.assertEqual(calls, [['--drive', str(self.space), '--engine', 'torch', '--list'],
                                          ['--drive', str(self.space), '--engine', 'torch', '--quality', 'high', '--high-quality', '--better', '--playlists', '12, 15', '--part', '2/2']], out)
         rc, out, calls = self.go('1\n', f'{self.plain}\n', '1\n', '1\n', ' \n', '1\n', 'yes\n')
-        self.assertEqual((rc, calls[-1]), (0, ['--drive', str(self.plain), '--engine', 'auto', '--quality', 'standard', '--part', '1/1']), out)
+        self.assertEqual((rc, calls), (0, [['--drive', str(self.plain), '--engine', 'auto', '--list'],
+                                           ['--drive', str(self.plain), '--engine', 'auto', '--quality', 'standard', '--part', '1/1']]), out)
 
     def test_every_part(self):
         for key, part in enumerate(('1/1', '1/2', '2/2', '1/3', '2/3', '3/3'), 1):

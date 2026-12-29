@@ -153,7 +153,7 @@ echo "PLAYLISTS"
 echo "---------"
 echo "Reading playlists from the selected drive..."
 echo
-bash "$WORKER" --drive "$DRIVE" --list
+bash "$WORKER" --drive "$DRIVE" --engine "$ENGINE" --list
 echo
 echo "Type the numbers of the playlists, separated by commas."
 echo "Leave empty to process all songs."
