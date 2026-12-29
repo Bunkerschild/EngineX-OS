@@ -1135,6 +1135,24 @@ for (const [left, from] of [[500, 2000], [12000, 2000], [60000, 140200]]) {
 }
 """)
 
+    def test_a_crossfader_held_on_the_old_side_to_the_end_leaves_no_silence(self):
+        # The old song was stopped at the end of the transition although nobody could hear the new one: silence, until the crossfader was moved.
+        self.sim(self.LIST + """
+const shut = u => { u.mixer["2Crossfader/SendRight"] = true; u.touchMixer(0, "x", 0.02) }, open = u => u.touchMixer(0, "x", 0.5)
+const heard = u => u.deck.some((x, d) => x && x.plays && x.gain > 0.9 && u.root.scAmOpen(d))
+for (const after of [0, 3000]) {
+  const u = make({decks: 2, list}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "mix"); u.run(after); shut(u); u.until(s => s.root.scAm.phase === "wait")
+  assert.equal(u.root.scAm.why, "the crossfader is on the other side"); assert.deepEqual(u.said("stop"), [], "nothing is stopped"); u.run(100); assert.ok(heard(u), "the old song is back")
+  let quiet = 0, most = 0; u.run(20000, s => { quiet = heard(s) ? 0 : quiet + 10; most = Math.max(most, quiet); return false })
+  assert.ok(most < 2500, "no longer than Continue needs: " + most); assert.equal(u.deck[1].song.id, 3, "Continue goes on where it is heard"); assert.ok(u.deck[1].plays)
+}
+// a cut just at the end, or back in time: the transition as ever
+for (const cut of [u => { u.until(s => s.now - s.root.scAm.at > s.root.scAm.ms - 400); shut(u) }, u => { u.run(1000); shut(u); u.run(3000); open(u) }]) {
+  const u = make({decks: 2, list}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "mix"); cut(u)
+  u.until(s => s.root.scAm.phase === "wait"); assert.equal(u.root.scAm.why, ""); assert.deepEqual(u.said("stop"), ["stop 1"])
+}
+""")
+
     def test_a_hand_on_the_pitch_fader_right_after_a_mix_keeps_its_tempo(self):
         # The way back began a second after the mix and noted the tempo only then: what the DJ had set meanwhile was where it began, and it went back.
         self.sim("""

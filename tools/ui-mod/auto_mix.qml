@@ -813,6 +813,8 @@
 		else if (!scAm.shutAt) scAm.shutAt = now
 		else if (now - scAm.shutAt > 2000) scAmWhyTell("crossfader", scAm.into)
 		if (gone < scAm.ms + 40 && a.pos < scAm.plan.toMs + 60) return
+		// The DJ holds the crossfader on the old song's side: stopped now, there would be silence. It plays on, and Continue goes on behind it.
+		if (scAm.shutAt && now - scAm.shutAt > 2000) { const old = scAm.out; scAmLetGo("the crossfader is on the other side"); delete scAm.guard[old]; return }
 		scAm.phase = "close"; scAm.at = now
 		scAmOwnHand(scAm.out, 2000) // our own stop, and its pitch put back, are no hand: the deck is free for the next song at once
 		scAmPlay(scAm.out, false)
