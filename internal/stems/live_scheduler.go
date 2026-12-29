@@ -99,7 +99,6 @@ const (
 	loopSeen loopState = iota // found out from the deck's jumps
 	loopOpen                  // IN is pressed, OUT is still to come
 	loopSet
-	loopOff // the deck explicitly reports no loop
 )
 
 type liveDeck struct {
@@ -443,7 +442,7 @@ func (t *liveTrack) wanted() (pieces []int, made int) {
 // moved notes where the deck is. A step back is the start of a loop nobody has told us of; half a second past the end the deck has left it.
 func (t *liveTrack) moved(frame int64, back bool) {
 	switch {
-	case t.set == loopSet || t.set == loopOff:
+	case t.set == loopSet:
 	case t.set == loopOpen:
 		t.loop.EndFrame = max(frame, t.loop.StartFrame) + 1
 	case back && t.at-frame <= int64(len(t.ring.slots))*t.core:
@@ -474,7 +473,7 @@ func (s *LiveScheduler) OnLoop(deck int, loop FrameRange) bool {
 	case loop.StartFrame > 0 || loop.StartFrame == 0 && loop.EndFrame == -1:
 		t.set, t.loop = loopOpen, FrameRange{loop.StartFrame, max(t.at, loop.StartFrame) + 1}
 	default:
-		t.set, t.loop = loopOff, FrameRange{}
+		t.set, t.loop = loopSeen, FrameRange{}
 	}
 	s.signal()
 	return true

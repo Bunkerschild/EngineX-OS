@@ -29,7 +29,6 @@ type liveDeckFeed struct {
 	path       string
 	lastFrame  int64
 	loop       stems.FrameRange
-	loopKnown  bool
 	rate       int
 	epoch      uint64
 	loadCancel context.CancelFunc
@@ -347,8 +346,8 @@ func (s *Server) feedLiveStemsDecks(decks []deckState) {
 		if !d.Loop && d.LoopStatus != nil && *d.LoopStatus == 1 && d.LoopIn == 0 {
 			loop.EndFrame = -1
 		}
-		if (loop != prev.loop || !prev.loopKnown && d.LoopStatus != nil) && svc.ctrl.FeedLoop(deck, path, loop) {
-			prev.loop, prev.loopKnown = loop, true
+		if loop != prev.loop && svc.ctrl.FeedLoop(deck, path, loop) {
+			prev.loop = loop
 		}
 		if d.Scratch || frame < prev.lastFrame || frame-prev.lastFrame > int64(rate)*2 {
 			if err := svc.ctrl.FeedSlide(deck, path, frame); err == nil {
