@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"github.com/Cd1s/EngineX-OS/pkg/offsetengine"
+	"github.com/Cd1s/EngineX-OS/pkg/rbstate"
 	"github.com/Cd1s/EngineX-OS/pkg/rekordbox"
 	"github.com/Cd1s/EngineX-OS/pkg/serato"
 	"github.com/Cd1s/EngineX-OS/pkg/traktor"
@@ -508,6 +509,11 @@ func ImportTraktor(ctx context.Context, root string, opts TraktorOptions) (Trakt
 		add(line)
 	}
 	if !opts.DryRun {
+		// The per-song locks have been released. The record also belongs
+		// only to the insertion that was scanned.
+		if err := rbstate.CheckMount(ctx); err != nil {
+			return rep, err
+		}
 		if err := updateTraktorRecord(root, done); err != nil {
 			return rep, err
 		}
