@@ -94,14 +94,14 @@ read_thermal_state_var() {
 # exists only while /data refuses the write, and a write that works again drops it.
 run_ui=${ENGINEX_GUARD_RUN_DIR:-/run/enginex/guard}
 record() {
-    if [ ! -d "$UI/$1" ] && mkdir -p "$UI" 2>/dev/null && (umask 077; printf '%s\n' "$2" > "$UI/.$1.$$" && mv -f "$UI/.$1.$$" "$UI/$1") 2>/dev/null; then
+    if [ ! -d "$UI/$1" ] && { [ -d "$UI" ] || mkdir -p "$UI"; } 2>/dev/null && (umask 077; printf '%s\n' "$2" > "$UI/.$1.$$" && mv -f "$UI/.$1.$$" "$UI/$1") 2>/dev/null; then
         [ ! -e "$run_ui/$1" ] || rm -f "$run_ui/$1"
         return 0
     fi
     rm -f "$UI/.$1.$$" 2>/dev/null || :
     case $1 in boot-failures|boot-window|safe-mode|boot-token|boot-ready|boot-started|boot-stage|boot-progress|.qml-cache-id) ;; *) return 1 ;; esac
     rm -f "$UI/$1" 2>/dev/null || :
-    mkdir -p "$run_ui" && [ ! -d "$run_ui/$1" ] && (umask 077; printf '%s\n' "$2" > "$run_ui/.$1.$$" && mv -f "$run_ui/.$1.$$" "$run_ui/$1")
+    { [ -d "$run_ui" ] || mkdir -p "$run_ui"; } && [ ! -d "$run_ui/$1" ] && (umask 077; printf '%s\n' "$2" > "$run_ui/.$1.$$" && mv -f "$run_ui/.$1.$$" "$run_ui/$1")
 }
 state() { if [ -f "$run_ui/$1" ]; then cat "$run_ui/$1" 2>/dev/null; elif [ -f "$UI/$1" ]; then cat "$UI/$1" 2>/dev/null; fi; }   # a builtin test, no extra fork
 read_state_var() {
@@ -124,11 +124,11 @@ clear_marker() {
     done
 }
 mark_crash() {
-    if mkdir -p "$UI" 2>/dev/null && { (umask 077; printf '' > "$UI/last-crash"); } 2>/dev/null; then
+    if { [ -d "$UI" ] || mkdir -p "$UI"; } 2>/dev/null && { (umask 077; printf '' > "$UI/last-crash"); } 2>/dev/null; then
         [ ! -e "$run_ui/last-crash" ] || rm -f "$run_ui/last-crash"
         return 0
     fi
-    mkdir -p "$run_ui" 2>/dev/null && { (umask 077; printf '' > "$run_ui/last-crash"); } 2>/dev/null || :
+    { [ -d "$run_ui" ] || mkdir -p "$run_ui"; } 2>/dev/null && { (umask 077; printf '' > "$run_ui/last-crash"); } 2>/dev/null || :
 }
 safe_mode() { [ -e "$UI/safe-mode" ] || [ -e "$run_ui/safe-mode" ]; }
 write_ui_fp() {
@@ -183,6 +183,43 @@ db_reserve_zero() {
     [ "$#" -gt 0 ] || set -- $(dd if="$_dz_f" bs=1 skip=20 count=1 2>/dev/null | od -b 2>/dev/null)
     [ "${2:-}" = 000 ]
 }
+# db_all_reserve_zero FILE...: called with LC_ALL=C and validated file sizes.
+# On BusyBox ash, read bounded chunks ending at NUL. A short successful read
+# consumed a NUL, which must land on byte 20, not just somewhere in the header.
+db_all_reserve_zero() {
+    if { IFS= read -r -d '' -n 1 _drz_probe; } 2>/dev/null <<'EOF'
+x
+EOF
+    then
+        for _drz_file do
+            _drz_left=21
+            {
+                while [ "$_drz_left" -gt 0 ]; do
+                    IFS= read -r -d '' -n "$_drz_left" _drz_part || return 1
+                    _drz_used=${#_drz_part}
+                    [ "$_drz_used" -lt "$_drz_left" ] || return 1
+                    _drz_left=$((_drz_left - _drz_used - 1))
+                done
+            } < "$_drz_file" || return 1
+        done
+        return 0
+    fi
+    # Debian dash has no bounded read, but GNU head can read 21 bytes per file.
+    if command -v hexdump >/dev/null 2>&1 && head -q -c 0 /dev/null >/dev/null 2>&1; then
+        _drz_hex=$(head -q -c 21 "$@" 2>/dev/null | hexdump -ve '21/1 "%02x" "\n"') || return 1
+        _drz_lines=0
+        while IFS= read -r _drz_line; do
+            [ "${#_drz_line}" -eq 42 ] || return 1
+            case $_drz_line in *[!0-9a-f]*) return 1 ;; *00) ;; *) return 1 ;; esac
+            _drz_lines=$((_drz_lines + 1))
+        done <<EOF
+$_drz_hex
+EOF
+        [ "$_drz_lines" -eq "$#" ]
+        return
+    fi
+    for _drz_file do db_reserve_zero "$_drz_file" || return 1; done
+}
 # mp3_guard_fp DIR [MDB_FP]: MDB_FP is the sqlite_fp of DIR/m.db when the caller just computed it and nothing has run since.
 mp3_guard_fp() {
     _mf_d=$1
@@ -194,25 +231,35 @@ mp3_guard_fp() {
     _mf_mfp=${2:-}
     [ -n "$_mf_mfp" ] || _mf_mfp=$(sqlite_fp "$_mf_d/m.db") || return 1
     _mf_sst=$(stat -c '%i:%s:%Y' "$_mf_d/.enginex-mp3-grid-stamp" 2>/dev/null) || return 1
-    # Every *.db must have reserve byte 0; one stat call lists them all.
+    # Check sizes before reading the headers so a short file cannot shift the batch.
     set --
-    _mf_n=0
     for _db in "$_mf_d"/*.db; do
         [ -f "$_db" ] || continue
-        db_reserve_zero "$_db" || return 1
         set -- "$@" "$_db"
-        _mf_n=$((_mf_n + 1))
     done
-    [ "$_mf_n" -gt 0 ] || return 1
+    [ "$#" -gt 0 ] || return 1
     _mf_raw=$(stat -c '%i:%s:%Y:%n' "$@" 2>/dev/null) || return 1
-    [ -n "$_mf_raw" ] || return 1
+    _mf_seen=0
+    while IFS= read -r _mf_row; do
+        _mf_sz=${_mf_row#*:}; _mf_sz=${_mf_sz%%:*}
+        case $_mf_sz in ''|*[!0-9]*) return 1 ;; esac
+        [ "$_mf_sz" -ge 21 ] || return 1
+        _mf_seen=$((_mf_seen + 1))
+    done <<EOF
+$_mf_raw
+EOF
+    [ "$_mf_seen" -eq "$#" ] && LC_ALL=C db_all_reserve_zero "$@" || return 1
     _mf_dblist=$(printf '%s\n' "$_mf_raw" | LC_ALL=C sort) || return 1
     _mf_dbh=$(printf '%s\n' "$_mf_dblist" | sha256sum 2>/dev/null) || return 1
     _mf_dbh=${_mf_dbh%% *}
     [ "${#_mf_dbh}" -eq 64 ] || return 1
     printf '%s|%s|%s|%s\n' "$_mf_d" "$_mf_mfp" "$_mf_sst" "$_mf_dbh"
 }
-uptime_seconds() { cut -d. -f1 "${ENGINEX_BOOT_UPTIME:-/proc/uptime}"; }
+uptime_seconds() {
+    _us_v=
+    { IFS= read -r _us_v < "${ENGINEX_BOOT_UPTIME:-/proc/uptime}" || :; } 2>/dev/null
+    printf '%s\n' "${_us_v%%.*}"
+}
 # feature_off NAME: the console switched NAME off in hook-disable.conf. Builtins after the first call (it used
 # to cost sed, tr and grep per call, three calls per start): words split at comma, blank, tab and CR; `#` starts a comment.
 feature_off() {
@@ -431,11 +478,16 @@ fallback() {
     quarantine
 }
 begin_attempt() {
-    rm -f "${ENGINEX_QUIT_REASON_FILE:-/tmp/engine-quit-reason}"
+    _ba_qr=${ENGINEX_QUIT_REASON_FILE:-/tmp/engine-quit-reason}
+    if [ -e "$_ba_qr" ] || [ -L "$_ba_qr" ]; then rm -f "$_ba_qr"; fi
     # /proc's boot UUID also distinguishes a stale acknowledgement after a reboot.
-    token=$(cat /proc/sys/kernel/random/uuid 2>/dev/null)-$$-$(uptime_seconds)
+    _ba_uuid= _ba_up=
+    { IFS= read -r _ba_uuid < /proc/sys/kernel/random/uuid || :; } 2>/dev/null
+    { IFS= read -r _ba_up < "${ENGINEX_BOOT_UPTIME:-/proc/uptime}" || :; } 2>/dev/null
+    _ba_up=${_ba_up%%.*}
+    token=$_ba_uuid-$$-$_ba_up
     clear_marker boot-ready boot-progress
-    record boot-started "$(uptime_seconds)"
+    record boot-started "$_ba_up"
     record boot-stage engine-start
     record boot-token "$token"
 }

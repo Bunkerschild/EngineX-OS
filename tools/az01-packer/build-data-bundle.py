@@ -371,6 +371,42 @@ set -eu
 
 # Reclaim rebuildable bloat before leave takes its lock if /data is nearly full (#244/#291).
 dest_early="${ENGINEX_CUSTOM:-/data/enginex}"
+
+# These ExecStartPre helpers have no work on most starts. A legacy layout
+# still goes through the guarded path so its migration is not skipped.
+case ${1:-} in
+--restore-tz)
+    [ ! -f "$dest_early/.base-upgrade-pending" ] || exit 0
+    if [ -d "$dest_early" ] && { [ ! -f "$dest_early/state/timezone" ] ||
+        [ -L "$dest_early/state/timezone" ] || [ -L "$dest_early/state" ]; }; then
+        tz_marker=${ENGINEX_TZ_NEWER_MARKER:-/run/enginex-tz-newer}
+        [ ! -e "$tz_marker" ] || rm -f "$tz_marker" 2>/dev/null || :
+        exit 0
+    fi
+    ;;
+--convert-mounted)
+    [ ! -f "$dest_early/.base-upgrade-pending" ] || exit 0
+    [ ! -e "${ENGINEX_COMPUTER_MODE_RUN:-/run/enginex/computer-mode}" ] || exit 0
+    mark=${ENGINEX_CONVERT_MARK:-/run/enginex-boot-converted}
+    [ ! -e "$mark" ] || exit 0
+    if [ -d "$dest_early" ]; then
+        media_work=
+        if [ ! -e "$dest_early/ui/safe-mode" ] &&
+            [ ! -e "${ENGINEX_GUARD_RUN_DIR:-/run/enginex/guard}/safe-mode" ]; then
+            for m in "${ENGINEX_MEDIA_ROOT:-/media}"/*; do
+                if [ -d "$m/PIONEER" ] || [ -d "$m/.PIONEER" ] || [ -f "$m/Engine Library/Database2/m.db" ]; then
+                    media_work=1
+                    break
+                fi
+            done
+        fi
+        if [ -z "$media_work" ]; then
+            : > "$mark" 2>/dev/null || :
+            exit 0
+        fi
+    fi
+    ;;
+esac
 if [ "$#" = 0 ] && [ -z "${ENGINEX_SPACE_CHECKED:-}" ] && [ -d "$dest_early" ]; then
     if [ "$(avail_kib "$dest_early")" -lt 16384 ]; then
         reclaim_rebuildable "$dest_early"
@@ -383,7 +419,8 @@ fi
 # avoids entering the suite twice; a lock or metadata error stops activation.
 if [ "${ENGINEX_LEAVE_LOCKED:-}" != 1 ] && { [ -z "$ENGINEX_CUSTOM" ] || [ "$ENGINEX_CUSTOM" = /data/enginex ] ||
     [ "$ENGINEX_CUSTOM" = ${legacy_data} ] || [ -n "${ENGINEX_LEAVE_ROOT:-}" ]; }; then
-    leave_suite="$(dirname "$0")/bin/enginex-suite"
+    case $0 in */*) leave_dir=${0%/*} ;; *) leave_dir=. ;; esac
+    leave_suite="${leave_dir:-/}/bin/enginex-suite"
     if [ ! -x "$leave_suite" ]; then
         echo "boot-activate: missing leave suite, EngineX OS stays off this boot" >&2
         exit 1
@@ -397,6 +434,14 @@ if [ "${ENGINEX_LEAVE_LOCKED:-}" != 1 ] && { [ -z "$ENGINEX_CUSTOM" ] || [ "$ENG
     exit 0
 fi
 dest="${ENGINEX_CUSTOM:-/data/enginex}"
+_parent_path=$dest
+while [ "$_parent_path" != / ] && [ "${_parent_path%/}" != "$_parent_path" ]; do
+    _parent_path=${_parent_path%/}
+done
+case $_parent_path in
+    */*) data_root=${_parent_path%/*}; data_root=${data_root:-/} ;;
+    *) data_root=. ;;
+esac
 bundle_dir="$dest/bundle"
 bin_dir="$bundle_dir/bin"
 lib_hook="$bundle_dir/lib/libengine-ui-hook.so"
@@ -405,8 +450,32 @@ lib_edisksd_hook="$bundle_dir/lib/libedisksd-hook.so"
 # Features switched off on this deck (tools/ui-mod/hook_features.h): names separated by
 # commas, blanks or lines, '#' comments. The Engine hook reads the same file.
 hook_off() {
-    [ -f "$dest/hook-disable.conf" ] || return 1
-    sed 's/#.*//' "$dest/hook-disable.conf" | tr ',\t\r ' '\n\n\n\n' | grep -qx -- "$1"
+    [ -r "$dest/hook-disable.conf" ] || return 1
+    [ -n "${_ho_ws:-}" ] || _ho_ws=$(printf ',\t\r ')
+    _ho_ifs=$IFS
+    case $- in *f*) _ho_f=1 ;; *) _ho_f=; set -f ;; esac
+    _ho_hit=1
+    while IFS= read -r _ho_l || [ -n "$_ho_l" ]; do
+        _ho_l=${_ho_l%%#*}
+        IFS=$_ho_ws
+        for _ho_w in $_ho_l; do
+            [ "$_ho_w" != "$1" ] || { _ho_hit=0; break; }
+        done
+        IFS=$_ho_ifs
+        [ "$_ho_hit" != 0 ] || break
+    done < "$dest/hook-disable.conf"
+    IFS=$_ho_ifs
+    [ -n "$_ho_f" ] || set +f
+    return "$_ho_hit"
+}
+
+read_first() {
+    _first=
+    { IFS= read -r _first < "$1" || :; } 2>/dev/null
+}
+is_systemd() {
+    read_first "${ENGINEX_PID1_COMM:-/proc/1/comm}"
+    [ "$_first" = systemd ]
 }
 
 # A full /data leaves the boot guard's marker only in /run. Keep the
@@ -449,8 +518,8 @@ if [ "$#" = 0 ] && [ -f "$dest/.base-upgrade-pending" ] &&
     # Both OTA and SSH may call this immediately after install.sh returns.
     # Only a *successful return* from the updater defers same-boot activation.
     if [ -f "$dest/.install-done/flash-boot" ]; then
-        flash_boot=$(cat "$dest/.install-done/flash-boot")
-        boot_id=$(cat /proc/sys/kernel/random/boot_id)
+        read_first "$dest/.install-done/flash-boot"; flash_boot=$_first
+        read_first /proc/sys/kernel/random/boot_id; boot_id=$_first
         [ -n "$flash_boot" ] && [ -n "$boot_id" ] || exit 1
         if [ "$boot_id" = "$flash_boot" ]; then
             echo "base upgrade pending; reboot to activate" >&2
@@ -487,7 +556,7 @@ unset ENGINEX_LEAVE_LOCKED ENGINEX_LEAVE_PID ENGINEX_SPACE_CHECKED
 check_gen2_tz_newer() {
     tz_file="$dest/state/timezone"
     [ -f "$tz_file" ] || return 1
-    cfg_root=${ENGINEX_CONFIG_DIR:-"$(dirname "$dest")/.config"}
+    cfg_root=${ENGINEX_CONFIG_DIR:-"$data_root/.config"}
     for d in "$cfg_root"/*.user.settings; do
         [ -d "$d" ] || continue
         conf="$d/AIR Music Technology/Engine.conf"
@@ -521,7 +590,7 @@ restore_gen2_timezone() {
         IFS=$old_ifs
         [ -f "$zdir/$tz" ] || return 0
     fi
-    cfg_root=${ENGINEX_CONFIG_DIR:-"$(dirname "$dest")/.config"}
+    cfg_root=${ENGINEX_CONFIG_DIR:-"$data_root/.config"}
     [ ! -L "$cfg_root" ] || return 0
     read_conf_tz() {
         [ -f "$1" ] || return 0
@@ -710,7 +779,7 @@ leave_old_names() {
     lo_units=/run/systemd/system
     [ -d "$lo_units" ] && [ ! -L "$lo_units" ] || return 0
     if [ -f "$lo_units/${legacy_deemix_unit}" ] || [ -L "$lo_units/${legacy_deemix_unit}" ]; then
-        if [ "$(cat "${ENGINEX_PID1_COMM:-/proc/1/comm}" 2>/dev/null)" = systemd ]; then
+        if is_systemd; then
             systemctl stop ${legacy_deemix_unit} 2>/dev/null || :
             systemctl reset-failed ${legacy_deemix_unit} 2>/dev/null || :
         fi
@@ -774,7 +843,7 @@ case $build_id in
         start_answer stay
         ! command -v logger >/dev/null 2>&1 || logger -p user.warning -t enginex-boot-activate "$msg" 2>/dev/null || :
         if [ -f /run/systemd/system/enginex-data-grow.service ] &&
-            [ "$(cat "${ENGINEX_PID1_COMM:-/proc/1/comm}" 2>/dev/null)" = systemd ] && systemctl daemon-reload >/dev/null 2>&1; then
+            is_systemd && systemctl daemon-reload >/dev/null 2>&1; then
             systemctl start --no-block enginex-data-grow.service || :
         fi
         exit 0
@@ -863,7 +932,8 @@ fi
 # PRIME 4 G2 and SYSTEM ONE have eight cores and a kernel that enforces AllowedCPUs. Everything of ours stays on core 3 by its own CPUAffinity; only
 # enginex-dvsd leaves it for the four fast cores, because Engine's sound output is on core 3 (#506, tools/dvs/dvs_cores.h).
 background_cpus=3
-[ "$(cat "${ENGINEX_CPU_PRESENT:-/sys/devices/system/cpu/present}" 2>/dev/null)" != 0-7 ] || background_cpus=3-7
+read_first "${ENGINEX_CPU_PRESENT:-/sys/devices/system/cpu/present}"
+[ "$_first" != 0-7 ] || background_cpus=3-7
 cat <<EOF > /run/systemd/system/enginex-background.slice
 [Unit]
 Description=EngineX background work on CPU3
@@ -949,7 +1019,6 @@ fi
 
 ts_file=${ENGINEX_TIMESTAMP_FILE:-/etc/timestamp}
 if [ -f "$ts_file" ] && [ ! -L "$ts_file" ]; then
-    data_root=$(dirname "$dest")
     if [ -n "${ENGINEX_TIMESYNC_LIB_DIR:-}" ]; then
         lib_dir=$ENGINEX_TIMESYNC_LIB_DIR
     elif [ -d "$data_root/system/var-lib" ]; then
@@ -1015,7 +1084,13 @@ WantedBy=multi-user.target
 EOF
 fi
 
-rm -f /run/systemd/system/enginex-rb-bridge.service /run/systemd/system/enginex-deemixd.service
+old_units=
+for _ou in enginex-rb-bridge.service enginex-deemixd.service; do
+    if [ -e "/run/systemd/system/$_ou" ] || [ -L "/run/systemd/system/$_ou" ]; then
+        old_units="${old_units:+$old_units }$_ou"
+        rm -f "/run/systemd/system/$_ou"
+    fi
+done
 
 # A Gen-2 unit's stock Engine owns the panel while this boot activator asks it
 # to make room for the hooked Engine.  When the owner selected VIEW, keep a
@@ -1023,10 +1098,12 @@ rm -f /run/systemd/system/enginex-rb-bridge.service /run/systemd/system/enginex-
 # restart and can be consumed by engine-ui-guard pre.  Other choices do not
 # create a process, file or wait here.
 computer_mode_panel=0
-if [ "$#" = 0 ] && ! safe_mode && [ -s "$dest/start-computer-mode" ] &&
-    [ "$(sed -n '1p' "$dest/start-computer-mode" 2>/dev/null)" = button ] &&
-    [ -z "$(sed -n '2p' "$dest/start-computer-mode" 2>/dev/null)" ] &&
-    [ -x "$bin_dir/engine-ui-guard" ]; then
+computer_mode_first= computer_mode_second=
+if [ "$#" = 0 ] && ! safe_mode && [ -s "$dest/start-computer-mode" ]; then
+    { IFS= read -r computer_mode_first || :; IFS= read -r computer_mode_second || :; } \
+        2>/dev/null < "$dest/start-computer-mode" || :
+fi
+if [ "$computer_mode_first" = button ] && [ -z "$computer_mode_second" ] && [ -x "$bin_dir/engine-ui-guard" ]; then
     mkdir -p /run/systemd/system
     cat <<EOF > /run/systemd/system/enginex-computer-mode-panel.service
 [Unit]
@@ -1072,17 +1149,19 @@ fi
 # comes back on every boot (the console's drop-in lives in /run, /etc is read-only here).
 # Without that file: as before, sshd only with a key (#46: public images ship none).
 ssh_start=$ssh_key ssh_port=22 ssh_auth=
-ssh_cfg=$(cat "$dest/state/ssh-config.json" 2>/dev/null | tr -d '[:space:]')
-case $ssh_cfg in *'"enabled":false'*) ssh_start= ;; esac
-case $ssh_cfg in *'"enabled":true'*'"hasPassword":true'*|*'"hasPassword":true'*'"enabled":true'*)
-    if [ -x "$sshd_bin" ] && [ -s "$dest/ssh-shadow" ] &&
-        { cmp -s "$dest/ssh-shadow" /etc/shadow || mount --bind "$dest/ssh-shadow" /etc/shadow; }; then
-        ssh_start=1
-        ssh_auth='-o PasswordAuthentication=yes -o PermitRootLogin=yes'
-    fi ;;
-esac
-p=$(printf '%s' "$ssh_cfg" | sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p')
-case $p in ''|0*|??????*) ;; *) [ "$p" -gt 65535 ] || ssh_port=$p ;; esac
+if [ -s "$dest/state/ssh-config.json" ]; then
+    ssh_cfg=$(cat "$dest/state/ssh-config.json" 2>/dev/null | tr -d '[:space:]')
+    case $ssh_cfg in *'"enabled":false'*) ssh_start= ;; esac
+    case $ssh_cfg in *'"enabled":true'*'"hasPassword":true'*|*'"hasPassword":true'*'"enabled":true'*)
+        if [ -x "$sshd_bin" ] && [ -s "$dest/ssh-shadow" ] &&
+            { cmp -s "$dest/ssh-shadow" /etc/shadow || mount --bind "$dest/ssh-shadow" /etc/shadow; }; then
+            ssh_start=1
+            ssh_auth='-o PasswordAuthentication=yes -o PermitRootLogin=yes'
+        fi ;;
+    esac
+    p=$(printf '%s' "$ssh_cfg" | sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p')
+    case $p in ''|0*|??????*) ;; *) [ "$p" -gt 65535 ] || ssh_port=$p ;; esac
+fi
 ssh_dropin=/run/systemd/system/sshd.service.d/51-port.conf
 if [ -n "$ssh_start" ] && { [ "$ssh_port" != 22 ] || [ -n "$ssh_auth" ]; }; then
     mkdir -p "${ssh_dropin%/*}" && printf '[Service]\nExecStart=\nExecStart=%s -D -e -p %s %s\n' "$sshd_bin" "$ssh_port" "$ssh_auth" > "$ssh_dropin" || :
@@ -1095,38 +1174,57 @@ fi
 # run (the ALSA hook), and that Engine would send restored tokens to TIDAL and sign the
 # account out; engine-ui-guard pre gives them back before the hooked Engine starts.
 accounts=${ENGINEX_STREAMING_ACCOUNTS:-/data/StreamingAccounts.json}
-if ! safe_mode && [ ! -e "$dest/ui/.tidal-parked" ] && [ -d "${accounts%/*}" ] && ! hook_off gateway && ! hook_off sso && ! grep -qx 'scope=tidal' "$dest/ui/settings.conf" 2>/dev/null; then
+scope_tidal= four_deck= role=
+if ! safe_mode && [ -r "$dest/ui/settings.conf" ]; then
+    while IFS= read -r setting || [ -n "$setting" ]; do
+        case $setting in
+            scope=tidal) scope_tidal=1 ;;
+            four_deck_waveform=1) four_deck=1 ;;
+            four_deck_role=*) role=${setting#four_deck_role=} ;;
+        esac
+    done < "$dest/ui/settings.conf"
+fi
+if ! safe_mode && [ -z "$scope_tidal" ] && [ ! -e "$dest/ui/.tidal-parked" ] &&
+    [ -d "${accounts%/*}" ] && ! hook_off gateway && ! hook_off sso; then
 @EDIT_TIDAL@
     edit_tidal seed || :
 fi
 
 # #160: record the 4-deck satellite link role on Gen2/AZ04 consoles when four_deck_waveform=1.
-if ! safe_mode && grep -qx 'four_deck_waveform=1' "$dest/ui/settings.conf" 2>/dev/null; then
-    role=$(sed -n 's/^four_deck_role=//p' "$dest/ui/settings.conf" 2>/dev/null | tail -n 1)
+if ! safe_mode && [ -n "$four_deck" ]; then
     case $role in 12|13|24|34|1|2) ;; *) role=12 ;; esac
     mkdir -p /run/enginex-assignments && echo "$role" > /run/enginex-assignments/role
 fi
 
 # Sticks mounted before this ran never went through the edisksd hook.
 # In a chroot systemctl only prints "Running in chroot, ignoring" and exits 0, so require systemd as PID 1.
-if [ "$(cat "${ENGINEX_PID1_COMM:-/proc/1/comm}" 2>/dev/null)" = systemd ] && systemctl daemon-reload >/dev/null 2>&1; then
+if is_systemd && systemctl daemon-reload >/dev/null 2>&1; then
     [ -n "${ENGINEX_CUSTOM:-}" ] || [ -n "${ENGINEX_UDEV_RUN_DIR:-}" ] || ! command -v udevadm >/dev/null 2>&1 || udevadm control --reload-rules >/dev/null 2>&1 || :
-    # Stop legacy Gen-2 standalone units before starting stream-sync so ports release before bind.
-    systemctl stop enginex-rb-bridge.service enginex-deemixd.service 2>/dev/null || :
-    systemctl restart --no-block $services || :
-    systemctl start --no-block enginex-data-grow.service || :
-    [ -z "$ssh_start" ] || systemctl start --no-block sshd.service || :
+    # Stop old standalone daemons, if present, before stream-sync binds their ports.
+    [ -z "$old_units" ] || systemctl stop $old_units 2>/dev/null || :
+    noblock="$services"
+    [ "$timesyncd_changed" = 0 ] || noblock="$noblock systemd-timesyncd.service"
+    systemctl restart --no-block $noblock || :
     [ ! -x "$bin_dir/enginex-sd-highspeed" ] || ENGINEX_UI_DIR="$dest/ui" ENGINEX_RUN_ROOT=/run/enginex "$bin_dir/enginex-sd-highspeed" boot || :
+    # Start the disk service restart now; wait for it before the Engine handoff.
+    edisksd_pid=
+    if [ "$edisksd_changed" != 0 ]; then
+        systemctl restart edisksd.service &
+        edisksd_pid=$!
+    fi
+    # A same-boot activation must not interrupt a resize or an SSH session.
+    start_units=enginex-data-grow.service
+    [ -z "$ssh_start" ] || start_units="$start_units sshd.service"
+    systemctl start --no-block $start_units || :
     if [ "$computer_mode_panel" = 1 ]; then
         systemctl start enginex-computer-mode-panel.service || :
     fi
-    # Blocking, so edisksd is up again before the hooked start converts what is in /media.
-    [ "$edisksd_changed" = 0 ] || systemctl restart edisksd.service || :
-    [ "$timesyncd_changed" = 0 ] || systemctl restart --no-block systemd-timesyncd.service || :
     # The sticks present at boot are converted by the hooked Engine's ExecStartPre (BH-F52-6).
     if check_gen2_tz_newer; then
         : > "${ENGINEX_TZ_NEWER_MARKER:-/run/enginex-tz-newer}" 2>/dev/null || :
     fi
+    # Conversion in ExecStartPre needs edisksd to be up again.
+    [ -z "$edisksd_pid" ] || wait "$edisksd_pid" || :
     if ! safe_mode; then
         start_answer restart
         systemctl restart --no-block engine.service || systemctl restart engine.service || :
@@ -1650,6 +1748,19 @@ def fail(msg):
     raise SystemExit(f'build-data-bundle: {msg}')
 
 
+def boot_activate(migrate=MIGRATE_IF_DEFAULT):
+    """boot-activate.sh as it goes into a bundle. The tests that run it take it from here, too: two of them put the parts together
+    themselves, missed the settings schema when it came, and stopped in the middle of the script."""
+    ntp = (Path(__file__).resolve().parents[2] / 'rootfs-overlay/etc/systemd/timesyncd.conf.d/10-enginex-ntp.conf').read_text()
+    text = BOOT_ACTIVATE
+    for part, words in (('@SWAP_UNDO@', SWAP_UNDO), ('@MIGRATE_IF_DEFAULT@', migrate), ('@SETTINGS_SCHEMA@', SETTINGS_SCHEMA), ('@TIMESYNCD_DROPIN@', ntp)):
+        text = text.replace(part, words)
+    left = re.findall(r'@[A-Z_]{4,}@', text)
+    if left:
+        fail(f'boot-activate.sh has parts nobody fills in: {left}')
+    return text
+
+
 SPLASH_CLIPS_DIR = Path(__file__).resolve().parents[2] / 'tools/ui-mod/icons/splash/clips'
 
 
@@ -1983,9 +2094,7 @@ def build(version, suite, hook, ui_packs, out, prefix='SCLIVE4', edisksd_hook=No
     # The release this bundle belongs to (v<version>, or v<version>-rN for a same-version
     # re-release): stream-sync compares a release's tag with it, see installedRelease.
     files['release-tag'] = (f'{release_tag}\n'.encode(), 0o644)
-    ntp_dropin = (Path(__file__).resolve().parents[2] / 'rootfs-overlay/etc/systemd/timesyncd.conf.d/10-enginex-ntp.conf').read_text()
-    files['boot-activate.sh'] = (BOOT_ACTIVATE.replace('@SWAP_UNDO@', SWAP_UNDO).replace('@MIGRATE_IF_DEFAULT@', MIGRATE_IF_DEFAULT)
-                                 .replace('@SETTINGS_SCHEMA@', SETTINGS_SCHEMA).replace('@TIMESYNCD_DROPIN@', ntp_dropin).encode(), 0o755)
+    files['boot-activate.sh'] = (boot_activate().encode(), 0o755)
     files['99-enginex.conf'] = (ALSA_CONF.encode(), 0o644)
     files['alsa-dir'] = (f'{alsa_dir(prefix)}\n'.encode(), 0o644)
     files['install.sh'] = (INSTALL.replace('@SWAP_UNDO@', SWAP_UNDO).replace('@MIGRATE_IF_DEFAULT@', MIGRATE_IF_DEFAULT).encode(), 0o755)
