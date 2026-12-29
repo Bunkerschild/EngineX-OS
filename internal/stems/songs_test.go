@@ -629,6 +629,49 @@ func TestFindSongComputersCountsAComputerOnce(t *testing.T) {
 	}
 }
 
+// A unit gives up in the moment in which the last byte of its song goes through. The program is being ended then, a little later perhaps, and it was
+// kept for the next unit all the same: "write |1: file already closed" there.
+func TestAProgramThatIsBeingEndedIsNotForTheNextSong(t *testing.T) {
+	for name, most := range map[string]time.Duration{"the unit gives up": time.Minute, "it takes nothing for too long": time.Millisecond} {
+		ctx, cancel := context.WithCancel(context.Background())
+		over := make(chan struct{})
+		close(over)
+		p := &songProgram{quit: make(chan struct{}), done: over}
+		p.in = lastWrite{func() {
+			if most == time.Minute {
+				cancel()
+			} else {
+				<-p.quit
+			}
+		}}
+		if err := p.upload(ctx, most, songLine{Song: 1, Size: 3}, [][]byte{[]byte("abc")}); err == nil {
+			t.Errorf("%s: kept for the next song", name)
+		}
+		<-p.quit // its end was called
+		cancel()
+	}
+	p := &songProgram{quit: make(chan struct{}), done: make(chan struct{}), in: lastWrite{func() {}}}
+	if err := p.upload(context.Background(), time.Minute, songLine{Song: 1, Size: 3}, [][]byte{[]byte("abc")}); err != nil {
+		t.Error("a song that went through:", err)
+	}
+	select {
+	case <-p.quit:
+		t.Error("a good program was ended")
+	default:
+	}
+}
+
+// lastWrite takes everything, and does something when it comes.
+type lastWrite struct{ comes func() }
+
+func (w lastWrite) Write(b []byte) (int, error) {
+	if string(b) == "abc" {
+		w.comes()
+	}
+	return len(b), nil
+}
+func (w lastWrite) Close() error { return nil }
+
 func TestSongsFromManyUnitsAtOnce(t *testing.T) {
 	b := newSongBench(t, 2)
 	quick(t, &songQuiet, 10*time.Millisecond)
