@@ -1,9 +1,9 @@
 """Read and validate Gen-2 bundles and Gen-1 root filesystems. Nothing from a bundle is executed."""
 import hashlib
 import io
+import json
 import lzma
 import re
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -111,6 +111,12 @@ def check_packs(ui, packs, model):
     return counts
 
 
+def unpack_root(image, fs):
+    with fs.open("wb") as stream:
+        az01_packer.inflate(image.payload(), stream)
+    az01_packer.ExtFS(fs)
+
+
 def dump(fs, source, target):
     subprocess.run(["debugfs", "-R", f"dump {source} {target}", str(fs)], check=True)
     require(target.is_file() and target.stat().st_size, "missing " + source)
@@ -120,7 +126,7 @@ def dump(fs, source, target):
 def get_module(image, work):
     require(hashlib.sha256(image.read_bytes()).hexdigest() == MODELS["SC5000"]["sha256"], "unexpected Gen-1 reference")
     fs = work / "reference.ext2"
-    fs.write_bytes(az01_packer.Image(image.read_bytes()).payload())
+    unpack_root(az01_packer.Image(image.read_bytes()), fs)
     ls = subprocess.check_output(["debugfs", "-R", "ls -p /usr/lib/modules", str(fs)], text=True)
     versions = re.findall(r"^/\d+/040755/\d+/\d+/([0-9][a-zA-Z0-9._+-]*)//", ls, re.M)
     require(len(versions) == 1, "expected one Gen-1 module directory")
@@ -141,7 +147,7 @@ def gen1_files(image, work, model):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         fs = tmp / "root.ext2"
-        fs.write_bytes(built.payload())
+        unpack_root(built, fs)
         for name, value in (("version.txt", VERSION), ("release-tag", TAG)):
             require(dump(fs, "/etc/enginex/" + name, tmp / name).decode().strip() == value, "wrong " + name)
         for i, path in enumerate(("/etc/enginex/libengine-ui-hook.so", "/etc/enginex/libedisksd-hook.so",

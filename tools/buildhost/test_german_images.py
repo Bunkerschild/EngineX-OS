@@ -3,6 +3,7 @@ import contextlib
 import hashlib
 import io
 import json
+import lzma
 from pathlib import Path
 import struct
 import subprocess
@@ -10,7 +11,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import german_images as ci
 from german_models import GROUPS, MODELS, board, select
@@ -113,6 +114,19 @@ class TestTargets(unittest.TestCase):
         for model, group in [("ALL", "single"), ("PRIME4PLUS", "AZ04"), ("unknown", "single")]:
             with self.assertRaises(ValueError):
                 select(model, group)
+
+    def test_gen1_root_is_inflated_before_inspection(self):
+        image = Mock()
+        data = b"fixture" * 2048
+        image.payload.return_value = lzma.compress(data)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ci.az01_packer, "ExtFS") as check:
+            fs = Path(tmp) / "root.ext2"
+            ci.unpack_root(image, fs)
+            self.assertEqual(fs.read_bytes(), data)
+            check.assert_called_once_with(fs)
+            image.payload.return_value += b"extra"
+            with self.assertRaises(ci.az01_packer.SafetyError):
+                ci.unpack_root(image, fs)
 
     def test_architecture(self):
         for arm64, machine in [(True, 183), (False, 40)]:
