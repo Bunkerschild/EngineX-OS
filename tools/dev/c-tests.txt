@@ -25,6 +25,9 @@ hook-memory-armhf arm32 $A32 -std=gnu11 -O2 -Wall -Wextra -Werror tools/ui-mod/t
 hook-thread-stacks-armhf arm32 $A32 -O2 -w -fPIC -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -funwind-tables -fcallgraph-info=su -c tools/ui-mod/engine_ui_hook.c -o $W/hook.o && python3 tools/ui-mod/check_thread_stacks.py $W/hook.ci
 hook-static-memory any echo 'static char big_table[3 << 20]; void *f(int i) { return big_table + i; }' > $W/t.c && gcc -shared -fPIC $W/t.c -o $O && ! python3 tools/ui-mod/check_static_memory.py $O 1048576 2> $W/said && grep -q '3145728  big_table' $W/said && python3 tools/ui-mod/check_static_memory.py $O 3200000
 
+hold-echo-off any gcc -std=c11 -O2 -Wall -Wextra -Werror tools/ui-mod/test_hold_echo_off.c -o $O && $O
+hold-echo-off-armhf arm32 $A32 -std=c11 -O2 -Wall -Wextra -Werror tools/ui-mod/test_hold_echo_off.c -o $O && $O
+
 # --- audio thread rules and budgets
 rt-budget any,alone gcc -std=c11 -O2 -Wall -Wextra -Werror -pthread tools/ui-mod/test_rt_budget.c -lm -o $O && $O
 rt-budget-armhf arm32,alone $A32 $NEON -std=c11 -O2 -Wall -Wextra -Werror -pthread tools/ui-mod/test_rt_budget.c -lm -o $O && $O

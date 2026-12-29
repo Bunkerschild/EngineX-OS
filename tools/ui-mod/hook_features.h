@@ -75,7 +75,8 @@
     X(PLAY_ALONG, "play-along") \
     X(FIELD_GUARD, "field-guard") \
     X(LINK_READY, "link-ready") \
-    X(SILENT_CUE, "silent-cue")
+    X(SILENT_CUE, "silent-cue") \
+    X(HOLD_ECHO_OFF, "hold-echo-off")
 
 enum {
     HF_ALWAYS = 0,

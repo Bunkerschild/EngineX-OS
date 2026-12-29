@@ -883,11 +883,19 @@ static void rt_sends_init(void) {
 }
 #endif
 
+static void rt_stock_delay_gains(void *delay) {
+    float wet = 0.7f;
+    memcpy((char *)delay + hold_echo_layout.wet, &wet, sizeof wet);
+}
+
 static void audio_block(int channels, int frames) {
     rt_mods_reader();
     rt_copy_bytes = 0;
     rt_copy_max = 0;
+    djdelay_mix_gains_orig = rt_stock_delay_gains;
+    uint32_t delay[200] = {0};
     in_audio = 1;
+    hook_djdelay_mix_gains(delay);
     rt_mic_block(frames);
 #if defined(__aarch64__)
     rt_mic_echo_block(frames);

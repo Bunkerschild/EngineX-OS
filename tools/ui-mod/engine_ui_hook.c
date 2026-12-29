@@ -89,6 +89,7 @@
 #include "live_tap.h"
 #include "tap4.h"
 #include "reverb_time.h"
+#include "hold_echo_off.h"
 #include "jog_nudge.h"
 #include "src_mode.h"
 #include "flac_guard.h"
@@ -5761,6 +5762,8 @@ struct engine_build {
     // The official microphone echo (mic_echo_beat.h): the vtable of its class, what stands in slots 2 and 3, one block of sound with the effect on and
     // with it off (an echo rings out), and the vtables of the echo inside it and of that one's list of beats. 0: not verified, not installed.
     uint32_t mic_echo_vtable, mic_echo_on_fn, mic_echo_off_fn, mic_echo_inner_vtable, mic_echo_list_vtable;
+    uint32_t djdelay_mix_gains_fn;
+    uint32_t djdelay_mix_gains_prefix[4];
     // #336 S5: zoomed waveform builder & tile render guards (HF_DSP_GUARDS).
     // LibrarianTrackData::startWaveformBuilder and RMSNodeCache::populateNode vtable
     // slots, target function offsets, and 8-byte code prefixes.
@@ -11066,6 +11069,7 @@ static const int az04_exempt_features[] __attribute__((unused)) = {
 static const struct engine_build engine_builds[] = {
     {.name = "5.4.0-az04",
      .id = "\xaa\x7f\x6c\xc4\xb0\x63\x96\xd6\x9a\x49\x8e\x5e\x02\x28\x64\x9a\xd5\x8f\x97\x29",
+     .djdelay_mix_gains_fn = 0x18998a0, .djdelay_mix_gains_prefix = {0xd503233f, 0xa9bc7bfd, 0x910003fd, 0xa90153f3},
      .dsp = {0xfea9d0, 0xfeaa00, 0xfeaaa8, 0xfeaad0, 0xfeab00, 0xfeaa28, 0xfeaa80, 0x18ba4f0, 0x18bc860,
              0x18bc6e0, 0x18bae68, 0xf737b0, 0xecd3f0, 0xecd420, 0xecd448, 0x10c30a0, 0x1861ce0, 0x109ad90,
              0x10aa02c, 0x10a6c28, 0xddf900},
@@ -11310,6 +11314,7 @@ static const struct engine_build engine_builds[] = {
      0x2d0bdf8, 0x1ea2fdc, 0x1e77a64, 0x1eae9fc, 0x1e771ac,
      {"\xf4\x42\x6d\xe1\xf8\x60\xcd\xe1", "\xf4\x42\x6d\xe1\x20\xe0\x8d\xe5", ""}, 0x55c, 0x102d830,
      0x2cd5e40, 0x589b98,
+     .djdelay_mix_gains_fn = 0x1824b54, .djdelay_mix_gains_prefix = {0xe16d41f8, 0xe58db010},
      .shadow_vtable_a = 0x2cbe560, .shadow_vtable_b = 0x2cbf740,
      .shadow_vtable_slot = 0xbc, .shadow_position_fn = 0x4f72dc,
      .shadow_array_offset = 0x248, .shadow_position_prefix_size = 8,
@@ -11390,6 +11395,7 @@ static const struct engine_build engine_builds[] = {
      0x2d8ddb4, 0x1f1187c, 0x1ee6304, 0x1f1d29c, 0x1ee5a4c,
      {"\xf4\x42\x6d\xe1\xf8\x60\xcd\xe1", "\xf4\x42\x6d\xe1\x20\xe0\x8d\xe5", ""}, 0x55c, 0x103d1d4,
      0x2d579d8, 0x59585c,
+     .djdelay_mix_gains_fn = 0x189c560, .djdelay_mix_gains_prefix = {0xe16d41f8, 0xe58db010},
      .shadow_vtable_a = 0x2d3fe40, .shadow_vtable_b = 0x2d41020,
      .shadow_vtable_slot = 0xbc, .shadow_position_fn = 0x5004f4,
      .shadow_array_offset = 0x248, .shadow_position_prefix_size = 8,
@@ -13186,6 +13192,31 @@ int __cxa_atexit(void (*dtor)(void *), void *obj, void *dso) {
 #endif
 #endif
 
+static void (*djdelay_mix_gains_orig)(void *);
+#if defined(__aarch64__)
+static const struct sc_hold_echo_layout hold_echo_layout = SC_HOLD_ECHO_ARM64;
+#else
+static const struct sc_hold_echo_layout hold_echo_layout = SC_HOLD_ECHO_ARMHF;
+#endif
+
+static void hook_djdelay_mix_gains(void *self) {
+    djdelay_mix_gains_orig(self);
+    sc_hold_echo_off_apply(self, &hold_echo_layout);
+}
+
+static int install_hold_echo_off(uintptr_t base, size_t page) {
+    if (!hf_on(HF_HOLD_ECHO_OFF)) return 1;
+    if (!build || !build->djdelay_mix_gains_fn) return 0;
+    const uintptr_t at = base + build->djdelay_mix_gains_fn;
+    if (memcmp((const void *)at, build->djdelay_mix_gains_prefix, 2 * sizeof(uintptr_t))) return 0;
+    djdelay_mix_gains_orig = (void (*)(void *))function_trampoline(at, page);
+    if (!djdelay_mix_gains_orig) return 0;
+    // The rendering path also calls this updater directly, not through setParameter.
+    redirect_function(HF_HOLD_ECHO_OFF, at, hook_djdelay_mix_gains, page);
+    fprintf(stderr, "engine-ui-hook: Hold Echo returns to dry when switched off\n");
+    return 1;
+}
+
 int g_hook_initialized = 0;
 
 HF_INTERPOSE(HF_ALWAYS)
@@ -13225,6 +13256,7 @@ __attribute__((constructor)) static void edit_engine(void) {
     /* Off for the QML row too (hf_publish) wherever the sites or the board are not verified. */
     if (install_track_gain(base, page) == TG_NOT_AVAILABLE) hf_runtime_off(HF_TRACK_GAIN);
     if (!install_lean_mix(base, page)) hf_runtime_off(HF_LEAN_MIX);
+    if (!install_hold_echo_off(base, page)) hf_runtime_off(HF_HOLD_ECHO_OFF);
     (void)next_symbol(&pal_read_cache, "read");
     (void)next_symbol(&dp_statvfs_cache, "statvfs");
     (void)next_symbol(&dp_statvfs64_cache, "statvfs64");
