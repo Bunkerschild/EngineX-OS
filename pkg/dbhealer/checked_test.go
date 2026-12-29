@@ -433,10 +433,10 @@ func TestTheCopyFromBeforeTheRoundMakesRoomForANewOne(t *testing.T) {
 	share, statfs := songsShare, statfsFreeBytesFn
 	defer func() { songsShare, statfsFreeBytesFn = share, statfs }()
 	mount, path := checkedLibrary(t, 700)
-	edit := func(id int64) { editBlob(t, path, id, "quickCues", quickCuesBlobs(float64(200000+id), true)) }
+	edit := func(id int) { editBlob(t, path, id, "quickCues", quickCuesBlobs(float64(200000+id), true)) }
 	insert(t, mount)
 	songsShare = 1
-	for id := int64(1); id < 3; id++ {
+	for id := 1; id < 3; id++ {
 		edit(id)
 		insert(t, mount)
 	}
