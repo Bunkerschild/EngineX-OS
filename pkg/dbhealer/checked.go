@@ -90,6 +90,12 @@ func readChecked(root, uuid string) *checked {
 	return c
 }
 
+// checkedInRound reports whether a multi-insertion song scan is still underway.
+func checkedInRound(root, uuid string) bool {
+	c := readChecked(root, uuid)
+	return c.from > 0 || c.behind
+}
+
 // knows says whether this content was found in order before, and keeps that for the next time.
 func (c *checked) knows(key uint64) bool {
 	if c == nil {
