@@ -716,9 +716,17 @@ func TestSongsFromManyUnitsAtOnce(t *testing.T) {
 	if made.Load() < 10 {
 		t.Errorf("%d of 12 made", made.Load())
 	}
-	b.songs.mu.Lock()
-	defer b.songs.mu.Unlock()
-	if len(b.Slot) != 0 || b.songs.making != 0 || b.songs.wanted != 0 || b.songs.held != 0 || len(b.songs.line) != 0 || len(b.songs.all) > 2 {
-		t.Errorf("left over: %d %d %d %d %d %d", len(b.Slot), b.songs.making, b.songs.wanted, b.songs.held, len(b.songs.line), len(b.songs.all))
+	// A song's memory is given back behind its last frame: the unit has that frame a moment earlier.
+	over := func() bool {
+		b.songs.mu.Lock()
+		defer b.songs.mu.Unlock()
+		return len(b.Slot) == 0 && b.songs.making == 0 && b.songs.wanted == 0 && b.songs.held == 0 && len(b.songs.line) == 0 && len(b.songs.all) <= 2
+	}
+	for end := time.Now().Add(5 * time.Second); !over(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			b.songs.mu.Lock()
+			defer b.songs.mu.Unlock()
+			t.Fatalf("left over: %d %d %d %d %d %d", len(b.Slot), b.songs.making, b.songs.wanted, b.songs.held, len(b.songs.line), len(b.songs.all))
+		}
 	}
 }
