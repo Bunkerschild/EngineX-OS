@@ -1349,10 +1349,11 @@ func (s *Server) decksAlive(w http.ResponseWriter, r *http.Request) {
 	sh.ownDecks = decks
 	ownCopy := append([]deckState(nil), sh.own...)
 	sh.mu.Unlock()
-	// Alive has no new frame sample. Carry the playing position to this tick
-	// and let the live-Stems feeder use PositionMS rather than a stale frame.
-	for i := range ownCopy {
-		d := &ownCopy[i]
+	// Alive has no new frame sample. Carry the playing position only in the
+	// feeder copy, leaving link-follow and history on the original sample.
+	feedCopy := append([]deckState(nil), ownCopy...)
+	for i := range feedCopy {
+		d := &feedCopy[i]
 		if d.Playing && !d.Scratch && d.At > 0 {
 			d.PositionMS += float64(now.UnixMilli()-d.At) * (1 + d.Pitch/100)
 			d.Frame, d.TotalFrames = 0, 0
@@ -1360,7 +1361,7 @@ func (s *Server) decksAlive(w http.ResponseWriter, r *http.Request) {
 	}
 	s.refreshOwnGridGens(r.Context(), ownCopy)
 	s.refreshOwnPerfGens(r.Context())
-	s.feedLiveStemsDecks(ownCopy)
+	s.feedLiveStemsDecks(feedCopy)
 	s.recordHistory(ownCopy, now, "local", true)
 	s.noteDeckPriority(ownCopy, now)
 	if consoleLineBoards[sh.model] {
