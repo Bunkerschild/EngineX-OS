@@ -3,6 +3,7 @@ package dbhealer
 import (
 	"bytes"
 	"database/sql"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -270,19 +271,29 @@ func TestAnAnalysisWithoutItsMarkComesIntoTheHistoryToo(t *testing.T) {
 	data := func(id int, overview string) string {
 		return fmt.Sprintf("UPDATE PerformanceData SET trackData=x'0102030405',overviewWaveFormData=%s,beatData=x'0304050607' WHERE trackId=%d", overview, id)
 	}
-	const address, whole = "streaming://TIDAL/Track/", "x'0506070809'"
+	points := func(have int) string { // as the real Engine writes them: 568 of 1024 points while it works, with a grid beside it
+		raw := make([]byte, 24+3*(have+1))
+		binary.BigEndian.PutUint64(raw, uint64(have))
+		binary.BigEndian.PutUint64(raw[8:], 1024)
+		putBEFloat(raw[16:], 6459.96)
+		return fmt.Sprintf("x'%x'", EncodeQCompress(raw))
+	}
+	const address = "streaming://TIDAL/Track/"
+	whole := points(1024)
 	change("stm.db", song(106, address+"7", "0,127.5,23", "106,'streamed-library'"), data(106, whole),
-		song(107, address+"8", "0,120,-1", "107,'streamed-library'"), data(107, "NULL"), // stopped in the middle
-		song(108, address+"9", "0,NULL,-1", "108,'streamed-library'")) // never begun
+		song(107, address+"8", "0,120,-1", "107,'streamed-library'"), data(107, points(568)), // stopped in the middle
+		song(108, address+"9", "0,NULL,-1", "108,'streamed-library'"), data(108, whole), // a grid without a tempo
+		song(109, address+"10", "0,120,-1", "109,'streamed-library'"), data(109, points(0))) // stopped before the first point
 	change("m.db", song(110, "unmarked.mp3", "0,101,4", "110,'test-library'"), data(110, whole))
 	change("hm.db", song(200, address+"7", "0,NULL,-1", "200,'the-history'"), song(201, address+"8", "0,NULL,-1", "201,'the-history'"),
-		song(202, address+"9", "0,NULL,-1", "202,'the-history'"), song(203, "unmarked.mp3", "0,NULL,-1", "110,'test-library'"))
+		song(202, address+"9", "0,NULL,-1", "202,'the-history'"), song(203, "unmarked.mp3", "0,NULL,-1", "110,'test-library'"),
+		song(204, address+"10", "0,NULL,-1", "204,'the-history'"))
 	for i, want := range []int{2, 0} {
 		if n, err := HealInternalHistory(t.Context(), root); n != want || err != nil {
 			t.Errorf("start %d: %d songs, %v", i, n, err)
 		}
 	}
-	for id, want := range map[int]float64{200: 127.5, 201: 0, 202: 0, 203: 101} {
+	for id, want := range map[int]float64{200: 127.5, 201: 0, 202: 0, 203: 101, 204: 0} {
 		if s := songOf(t, hm, id); s.bpm.Float64 != want || (s.analysed == 1) != (want > 0) || (len(s.beats) == 5) != (want > 0) || s.edited != 5 {
 			t.Errorf("song %d: %+v, want BPM %v", id, s, want)
 		}
