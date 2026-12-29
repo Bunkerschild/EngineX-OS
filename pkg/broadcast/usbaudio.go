@@ -8,10 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/Cd1s/EngineX-OS/internal/lazyre"
 )
 
 // USBDAC represents an external USB audio device.
@@ -40,7 +41,7 @@ func DefaultUSBAudioConfig() USBAudioConfig {
 	}
 }
 
-var cardHeaderRE = regexp.MustCompile(`^\s*(\d+)\s+\[([^\]]+)\]:\s*(.*)$`)
+var cardHeaderRE = lazyre.New(`^\s*(\d+)\s+\[([^\]]+)\]:\s*(.*)$`)
 
 // DetectUSBDACs scans an ALSA cards file (default /proc/asound/cards) and discovers external USB DACs.
 // Built-in soundcards (rockchip, az01, wm8960, sndhdmi, loopback, uac2gadget) are ignored.

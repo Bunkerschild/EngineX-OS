@@ -14,13 +14,13 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Cd1s/EngineX-OS/internal/lazyre"
 	"github.com/Cd1s/EngineX-OS/internal/smbclient"
 	"github.com/Cd1s/EngineX-OS/pkg/providers"
 )
@@ -165,7 +165,7 @@ const gen1UnbindShadow = `while umount "$1" 2>/dev/null; do :; done`
 
 // sha512CryptHash is a whole SHA-512 crypt hash as sshSetPassword's `openssl passwd -6` writes it:
 // $6$, an optional rounds=N$, a salt of 1-16 and a hash of exactly 86 characters of [./0-9A-Za-z].
-var sha512CryptHash = regexp.MustCompile(`^\$6\$(rounds=[0-9]{1,9}\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}$`)
+var sha512CryptHash = lazyre.New(`^\$6\$(rounds=[0-9]{1,9}\$)?[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}$`)
 
 // usableShadowStore: a stored password is used only from a regular file of its own that is a whole
 // shadow file with one root line holding a whole hash (sha512CryptHash). It replaces all of

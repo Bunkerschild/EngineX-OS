@@ -11,12 +11,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Cd1s/EngineX-OS/internal/lazyre"
 	"github.com/Cd1s/EngineX-OS/internal/stems"
 	"golang.org/x/text/unicode/norm"
 )
@@ -1441,7 +1441,7 @@ func (s *Server) stemsDeckVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 // stemsEngineWords is what the deck may say about Engine's jobs: Engine's own job names and numbers, no path and no file name.
-var stemsEngineWords = regexp.MustCompile(`^[A-Za-z0-9 =_(),?-]{1,200}$`)
+var stemsEngineWords = lazyre.New(`^[A-Za-z0-9 =_(),?-]{1,200}$`)
 
 // stemsDeckResult records the deck's answer: done, failed or skipped.
 func (s *Server) stemsDeckResult(w http.ResponseWriter, r *http.Request) {

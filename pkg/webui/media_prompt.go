@@ -5,12 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Cd1s/EngineX-OS/internal/lazyre"
 )
 
 const (
@@ -414,7 +415,7 @@ func readOnlyDrives(mountinfo string) (drives, full []string) {
 	return drives, full
 }
 
-var mountEscape = regexp.MustCompile(`\\[0-3][0-7]{2}`)
+var mountEscape = lazyre.New(`\\[0-3][0-7]{2}`)
 
 // handleMediaReadOnly tells the deck's page which drives are mounted read-only (#466). It asks
 // the kernel's list only, never a drive: one that hangs does not hold it up.

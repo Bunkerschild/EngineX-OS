@@ -20,7 +20,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -30,6 +29,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Cd1s/EngineX-OS/internal/lazyre"
 	"github.com/Cd1s/EngineX-OS/internal/qmlpage"
 )
 
@@ -510,7 +510,7 @@ func mappedBytes(modDir string, m *Manifest) (qml, assets int64) {
 	return sum(m.QMLFiles), sum(m.Assets)
 }
 
-var idPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+var idPattern = lazyre.New(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 // ValidateMod performs strict security validation on the mod manifest and files.
 func ValidateMod(modDir string, m *Manifest) error {
@@ -1283,7 +1283,7 @@ func (m *Manager) AvailableKeyboardLayouts() []string {
 	return out
 }
 
-var keyboardLocaleRE = regexp.MustCompile(`^[A-Za-z]{2,3}_[A-Za-z]{2}$`)
+var keyboardLocaleRE = lazyre.New(`^[A-Za-z]{2,3}_[A-Za-z]{2}$`)
 
 func keyboardLocale(dst string) (string, bool) {
 	parts := strings.Split(filepath.ToSlash(dst), "/")
