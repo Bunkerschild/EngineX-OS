@@ -8291,6 +8291,7 @@ static void ls_rt_clear(struct ls_hook_deck *d) {
     d->rt.next_frame = -1;
     d->rt.mode = 0;
     d->rt.remaining = 0;
+    d->rt.wet = 0.f;
     d->rt.fade_frames = 0;
 }
 
