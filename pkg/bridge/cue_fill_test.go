@@ -469,3 +469,20 @@ func TestANewExportWhoseFilesCannotBeReadAtTheLoadLosesNoCue(t *testing.T) {
 	cueFillPasses(t, mount)
 	cueFillFiles(t, mount, "then a pad C", "A500;C2000;D900;loop1500-1750;")
 }
+
+// An older version does not know the note: the cue the DJ set there is in the files and in the row, and not noted. It is
+// no reason to keep what the DJ then clears or moves here.
+func TestACueAnOlderVersionWroteLeavesTheOthersTheDJs(t *testing.T) {
+	mount, id := cueFillStick(t)
+	cueFillLoad(t, mount, id)
+	cueFillPasses(t, mount)
+	cueFillPad(t, mount, id, 2, 2000)
+	cueFillExport(t, mount, append([]rekordbox.Cue{{HotCue: 3, TimeMS: 2000, Name: "N"}}, cueFillCues...)) // as it wrote them
+	cueFillPasses(t, mount)
+	cueFillPad(t, mount, id, 3, -1)
+	cueFillPasses(t, mount)
+	cueFillFiles(t, mount, "rekordbox's D cleared", "A500;C2000;loop1500-1750;")
+	cueFillPad(t, mount, id, 2, -1)
+	cueFillPasses(t, mount)
+	cueFillFiles(t, mount, "then the older version's C cleared", "A500;loop1500-1750;")
+}

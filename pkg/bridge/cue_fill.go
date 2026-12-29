@@ -114,10 +114,11 @@ func cueStatesOn(dir, uuid string) map[int64][]cueState {
 // Write-back of a row that was given its cues without a grid.
 //
 // Three lists: what the row and the files last agreed on (the note), what the row has now, and what rekordbox's files
-// have now. The row's changes go into the files only while the files still stand as noted, and only when the row still
-// has at least one of the noted cues (a row Engine stored without them has none: its empty pads are no deletions).
-// Otherwise, where there are two readings, nothing of rekordbox's is moved or taken away: the deck's own new cues are
-// added beside it.
+// have now. The row's changes go into the files only while the files hold nothing else (on every pad and loop, and the
+// CUE point, they stand as noted, or already as the row has it: an older version of EngineX wrote it there), and only
+// when the row still has at least one of the noted cues (a row Engine stored without them has none: its empty pads are
+// no deletions). Otherwise, where there are two readings, nothing of rekordbox's is moved or taken away: the deck's own
+// new cues are added beside it.
 
 // cueNear reports two positions as one cue: a millisecond, which is what rekordbox keeps.
 func cueNear(a, b, sampleRate float64) bool { return math.Abs(a-b) <= sampleRate/1000+1 }
@@ -130,14 +131,21 @@ func sameDeckLoop(a, b *enginedb.DeckLoop, sr float64) bool {
 	return a == nil && b == nil || a != nil && b != nil && cueNear(a.StartSamples, b.StartSamples, sr) && cueNear(a.EndSamples, b.EndSamples, sr)
 }
 
-// sameCuePlaces reports that two lists have their cues, loops and set CUE point at the same places.
-func sameCuePlaces(a, b enginedb.DeckCues) bool {
-	for i := range a.HotCues {
-		if !sameHot(a.HotCues[i], b.HotCues[i], a.SampleRate) || !sameDeckLoop(a.Loops[i], b.Loops[i], a.SampleRate) {
+func sameMainCue(a, b enginedb.DeckCues) bool {
+	return a.MainCueAdjusted == b.MainCueAdjusted && (!a.MainCueAdjusted || cueNear(a.MainCue, b.MainCue, a.SampleRate))
+}
+
+// nothingElse reports that the files hold nothing that is neither the note's nor the row's: every pad, loop and the set
+// CUE point stands in them as in base, or as in deck.
+func nothingElse(base, files, deck enginedb.DeckCues) bool {
+	sr := files.SampleRate
+	for i := range files.HotCues {
+		if !sameHot(files.HotCues[i], base.HotCues[i], sr) && !sameHot(files.HotCues[i], deck.HotCues[i], sr) ||
+			!sameDeckLoop(files.Loops[i], base.Loops[i], sr) && !sameDeckLoop(files.Loops[i], deck.Loops[i], sr) {
 			return false
 		}
 	}
-	return a.MainCueAdjusted == b.MainCueAdjusted && (!a.MainCueAdjusted || cueNear(a.MainCue, b.MainCue, a.SampleRate))
+	return sameMainCue(files, base) || sameMainCue(files, deck)
 }
 
 // hadCues reports that deck holds at least one cue or loop of base as it was put there, to the sample and by its name.
@@ -183,7 +191,7 @@ func (f *cueFill) merge(row dbCandidate, deck *enginedb.DeckCues, theirs []rekor
 		bases = append(bases, b)
 	}
 	for i := len(bases) - 1; i >= 0; i-- {
-		if base := bases[i]; sameCuePlaces(base, now) && hadCues(base, *deck) {
+		if base := bases[i]; nothingElse(base, now, *deck) && hadCues(base, *deck) {
 			if base.MainCueAdjusted && deck.MainCueAdjusted && cueNear(base.MainCue, deck.MainCue, deck.SampleRate) {
 				deck.MainCueAdjusted = false // not the DJ's: no memory cue is made of it, and rekordbox's stay as they are
 			}
