@@ -77,7 +77,8 @@
     X(LINK_READY, "link-ready") \
     X(SILENT_CUE, "silent-cue") \
     X(HOLD_ECHO_OFF, "hold-echo-off") \
-    X(FILTER_ENDSTOP, "filter-endstop")
+    X(FILTER_ENDSTOP, "filter-endstop") \
+    X(UNICODE_SEARCH, "unicode-search")
 
 enum {
     HF_ALWAYS = 0,

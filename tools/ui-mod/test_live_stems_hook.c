@@ -404,11 +404,11 @@ static void test_reverse(const char *tmp_dir) {
         for (unsigned i = 0; i < 256; i++) assert(fabsf(l[i] - vocal_at((double)(block + i - 2000))) < 1e-5f && r[i] == -l[i]);
     }
     block = 3400;
-    turn_at = (double)block;
+    turn_at = (double)block + 0.3; /* a deck turns between two frames, and Engine reads a block from the whole one before on */
     set_way(1, turn_round);
     for (unsigned n = 0; n < 4; n++, block += 256) {
         assert(hook_ls_stem_read(fake_sas, two, 2u, block, 256) == 1);
-        for (unsigned i = 0; i < 256; i++) assert(fabsf(l[i] - vocal_at(turn_round(NULL, (double)(block + i)) - 2000.0)) < 1e-5f && r[i] == -l[i]);
+        for (unsigned i = 0; i < 256; i++) assert(fabsf(l[i] - vocal_at(floor(turn_round(NULL, (double)block)) - i - 2000.0)) < 1e-5f && r[i] == -l[i]);
     }
     block = (int64_t)turn_round(NULL, (double)block);
     set_way(0, turn_none);

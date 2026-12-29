@@ -50,6 +50,7 @@
 #include <math.h>
 #include "settings_copy_profile.h"
 #include "sql_match.h"
+#include "unicode_like.h"
 #define SC_HOOK_HAS_THR_EPOCH 1
 #include "rekordbox_rows.h"
 #include "rekordbox_analysis.h"
@@ -8419,9 +8420,10 @@ static int ls_read_sound(void *self, float *const *channels, uint32_t num_channe
     float *ch_r = num_channels >= 2 ? channels[1] : d->mono_scratch;
     const float *in_r = num_channels >= 2 ? channels[1] : ch_l;
 
-    if (known) { // the track goes back: one frame after the other, as without key lock. They lie at whole places, where every curve gives the frame itself
+    if (known) { // the track goes back: one frame after the other, as without key lock
         ls_to_single(single, &d->rt, gains);
         single->tables = NULL;
+        turned = (double)(int64_t)turned; // a block begins at a whole frame, as Engine's own read of it does: between two the part would not go away whole
         for (uint32_t i = 0; i < num_frames; i++) {
             float two[2] = {ch_l[i], in_r[i]};
             ls_single_frame(single, slot->shm, slot->bytes, turned - (double)start0 - (double)i, gains, two);
@@ -13403,7 +13405,7 @@ __attribute__((constructor)) static void edit_engine(void) {
 #endif
     apply_engine_edits(base, page);
 #if defined(__aarch64__)
-    if (hf_on(HF_SQLITE_TUNING) || hf_on(HF_TELEMETRY_BLOCK))
+    if (hf_on(HF_SQLITE_TUNING) || hf_on(HF_TELEMETRY_BLOCK) || hf_on(HF_UNICODE_SEARCH))
 #endif
         install_sqlite_hooks(base, page);
     install_track_turns(base, page);
@@ -17631,6 +17633,28 @@ static void tune_database(int rc, const char *filename, void **db) {
         db_prewarm_enqueue(local_path);
 }
 
+static struct sc_sqlite_like_api unicode_like_api;
+
+static void setup_unicode_like_api(const uintptr_t *api) {
+    if (!hf_on(HF_UNICODE_SEARCH) || !api[57] || !api[80] || !api[82] || !api[103] ||
+        !api[109] || !api[149] || !api[151] || !api[162]) return;
+    unicode_like_api = (struct sc_sqlite_like_api){
+        .result_error = (void (*)(sqlite3_context *, const char *, int))api[80],
+        .result_int = (void (*)(sqlite3_context *, int))api[82],
+        .value_bytes = (int (*)(sqlite3_value *))api[103],
+        .value_text = (const unsigned char *(*)(sqlite3_value *))api[109],
+        .context_db_handle = (sqlite3 *(*)(sqlite3_context *))api[149],
+        .limit = (int (*)(sqlite3 *, int, int))api[151],
+        .create_function_v2 = (int (*)(sqlite3 *, const char *, int, int, void *, sc_like_callback,
+                                      sc_like_callback, void (*)(sqlite3_context *), void (*)(void *)))api[162],
+        .finalize = (int (*)(sqlite3_stmt *))api[57],
+    };
+}
+
+static void sc_like3_func(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
+    if (argc == 3) sc_like3_eval(&unicode_like_api, ctx, argv);
+}
+
 // A library in a linked deck (Engine Link) was opened: its list's rows may be a rekordbox stick's (rekordbox_browse.h).
 static void note_linked_library(int rc, const char *filename) {
     if (!rc && filename && hf_on(HF_RB_BRIDGE) && strstr(filename, "net://")) sc_rbb_link_opened();
@@ -17639,6 +17663,7 @@ static void note_linked_library(int rc, const char *filename) {
 static int __attribute__((used)) tuned_sqlite_open_v2(const char *filename, void **db, int flags, const char *vfs) {
     const char *target = analytics_db(filename) ? ":memory:" : filename;
     int rc = sqlite_open_v2_original(target, db, flags, vfs);
+    if (!rc && db && *db && hf_on(HF_UNICODE_SEARCH)) sc_unicode_like_forget(*db);
     tune_database(rc, target, db);
     note_linked_library(rc, target);
     return rc;
@@ -17647,6 +17672,7 @@ static int __attribute__((used)) tuned_sqlite_open_v2(const char *filename, void
 static int __attribute__((used)) tuned_sqlite_open(const char *filename, void **db) {
     const char *target = analytics_db(filename) ? ":memory:" : filename;
     int rc = sqlite_open_original(target, db);
+    if (!rc && db && *db && hf_on(HF_UNICODE_SEARCH)) sc_unicode_like_forget(*db);
     tune_database(rc, target, db);
     note_linked_library(rc, target);
     return rc;
@@ -17795,6 +17821,7 @@ static void install_sqlite_hooks(uintptr_t base, size_t page) {
     sqlite_exec_original = (sqlite_exec_fn)(base + b->sqlite_exec);
     sqlite_open_v2_original = (sqlite_open_v2_fn)function_trampoline(base + b->sqlite_opendb, page);
     if (!sqlite_open_v2_original) return;
+    setup_unicode_like_api((const uintptr_t *)api);
     redirect_function(HF_ALWAYS, base + b->sqlite_opendb, tuned_sqlite_open_v2, page);
     fprintf(stderr, "engine-ui-hook: SQLite open/open_v2 hooks installed\n");
 }
@@ -18033,7 +18060,7 @@ static void stream_ov_fill(void *db, long long track) {
 
 static int rbx_prepare(void *db, const char *sql, int n, unsigned flags, void *old, void **stmt, const char **tail) {
     sc_rbb_bump_prep_epoch();
-    if (!analysis_filling && sql) {
+    if (!analysis_filling && sql && hf_on(HF_GATEWAY)) {
         int rem = n;
         const char *s = sc_sql_skip_ws_and_comments_n(sql, n, &rem);
         if (s && (rem < 0 || (size_t)rem > sizeof SC_RBX_ANALYSIS_SELECT - 1) &&
@@ -18042,6 +18069,10 @@ static int rbx_prepare(void *db, const char *sql, int n, unsigned flags, void *o
             (sc_sql_is_ws((unsigned char)s[6]) || s[6] == '/' || s[6] == '-') && rbx_thread_ok())
             rbx_fill(db, 0, s, rem);
     }
+    if (!analysis_filling && !old && sc_unicode_search_prefix(sql, n) &&
+        hf_on(HF_UNICODE_SEARCH) && unicode_like_api.create_function_v2)
+        return sc_unicode_search_prepare(db, sql, n, flags, old, stmt, tail,
+                                         rbx_prepare_original, &unicode_like_api, sc_like3_func);
     return rbx_prepare_original(db, sql, n, flags, old, stmt, tail);
 }
 
@@ -18057,7 +18088,8 @@ static int rbx_bind(void *stmt, int i, long long value) {
                                        ? sc_shadow_analysis_bound(s) : 0;
             const int perf_read = (!track_read && after && sc_sql_istarts_with_n(after, -1, "tr", 2))
                                       ? sc_rbx_analysis_bound(s) : 0;
-            const int art_read = (!track_read && !perf_read && rbx_prepare_original && after &&
+            const int streamed = rbx_prepare_original && hf_on(HF_GATEWAY);
+            const int art_read = (!track_read && !perf_read && streamed && after &&
                                   sc_sql_istarts_with_n(after, -1, "GET_ALBUM_ART_SIZE", 18))
                                      ? sc_rbx_album_art_bound(s) : 0;
             if ((art_read || track_read || perf_read) && !rbx_thread_ok()) return rc;
@@ -18067,9 +18099,9 @@ static int rbx_bind(void *stmt, int i, long long value) {
                 const char *drive = sc_rbs_enabled ? sc_rbs_drive(&rbx_sqlite, rbx_statement_db(stmt)) : NULL;
                 if (drive)
                     rbs_fill(rbx_statement_db(stmt), drive, value, 1);
-                else if (rbx_prepare_original)
+                else if (streamed)
                     rbx_fill(rbx_statement_db(stmt), value, NULL, 0);
-                if (rbx_prepare_original && perf_read)
+                if (streamed && perf_read)
                     stream_ov_fill(rbx_statement_db(stmt), value);
 #if !defined(__aarch64__)
                 if (shadow_analysis_enabled && track_read)
@@ -18092,8 +18124,8 @@ static void install_rekordbox_analysis(uintptr_t base, size_t page) {
     static const uint32_t lock_code[] = {0xd503233f, 0xa9ba7bfd, 0x910003fd, 0xa90153f3}; // paciasp; stp x29, x30, [sp, #-96]!; mov x29, sp; stp x19, x20, [sp, #16]
     static const uint32_t config_code[] = {0xd503233f, 0xd10203ff, 0xa9037bfd}, mutex_code[] = {0xd503245f, 0xf9400c00, 0xd65f03c0};
     static const uint32_t mutex_op_code[] = {0xd503245f, 0xb40000a0}; // bti c; cbz x0: enter and leave
-    const int gateway = hf_on(HF_GATEWAY), stage = hf_on(HF_RB_BRIDGE);
-    if ((!gateway && !stage) || !build->sqlite_api) return;
+    const int gateway = hf_on(HF_GATEWAY), stage = hf_on(HF_RB_BRIDGE), usearch = hf_on(HF_UNICODE_SEARCH);
+    if ((!gateway && !stage && !usearch) || !build->sqlite_api) return;
     const uint64_t *api = (const void *)(base + build->sqlite_api);
     if (api[55] != base + build->sqlite_exec || memcmp((const void *)api[5], bind_code, sizeof bind_code) ||
         memcmp((const void *)api[10], text_code, sizeof text_code) || memcmp((const void *)api[49], handle_code, sizeof handle_code) ||
@@ -18104,23 +18136,30 @@ static void install_rekordbox_analysis(uintptr_t base, size_t page) {
     rbx_statement_db = (void *(*)(void *))api[49];
     rbx_statement_sql = (const char *(*)(void *))api[153];
     sc_rbx_verbose = !access("/run/enginex-rbx-analysis-trace", F_OK); // debug: log why a read was left alone
-    rbx_bind_original = (sqlite_bind_int64_fn)function_trampoline(api[5], page);
-    if (!rbx_bind_original) return;
-    const uintptr_t lock = a64_branch_target(api[116] + 20);
-    if (gateway && lock && !memcmp((const void *)api[116], prepare_code, sizeof prepare_code) && !memcmp((const void *)lock, lock_code, sizeof lock_code) &&
-        (rbx_prepare_original = (sqlite_prepare_fn)function_trampoline(lock, page))) {
-        if (!memcmp((const void *)api[163], config_code, sizeof config_code) && !memcmp((const void *)api[164], mutex_code, sizeof mutex_code) &&
-            !memcmp((const void *)api[131], mutex_op_code, sizeof mutex_op_code) && !memcmp((const void *)api[133], mutex_op_code, sizeof mutex_op_code))
-            stream_ov_sqlite = (struct sc_stream_ov_sqlite){
-                .exec = rbx_sqlite.exec, .filename = rbx_sqlite.filename, .db_readonly = rbx_sqlite.db_readonly,
-                .db_config = (int (*)(void *, int, ...))api[163], .db_mutex = (void *(*)(void *))api[164],
-                .mutex_enter = (void (*)(void *))api[131], .mutex_leave = (void (*)(void *))api[133]};
-        sc_rbx_load_track_map();
-        redirect_function(HF_GATEWAY, lock, rbx_prepare, page);
-        __atomic_store_n(&sc_rbb_use_prep_epoch, 1, __ATOMIC_RELEASE);
-        fprintf(stderr, "engine-ui-hook: rekordbox analysis for streamed tracks enabled\n");
+    if (sqlite_open_v2_original) setup_unicode_like_api((const uintptr_t *)api);
+    if (gateway || stage) {
+        rbx_bind_original = (sqlite_bind_int64_fn)function_trampoline(api[5], page);
+        if (!rbx_bind_original) return;
     }
-    if (!stage && !rbx_prepare_original) return;
+    const uintptr_t lock = a64_branch_target(api[116] + 20);
+    if ((gateway || usearch) && lock && !memcmp((const void *)api[116], prepare_code, sizeof prepare_code) && !memcmp((const void *)lock, lock_code, sizeof lock_code) &&
+        (rbx_prepare_original = (sqlite_prepare_fn)function_trampoline(lock, page))) {
+        if (gateway) {
+            if (!memcmp((const void *)api[163], config_code, sizeof config_code) && !memcmp((const void *)api[164], mutex_code, sizeof mutex_code) &&
+                !memcmp((const void *)api[131], mutex_op_code, sizeof mutex_op_code) && !memcmp((const void *)api[133], mutex_op_code, sizeof mutex_op_code))
+                stream_ov_sqlite = (struct sc_stream_ov_sqlite){
+                    .exec = rbx_sqlite.exec, .filename = rbx_sqlite.filename, .db_readonly = rbx_sqlite.db_readonly,
+                    .db_config = (int (*)(void *, int, ...))api[163], .db_mutex = (void *(*)(void *))api[164],
+                    .mutex_enter = (void (*)(void *))api[131], .mutex_leave = (void (*)(void *))api[133]};
+            sc_rbx_load_track_map();
+            __atomic_store_n(&sc_rbb_use_prep_epoch, 1, __ATOMIC_RELEASE);
+            fprintf(stderr, "engine-ui-hook: rekordbox analysis for streamed tracks enabled\n");
+            redirect_function(HF_GATEWAY, lock, rbx_prepare, page);
+        } else {
+            redirect_function(HF_UNICODE_SEARCH, lock, rbx_prepare, page);
+        }
+    }
+    if (!stage && (!gateway || !rbx_prepare_original)) return;
     if (stage) redirect_function(HF_RB_BRIDGE, api[5], rbx_bind, page);
     else redirect_function(HF_GATEWAY, api[5], rbx_bind, page);
     rbx_bind_installed = 1;
@@ -18136,7 +18175,8 @@ static void install_rekordbox_analysis(uintptr_t base, size_t page) {
     const int gateway = hf_on(HF_GATEWAY);
     const int shadow = hf_on(HF_FOUR_DECK) && !strcmp(build->name, "5.4.0") && player_board();
     const int stage = hf_on(HF_RB_BRIDGE);
-    if (!gateway && !shadow && !stage) return;
+    const int usearch = hf_on(HF_UNICODE_SEARCH);
+    if (!gateway && !shadow && !stage && !usearch) return;
     // sqlite3LockAndPrepare, which sqlite3_prepare_v2 (api slot 116) calls with "bl" at +0x1c;
     // sqlite3_db_filename is slot 180 (close_v2 at 179 is "mov r1,#1; b sqlite3Close", as
     // close at 16 is "mov r1,#0; b" to the same; db_readonly at 181 returns flags & 1 or -1).
@@ -18191,12 +18231,17 @@ static void install_rekordbox_analysis(uintptr_t base, size_t page) {
         }
         rbx_statement_db = (void *(*)(void *))(uintptr_t)api[49];
         rbx_statement_sql = (const char *(*)(void *))(uintptr_t)api[153];
-        rbx_bind_original = (sqlite_bind_int64_fn)function_trampoline(bind, page);
-        if (!rbx_bind_original) return;
+        if (sqlite_open_v2_original) setup_unicode_like_api((const uintptr_t *)api);
+        if (gateway || shadow || stage) {
+            rbx_bind_original = (sqlite_bind_int64_fn)function_trampoline(bind, page);
+            if (!rbx_bind_original) return;
+        }
         sc_rbx_verbose = !access("/run/enginex-rbx-analysis-trace", F_OK); // debug: log why a read was left alone
-        if (gateway) {
+        if (gateway || usearch) {
             rbx_prepare_original = (sqlite_prepare_fn)function_trampoline(entry, page);
             if (!rbx_prepare_original) return;
+        }
+        if (gateway) {
             sc_rbx_load_track_map();
             redirect_function(HF_GATEWAY, entry, rbx_prepare, page);
             redirect_function(HF_GATEWAY, bind, rbx_bind, page);
@@ -18204,6 +18249,7 @@ static void install_rekordbox_analysis(uintptr_t base, size_t page) {
             rbx_bind_installed = 1;
             fprintf(stderr, "engine-ui-hook: rekordbox analysis for streamed tracks enabled\n");
         }
+        if (!gateway && usearch) redirect_function(HF_UNICODE_SEARCH, entry, rbx_prepare, page);
         if (stage) {
             rbx_bind_text_original = (sqlite_bind_text_fn)function_trampoline(bind_text, page);
             if (!rbx_bind_text_original) return;
@@ -19116,8 +19162,8 @@ A32_ONLY static void install_sqlite_hooks(uintptr_t base, size_t page) {
     if (api[55] != base + b->sqlite_exec || api[70] != base + b->sqlite_open || api[135] != base + b->sqlite_open_v2) return;
     if (memcmp((const void *)(base + b->sqlite_exec), b->sqlite_prefix[0], 8)) return;
     sqlite_exec_original = (sqlite_exec_fn)(base + b->sqlite_exec);
-    // Analysis uses the stock exec even if neither feature needs the open wrappers.
-    if (!hf_on(HF_SQLITE_TUNING) && !hf_on(HF_TELEMETRY_BLOCK)) return;
+    // Analysis uses the stock exec even when no feature needs the open wrappers.
+    if (!hf_on(HF_SQLITE_TUNING) && !hf_on(HF_TELEMETRY_BLOCK) && !hf_on(HF_UNICODE_SEARCH)) return;
     if (b->sqlite_opendb) {
         // open = "mov r3,#0; mov r2,#6; b opendb", open_v2 = "b opendb": opendb has
         // open_v2's signature and is the only way in, so hooking it covers both.
@@ -19126,12 +19172,16 @@ A32_ONLY static void install_sqlite_hooks(uintptr_t base, size_t page) {
             arm_branch_target((uintptr_t)v2) != base + b->sqlite_opendb ||
             memcmp((const void *)(base + b->sqlite_opendb), b->sqlite_prefix[1], 8)) return;
         sqlite_open_v2_original = (sqlite_open_v2_fn)function_trampoline(base + b->sqlite_opendb, page);
+        if (!sqlite_open_v2_original) return;
+        setup_unicode_like_api((const uintptr_t *)api);
         redirect_function(HF_ALWAYS, base + b->sqlite_opendb, tuned_sqlite_open_v2, page);
     } else {
         if (memcmp((const void *)(base + b->sqlite_open), b->sqlite_prefix[1], 8) ||
             memcmp((const void *)(base + b->sqlite_open_v2), b->sqlite_prefix[2], 8)) return;
         sqlite_open_original = (sqlite_open_fn)function_trampoline(base + b->sqlite_open, page);
         sqlite_open_v2_original = (sqlite_open_v2_fn)function_trampoline(base + b->sqlite_open_v2, page);
+        if (!sqlite_open_original || !sqlite_open_v2_original) return;
+        setup_unicode_like_api((const uintptr_t *)api);
         redirect_function(HF_ALWAYS, base + b->sqlite_open, tuned_sqlite_open, page);
         redirect_function(HF_ALWAYS, base + b->sqlite_open_v2, tuned_sqlite_open_v2, page);
     }
