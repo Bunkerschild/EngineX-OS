@@ -4365,6 +4365,9 @@ SERVICES_MAIN = """
 			const trackFrame = loaded ? Math.round(g.position.unnormalized || 0) : 0
 			o.deck = d; o.playing = playing; o.cue = cue; o.scratch = scratch; o.loading = loading; o.master = master; o.lead = master
 			o.bpm = bpm; o.currentBpm = currentBpm; o.beat = beat; o.positionMs = posMs; o.at = now
+			o.net = typeof scDeckClockTrackNet === "function" ? scDeckClockTrackNet(d, loaded, trackLen) : ""
+			const path = !loaded || typeof scDeckClockNetCache === "undefined" ? null : scDeckClockNetCache[d]
+			o.streamUri = path ? path.uri || "" : ""
 			// Engine moves TrackPosition in steps of up to 40 ms, and after one PLAY in twelve all of it lies 14 ms further behind the sound than after the
 			// others: a CDJ on the link got beats up to 19 ms late. The deck's waveform has a line of its own that keeps its distance to the sound
 			// within 2 ms (measured on three models), and that is where the deck is while it plays.
@@ -4372,14 +4375,12 @@ SERVICES_MAIN = """
 				const wave = scWaveformPositionOf(d), at = wave ? wave.currentPosition / sr * 1000 : NaN
 				if (Math.abs(at - posMs) <= 80 * Math.max(1, bpm > 0 ? currentBpm / bpm : 1)) {
 					o.positionMs = at
-					if (beat >= 0 && bpm > 0 && typeof scBeatAt === "function") o.beat = scBeatAt(d, trackLen, beat, bpm, posMs, at, now)
+					if (beat >= 0 && bpm > 0 && typeof scBeatAt === "function") o.beat = scBeatAt(d, o.streamUri || o.net, beat, bpm, posMs, at, now)
 				}
 			}
 			o.masterPress = typeof scMasterPresses === "function" ? scMasterPresses(d, g.request) : 0 // a CDJ on the link is asked for MASTER only when it was pressed here
 			o.syncTo = typeof scSyncTo === "function" ? scSyncTo(g.sync) : 0
-			o.net = typeof scDeckClockTrackNet === "function" ? scDeckClockTrackNet(d, loaded, trackLen) : ""
-			const path = !loaded || typeof scDeckClockNetCache === "undefined" ? null : scDeckClockNetCache[d]
-			o.streamUri = path ? path.uri || "" : ""
+
 			o.sampleRate = sr; o.totalFrames = trackLen; o.frame = trackFrame
 			// A deck that follows a CDJ is not moved out of its loop (#579). Where the loop lies is told for Stems that are made while the song plays:
 			// the pieces it begins with stay in memory from the moment it is set, or IN is pressed (#606).
