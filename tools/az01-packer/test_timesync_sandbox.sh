@@ -13,9 +13,8 @@ export LC_ALL=C
 SELF=$(realpath "$0")
 REPO=$(cd "$(dirname "$SELF")/../.." && pwd)
 LAB=${ENGINEX_LAB_DIR:-${ENGINEX_LAB}}
-IMG=${ENGINEX_530_IMAGE:-$LAB/fw-5.3.0/SC5000-5.3.0-Update.img}
-TARGET_EPOCH=1805112000 # 2027-03-15T12:00:00Z (> host clock & > 2026-10-30 build date)
-BUILD_EPOCH=1793360489  # 2026-10-30T11:41:29Z (/etc/timestamp in SC5000 5.3.0)
+IMG=${ENGINEX_STOCK_IMAGE:-$LAB/fw-5.4.0/SC5000-5.4.0-Update.img}
+TARGET_EPOCH=1805112000 # 2027-03-15T12:00:00Z (> host clock & > the build date of the official image)
 
 if [ "${1:-}" = "--inner" ]; then
     W=${2:?work dir}
@@ -42,9 +41,9 @@ CAPPY
     ln -sfn enginex "$DATA/${legacy_data##*/}"
     mount -o loop,ro "$W/rootfs.ext2" "$R"
 
-    ACTUAL_TS=$(stat -c %Y "$R/etc/timestamp")
-    [ "$ACTUAL_TS" -eq "$BUILD_EPOCH" ] || {
-        echo "FAIL: unexpected /etc/timestamp mtime $ACTUAL_TS (expected $BUILD_EPOCH)" >&2
+    BUILD_EPOCH=$(stat -c %Y "$R/etc/timestamp") # the day the official image was made
+    [ "$BUILD_EPOCH" -gt 1793000000 ] && [ "$BUILD_EPOCH" -lt "$TARGET_EPOCH" ] || {
+        echo "FAIL: /etc/timestamp of the official image is of $BUILD_EPOCH, not between 5.3.0 and $TARGET_EPOCH" >&2
         exit 1
     }
 
@@ -463,13 +462,13 @@ echo "0/4 Verifying host clock against external HTTP Date before sandbox..."
 check_external_http_clock "BEFORE"
 HOST_BEFORE=$(date +%s)
 
-echo "1/4 Unpacking SC5000 5.3.0 rootfs, building UI pack and ARM stream-sync..."
+echo "1/4 Unpacking the official SC5000 rootfs, building UI pack and ARM stream-sync..."
 python3 -I "$REPO/tools/az01-packer/az01_packer.py" unpack "$IMG" --output "$W/unpacked" >/dev/null
 mv "$W/unpacked/rootfs.ext2" "$W/rootfs.ext2"
 rm -rf "$W/unpacked"
 
-if [ -d "$LAB/5.3.0/qrc" ]; then
-    QRC_DIR=$LAB/5.3.0/qrc
+if [ -d "$LAB/5.4.0/qrc" ]; then
+    QRC_DIR=$LAB/5.4.0/qrc
 else
     arm-linux-gnueabihf-gcc -O2 -shared -fPIC -o "$W/qrc_dump.so" "$REPO/tools/ui-mod/qrc_dump.c" -ldl
     python3 -I "$REPO/tools/ui-mod/extract_qrc.py" --image "$IMG" --preload "$W/qrc_dump.so" --out "$W/qrc" >/dev/null

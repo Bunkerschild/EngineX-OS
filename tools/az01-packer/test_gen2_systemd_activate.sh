@@ -35,6 +35,8 @@ mkdir -p "$DEST/bundle" "$DEST/state" "$TMP/zoneinfo/Asia" "$TMP/zoneinfo/Europe
 printf 'TZif2' > "$TMP/zoneinfo/Asia/Shanghai"
 printf 'TZif2' > "$TMP/zoneinfo/Europe/London"
 printf 'JP21\n' > "$TMP/product-code"
+# boot-activate.sh switches on beside Engine 5.4.0 only and reads that from its build ID: a file with the note where Engine has it.
+python3 -I -c 'import sys; sys.stdout.buffer.write(b"\0" * 0x1f0 + bytes.fromhex("040000001400000003000000474e5500" + "1e672e735deaef5f96f66a89bd0c22fc7942f47a") + b"\0" * 64)' > "$TMP/engine-540"
 
 python3 -I - "$REPO" "$DEST/bundle/boot-activate.sh" << 'PY'
 import importlib.util, pathlib, sys
@@ -192,6 +194,7 @@ export ENGINEX_PRODUCT_CODE_FILE="$TMP/product-code"
 export ENGINEX_TZ_NEWER_MARKER="$TMP/tz-newer"
 export ENGINEX_TIMESYNC_LIB_DIR="$TMP/missing-var-lib"
 export ENGINEX_UDEV_RUN_DIR="$TMP/udev"
+export ENGINEX_ENGINE_BIN="$TMP/engine-540"
 exec "$TMP/isolated-boot-activate.sh"
 EOF
 chmod 0755 "$TMP/new-activator-wrapper.sh"
