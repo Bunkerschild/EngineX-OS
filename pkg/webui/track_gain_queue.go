@@ -593,7 +593,7 @@ func (s *Server) trackGainJobDone(job *trackGainJob, l *analyzer.TrackLoudness) 
 		if st.key[ch] != job.key {
 			continue
 		}
-		if cur := st.loud[ch]; cur != nil && cur.Source == analyzer.LoudnessBS1770 && cur.LUFS == l.LUFS && cur.PeakKnown && l.PeakKnown && cur.PeakDB == l.PeakDB {
+		if cur := st.loud[ch]; cur != nil && cur.Source == analyzer.LoudnessBS1770 && cur.LUFS == l.LUFS && cur.PeakKnown && (!l.PeakKnown || cur.PeakDB == l.PeakDB) {
 			continue // already what the deck has
 		}
 		if !trackGainSettledLocked(ch) {
