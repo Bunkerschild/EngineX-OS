@@ -1000,3 +1000,48 @@ func TestTrackGainJobDoneUpdatesWhenPeakChanges(t *testing.T) {
 		t.Fatalf("peak stayed %.2f", got)
 	}
 }
+
+func TestTrackGainQueuePromotesRunningBulkJobWaitingForPlayingDeck(t *testing.T) {
+	var measures atomic.Int32
+	file := filepath.Join(t.TempDir(), "a.wav")
+	if err := os.WriteFile(file, tgTone(-20, 0.2, false), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldDir := analyzer.LoudnessDir
+	analyzer.LoudnessDir = t.TempDir()
+	t.Cleanup(func() { analyzer.LoudnessDir = oldDir })
+	q := newTrackGainQueue(trackGainQueueSeams{holdPoll: 10 * time.Millisecond, busy: func(bulk bool) (bool, string) {
+		if bulk {
+			return true, "deck playing"
+		}
+		return false, ""
+	}, measure: func(string, analyzer.Ticker) (analyzer.FileLoudness, error) {
+		measures.Add(1)
+		return analyzer.FileLoudness{LUFS: -14, PeakDB: -1, Stereo: true}, nil
+	}})
+	defer q.close()
+	key := trackGainKey{tgLibUUID, 101}
+	q.enqueue(&trackGainJob{key: key, file: file, bulk: true, backfill: true})
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		q.mu.Lock()
+		paused := q.slot.paused
+		q.mu.Unlock()
+		if paused == "deck playing" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+	if measures.Load() != 0 {
+		t.Fatalf("bulk job measured while deck plays: %d", measures.Load())
+	}
+	q.enqueue(&trackGainJob{key: key, file: file})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && q.has(key) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if measures.Load() != 1 {
+		t.Fatalf("promoted job measured %d times", measures.Load())
+	}
+}
