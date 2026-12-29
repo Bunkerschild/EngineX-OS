@@ -119,6 +119,9 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **Auto-Gain on SYSTEM ONE goes by a song's level** | `tools/ui-mod/engine_ui_hook.c` (`auto_gain_full_of`) | 1492 | 3a599a137 | measured in the official and in our software; not on a unit yet |
 | **Stems from the Folder view and the Stems Manager after many insertions (our own tests)** | `tools/ui-mod/build_packs.py` (`scHighSlot`), `pkg/webui/stems_streamed.go` | 1493 | b99657094, 98ff0d4e7 | real software at library numbers 16 and 40, times on a card of 3,000 songs; not on a unit |
 | **Memory held for Engine's blocked crash reporter (found by our own long runs)** | `tools/ui-mod/engine_ui_hook.c` (`telemetry-block`, one site for each program) | 1494 | 70adcd670 | the official software, ours before and ours with the block off side by side; not on a unit |
+| **A hot cue lost on two linked players with the same song (#606)** | `tools/ui-mod/build_packs.py` (`scShadowOwnCues`), `pkg/webui/shadow.go` (`ownFile`) | 1495 | a4822265b | the official software, ours before and ours now played the same steps on two linked SC5000: four rounds with the cable out, eleven quick presses, nine calm ones; not on two real units |
+| **A Mod switched on in Performance Mode Club started (#606)** | `pkg/mods` (`HoldWhile`), `pkg/webui` | 1496 | 6eee50c7f | tests with a real script; 48 windows of ten seconds recorded while the mode was switched, on four models: no gap in the sound |
+| **Web Console: a turntable's reason was gone between two beats (#606)** | `pkg/webui/index.html` | 1497 | 54de1c3a1 | the page's own function with the unit's answers, before and after |
 
 ## 1b. Deferred to the next update
 

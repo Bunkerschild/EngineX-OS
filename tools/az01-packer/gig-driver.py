@@ -1027,8 +1027,11 @@ def repair(base):
             press(ch, 8, shift=not synced[0])
         if not synced[0] and abs((v["bpm"] or 0) - (was["bpm"] or 0)) > 0.02:
             slider_home(d)
-        if v["key"] != was["key"]:
-            js("(tr('/Engine/Deck%d/Track/KeyOffset').unnormalized = %s, 1)" % (d, was["key"]))
+        if v["key"] != was["key"]:  # as a DJ does it: Key Reset. Writing KeyOffset changes the display only, the deck goes on sounding at the old key
+            js("(tr('/Engine/Deck%d/Track/KeyReset').state = true, 1)" % d)
+            for _ in range(abs(was["key"] or 0)):
+                wait(0.03)
+                js("(tr('/Engine/Deck%d/Track/%s').state = true, 1)" % (d, "IncrementKey" if was["key"] > 0 else "DecrementKey"))
         if not v["play"]:
             press(ch, 10)
     for ch, d in ((4, 1), (5, 2)):

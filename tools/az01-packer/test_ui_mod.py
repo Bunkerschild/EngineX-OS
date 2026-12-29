@@ -4830,7 +4830,7 @@ class ShadowDisplayTest(unittest.TestCase):
         names = ("scDeckLocked", "scPhaseMeterOf", "scWaveformPositionOf", "scBeatAt", "scBeatWanted", "scShadowVisible", "scShadowDeckFor", "scShadowData", "scShadowRate", "scShadowPosition",
                  "scShadowBeatIndex", "scShadowBeatAt", "scShadowGrid", "scShadowNextCue", "scShadowCuesFor", "scShadowAsset",
                  "scShadowProperties", "scShadowTick", "scShadowPost", "scShadowPoll", "scShadowPollIdle", "scShadowDisplayFetch", "scShadowSameSample", "scShadowApplyDisplay", "scShadowCovers", "scShadowStands", "scShadowArrivalLook", "scShadowBusy", "scShadowApplyAll", "scNextCueInfo", "scNextCueCompute", "scCueProps", "scCueBeatsLeft", "scCueTickFor", "scCueStep", "scCueTableOf", "scCueCount", "scCueWatch", "scCueFeedTick", "scCueFeedLine", "scCuePlayhead",
-                 "scShadowApply", "scShadowFeed", "scShadowEmpty", "scShadowScratchLine", "scShadowScratchRelease", "scShadowSpeed", "scShadowCues", "scShadowBeat",
+                 "scShadowApply", "scShadowFeed", "scShadowEmpty", "scShadowScratchLine", "scShadowScratchRelease", "scShadowSpeed", "scShadowCues", "scShadowOwnCues", "scShadowBeat",
                  "scBrowserVisible", "scShadowLoad", "scShadowWrong", "scShadowHolds", "scShadowEndGap", "scShadowEnd",
                  "scShadowSeek", "scShadowMirror", "scShadowMirrorOff", "scShadowLink", "scShadowLinkEdge", "scPress", "scGcCheck", "scShadowWake", "scShadowAnyPlaying",
                  "scShadowLine", "scShadowLandingSeek", "scShadowLandingTick", "scShadowBend", "scShadowBendEnd", "scShadowNudgeTick", "scShadowNudgeDrop", "scShadowNudgeEnd", "scShadowLoopTick", "scShadowMasterBack", "scPressWrite", "scMasterPresses",
@@ -4869,7 +4869,7 @@ Object.assign(globalThis, {
     scShadowPrev: {}, scShadowCueCache: {}, scShadowPostAt: 0, scShadowPollAt: now, scShadowDebug: false,
     scShadowActiveDeck: 0, scPairedOn: false, scPairedEmpty: 0, scPausedShadowFollow: false, scShadowFeedSent: {}, scShadowFeedPlaying: 0,
     scShadowLead: 0, scShadowPeerLead: 0, scShadowPeerPlaying: false, scShadowMasterAt: 0,
-    scShadowGen: 0, scShadowVer: 0, scShadowIdle: false, scShadowLinePaths: [], scShadowFrame: 17, scCueInfoCache: {}, scCueInfoMemo: {}, scCuePropCache: {}, scCueTexts: [], scCueProbe: 0, scCueNoBeat: 0,
+    scShadowCueSeen: {}, scShadowGen: 0, scShadowVer: 0, scShadowIdle: false, scShadowLinePaths: [], scShadowFrame: 17, scCueInfoCache: {}, scCueInfoMemo: {}, scCuePropCache: {}, scCueTexts: [], scCueProbe: 0, scCueNoBeat: 0,
     scCueInfo1: null, scCueInfo2: null, scCueInfo3: null, scCueInfo4: null, scCueShown1: {}, scCueShown2: {}, scCueShown3: {}, scCueShown4: {}, scCueTable1: null, scCueTable2: null, scCueTable3: null, scCueTable4: null,
     scTr() { throw Error('Engine access forbidden'); },
     Planck: { getProperty() { throw Error('Engine access forbidden'); } }
@@ -5293,6 +5293,79 @@ local = 1.4;
 scShadowBeat(2, at, {bpm: 120, beat: 2.4}, 0, now);
 assert.deepEqual(presses, ['/Engine/Deck2/Track/OffsetPhaseBackward']);
 assert.equal(at.beatTries, 1);
+""")
+
+    OWN_DECK = r"""
+// A deck of this player's own Engine: hot cues, CUE point, and what is pressed on it.
+const own = {}, presses = [];
+scShadowEngineMask = 1 << 2;
+const cue = (i, p) => own[i] = {p: p, n: 'Cue ' + i, c: '#00ff00'};
+let cuePoint = 100;
+globalThis.scPress = path => { presses.push(path); const m = /DeleteQuickCue(\d)$/.exec(path); if (m) delete own[m[1]]; };
+globalThis.scTr = path => {
+    const m = /^\/Engine\/Deck2\/Track\/(?:QuickCue(\d)(Exists|Position|SetPosition|Name|Color)|(CuePosition))$/.exec(path);
+    assert(m, path);
+    if (m[3]) return {get value() { return cuePoint; }, set value(v) { cuePoint = v; }};
+    const i = m[1];
+    return {get state() { return !!own[i]; }, get value() { return own[i] ? own[i].p : 0; },
+        set value(v) { assert.equal(m[2], 'SetPosition'); if (own[i]) own[i].p = v; else own[i] = {p: v, n: '', c: '#ffffff'}; },
+        get string() { return own[i] ? own[i].n : ''; }, set string(v) { own[i].n = v; },
+        get color() { return own[i] ? own[i].c : ''; }, set color(v) { own[i].c = v; }};
+};
+const at = {}, at_ = () => Object.keys(own).map(i => i + ':' + own[i].p).join(' ');
+const says = (list, cuePos, more) => { now += 2000; scShadowCues(2, at, Object.assign({id: 'net://a/STICK/song.wav', ownFile: true,
+    cues: list && list.map(([i, p, n, c]) => ({i: i, p: p, n: n || 'Cue ' + i, c: c || '#00ff00'})), cuePos: cuePos === undefined ? 100 : cuePos}, more), now); };
+"""
+
+    def test_the_other_players_old_list_takes_no_cue_off_this_players_own_drive_606(self):
+        # Two linked players hold one song, and its drive is in this player. The cable is out, a hot cue is set here, the cable is back: the other
+        # player's list does not know it. Until now that list was the truth: the cue went from the deck and from the DJ's drive.
+        self.js(self.OWN_DECK + r"""
+cue(1, 1000); cue(2, 2000);
+says([[1, 1000], [2, 2000]]); says([[1, 1000], [2, 2000]]);
+cue(4, 4000); own[1].p = 1500; cuePoint = 700; // set, moved, and the CUE point moved, while the cable was out
+for (let i = 0; i < 4; i++) says([[1, 1000], [2, 2000]]);
+says([[1, 1000]]); says([]); says([]); // and it lost others of them meanwhile
+assert.deepEqual(presses, []);
+assert.equal(at_(), '1:1500 2:2000 4:4000');
+assert.equal(cuePoint, 700);
+""")
+
+    def test_what_the_other_player_sets_on_this_players_song_comes_over_606(self):
+        # Engine itself no longer brings its cues to this drive once the cable was out.
+        self.js(self.OWN_DECK + r"""
+cue(1, 1000);
+says([[1, 1000]]);
+says([[1, 1000], [5, 5000, 'Drop', '#ff0000']]); // new there
+assert.equal(at_(), '1:1000 5:5000'); assert.deepEqual(own[5], {p: 5000, n: 'Drop', c: '#ff0000'});
+says([[1, 1200], [5, 5000, 'Break', '#ff0000']], 900); // moved, renamed, and the CUE point moved
+assert.equal(at_(), '1:1200 5:5000'); assert.equal(own[5].n, 'Break'); assert.equal(cuePoint, 900);
+own[1].p = 1250; // moved here as well, after its last word: ours stays
+says([[1, 1300], [5, 5000, 'Break', '#ff0000']], 900);
+assert.equal(own[1].p, 1250);
+// A list that comes while Engine loads says nothing, and neither does the first one behind it.
+says(null); cue(6, 6000); says([[1, 1300]]); assert.equal(at_(), '1:1250 5:5000 6:6000');
+// Another song: its first list is only looked at.
+says([[3, 3000]], 50, {id: 'net://a/STICK/other.wav'}); assert.equal(own[3], undefined);
+assert.deepEqual(presses, []);
+""")
+
+    def test_a_copy_still_takes_the_other_players_cues_as_they_are(self):
+        self.js(self.OWN_DECK + r"""
+cue(1, 1000); cue(3, 3000);
+const copy = {ownFile: undefined};
+says([[1, 1100], [2, 2000]], 300, copy); says([[1, 1100], [2, 2000]], 300, copy);
+assert.equal(at_(), '1:1100 2:2000'); assert.deepEqual(presses, ['/Engine/Deck2/Track/DeleteQuickCue3']); assert.equal(cuePoint, 300);
+""")
+
+    def test_the_grid_of_this_players_own_song_is_not_shifted(self):
+        self.js(r"""
+const presses = [];
+scShadowEngineMask = 1 << 2;
+globalThis.scTr = p => p === '/Engine/Deck2/BeatNumber' ? {unnormalized: 1.4} : {};
+globalThis.scPress = p => presses.push(p);
+scShadowBeat(2, {}, {ownFile: true, bpm: 120, beat: 2.4}, 0, now);
+assert.deepEqual(presses, []);
 """)
 
     def test_interpolation_pause_jump_and_expiry(self):
