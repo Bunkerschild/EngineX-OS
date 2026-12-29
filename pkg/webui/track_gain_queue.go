@@ -93,7 +93,8 @@ type trackGainQueue struct {
 	// Totals since the process started.
 	measured, failedTotal int
 	// The backfill's own run (POST .../backfill): counters reset when a new run starts.
-	bf trackGainBackfill
+	bfSeq uint64
+	bf    trackGainBackfill
 }
 
 // trackGainSlot is what the worker is doing.
@@ -108,6 +109,7 @@ type trackGainFailKey struct {
 }
 
 type trackGainBackfill struct {
+	run     uint64
 	state   string // "", scanning, running, done, canceled
 	started time.Time
 	// Found by the scan, and what has become of them.
