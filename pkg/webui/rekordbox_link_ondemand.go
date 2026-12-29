@@ -447,6 +447,8 @@ func parseProcNetARPLANPeers(content string, ownIPs map[string]bool) []string {
 	return out
 }
 
+var engineSocketInodesFn = engineSocketInodes
+
 func (s *Server) discoverEngineLinkTCPPeers(ctx context.Context) []string {
 	if ctx.Err() != nil {
 		return nil
@@ -457,22 +459,35 @@ func (s *Server) discoverEngineLinkTCPPeers(ctx context.Context) []string {
 	if fn != nil {
 		return fn(ctx)
 	}
-	inodes := engineSocketInodes(ctx)
+	var tables [2]string
+	for i, p := range [...]string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if raw, err := s.readProcFile(p); err == nil {
+			tables[i] = string(raw)
+		}
+	}
+	own := localIPv4Set()
+	// Avoid walking Engine's FDs unless at least one TCP row could be a peer.
+	// This pass only decides whether to check ownership; it never returns peers.
+	if len(parseProcNetTCPLANPeers(tables[0], own, nil)) == 0 && len(parseProcNetTCPLANPeers(tables[1], own, nil)) == 0 {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	inodes := engineSocketInodesFn(ctx)
 	if len(inodes) == 0 || ctx.Err() != nil {
 		return nil
 	}
-	own := localIPv4Set()
 	seen := map[string]bool{}
 	var out []string
-	for _, p := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+	for _, table := range tables {
 		if ctx.Err() != nil {
 			return out
 		}
-		raw, err := s.readProcFile(p)
-		if err != nil {
-			continue
-		}
-		for _, ip := range parseProcNetTCPLANPeers(string(raw), own, inodes) {
+		for _, ip := range parseProcNetTCPLANPeers(table, own, inodes) {
 			if !seen[ip] {
 				seen[ip] = true
 				out = append(out, ip)
