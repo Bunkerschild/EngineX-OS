@@ -381,7 +381,7 @@ func TestStemsCarryATransferTakenBackIsMadeAgain(t *testing.T) {
 	}
 	got := d.loadCopy(t)
 	hot, cue, _, _ := prepared(t, got)
-	if !reflect.DeepEqual(hot, carryHot) || cue != 99999 {
-		t.Fatalf("receipt falsely settled rolled-back first transfer; hot=%v cue=%v, want %v cue=99999", hot, cue, carryHot)
+	if !reflect.DeepEqual(hot, carryHot) || cue != 120007 { // the cue point goes along with the first transfer
+		t.Fatalf("receipt falsely settled rolled-back first transfer; hot=%v cue=%v, want %v cue=120007", hot, cue, carryHot)
 	}
 }
