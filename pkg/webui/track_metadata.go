@@ -14,14 +14,15 @@ import (
 )
 
 type trackMetadataPostReq struct {
-	Drive       string `json:"drive"`
-	TrackID     int64  `json:"trackId"`
-	TrackURI    string `json:"trackUri,omitempty"`
-	NetworkPath string `json:"trackNetworkPath,omitempty"`
-	StockEdit   bool   `json:"stockEdit,omitempty"` // the deck itself shows the new text already; decides nothing here
-	Genre       string `json:"genre"`
-	Comment     string `json:"comment"`
-	Label       string `json:"label"`
+	Mount       mountParam `json:"mount"`
+	Drive       string     `json:"drive"`
+	TrackID     int64      `json:"trackId"`
+	TrackURI    string     `json:"trackUri,omitempty"`
+	NetworkPath string     `json:"trackNetworkPath,omitempty"`
+	StockEdit   bool       `json:"stockEdit,omitempty"` // the deck itself shows the new text already; decides nothing here
+	Genre       string     `json:"genre"`
+	Comment     string     `json:"comment"`
+	Label       string     `json:"label"`
 }
 
 type trackMetadataResponse struct {
@@ -49,6 +50,11 @@ func (s *Server) handleTrackMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	driveDir, drive, trackID, err := s.resolveTrackDrive(r.Context(), req.Drive, req.TrackID, req.TrackURI, req.NetworkPath)
+	ctx, changed := s.guardMount(r.Context(), driveDir, req.Mount.value)
+	if changed != nil {
+		refuseChangedDrive(w)
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
@@ -71,7 +77,7 @@ func (s *Server) handleTrackMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	// The edit is written, or queued, under the volume's lock. Busy: nothing is written and the
 	// caller is told so (#336 Go review R13).
-	ctx, release, err := enginedb.HoldForEdit(r.Context(), driveDir)
+	ctx, release, err := enginedb.HoldForEdit(ctx, driveDir)
 	if err != nil {
 		fail(w, http.StatusConflict, err)
 		return

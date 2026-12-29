@@ -30,6 +30,7 @@ type queuedEdits struct {
 // queueSeen is a queue file as it was read last. The drive list is asked for often and a large queue
 // is half a megabyte on a card that plays: it is read again only when it is another file.
 type queueSeen struct {
+	mount string
 	size  int64
 	mod   time.Time
 	edits queuedEdits
@@ -50,7 +51,7 @@ func queueRoots(d dropDrive) []string {
 	return roots
 }
 
-func readQueue(root string) (queuedEdits, bool) {
+func readQueue(root, mount string) (queuedEdits, bool) {
 	path := filepath.Join(root, "Engine Library", "Database2", enginedb.PendingFile)
 	st, err := os.Lstat(path)
 	queueMu.Lock()
@@ -59,7 +60,7 @@ func readQueue(root string) (queuedEdits, bool) {
 		delete(queueFiles, path)
 		return queuedEdits{}, false
 	}
-	if c, ok := queueFiles[path]; ok && c.size == st.Size() && c.mod.Equal(st.ModTime()) {
+	if c, ok := queueFiles[path]; ok && c.mount == mount && c.size == st.Size() && c.mod.Equal(st.ModTime()) {
 		return c.edits, true
 	}
 	var q queuedEdits
@@ -72,7 +73,7 @@ func readQueue(root string) (queuedEdits, bool) {
 			q.Why, q.Applied = note.Why, note.Applied
 		}
 	}
-	queueFiles[path] = queueSeen{st.Size(), st.ModTime(), q}
+	queueFiles[path] = queueSeen{mount, st.Size(), st.ModTime(), q}
 	return q, true
 }
 
@@ -80,7 +81,7 @@ func readQueue(root string) (queuedEdits, bool) {
 func driveQueue(d dropDrive) *queuedEdits {
 	var sum *queuedEdits
 	for _, root := range queueRoots(d) {
-		q, ok := readQueue(root)
+		q, ok := readQueue(root, d.Mount)
 		switch {
 		case !ok || q.Total == 0 && q.Why == "":
 		case sum == nil:
@@ -105,17 +106,24 @@ func driveQueue(d dropDrive) *queuedEdits {
 // queueDiscard answers POST /api/library/queue/discard?drive=<name>: the waiting edits of the drive are
 // thrown away. The library is not touched; {discarded: how many}.
 func (s *Server) queueDiscard(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimSpace(r.URL.Query().Get("drive"))
+	q := r.URL.Query()
+	name := strings.TrimSpace(q.Get("drive"))
+	mount := queryMount(q)
 	for _, d := range s.dropDrives() {
 		if name == "" || d.Name != name {
 			continue
+		}
+		ctx, err := s.guardMount(r.Context(), d.Path, mount)
+		if err != nil {
+			refuseChangedDrive(w)
+			return
 		}
 		n := 0
 		for _, root := range queueRoots(d) {
 			if !enginedb.HasPending(root) {
 				continue
 			}
-			counts, err := enginedb.DiscardPending(r.Context(), root)
+			counts, err := enginedb.DiscardPending(ctx, root)
 			if err != nil {
 				code := http.StatusConflict
 				if isReadOnlyFSError(err) {
@@ -128,6 +136,10 @@ func (s *Server) queueDiscard(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Printf("stream-sync: %d queued library edits of a drive discarded from the Web Console", n)
 		respond(w, map[string]int{"discarded": n})
+		return
+	}
+	if mount != nil {
+		refuseChangedDrive(w)
 		return
 	}
 	fail(w, http.StatusNotFound, errors.New("drive not found"))
@@ -154,7 +166,12 @@ func (s *Server) saveQueued(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), saveQueuedTime)
+	guarded, err := s.guardMount(r.Context(), root, queryMount(r.URL.Query()))
+	if err != nil {
+		refuseChangedDrive(w)
+		return
+	}
+	ctx, cancel := context.WithTimeout(guarded, saveQueuedTime)
 	defer cancel()
 	asked := time.Now()
 	res, err := enginedb.ApplyPendingEdits(ctx, root)
@@ -162,8 +179,12 @@ func (s *Server) saveQueued(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(20 * time.Millisecond)
 		res, err = enginedb.ApplyPendingEdits(ctx, root)
 	}
+	if errors.Is(err, errDriveChanged) {
+		refuseChangedDrive(w)
+		return
+	}
 	if left := res.Left.Total(); left > 0 && !errors.Is(err, enginedb.ErrLibraryInUse) {
-		_ = enginedb.NotePending(r.Context(), root, res.Why, res.Detail) // the page says why they still wait
+		_ = enginedb.NotePending(guarded, root, res.Why, res.Detail) // the page says why they still wait
 	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)

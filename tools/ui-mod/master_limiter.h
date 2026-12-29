@@ -237,6 +237,7 @@ struct sc_gain {
     float hold, release; /* below full scale: the recent peak against `full` that holds a boost under it, instant up, ~100 ms down */
     float part[SC_GAIN_PARTS]; /* the greatest peak of each of the last half seconds of music, against `full` */
     unsigned at, frames;       /* the one that is being filled, and how much of it */
+    int leaving;               /* switched off: whatever plays, back to unity at the pace of a falling gain */
 };
 
 static inline void sc_gain_set_rate(struct sc_gain *s, unsigned rate)
@@ -268,7 +269,11 @@ static inline void sc_gain_planar(struct sc_gain *s, float *l, float *r, unsigne
         if (b <= 3.0e38f && b > peak) peak = b;
     }
     float g0 = s->gain > 0.0f ? s->gain : 1.0f, g1 = g0;
-    if (peak >= SC_GAIN_GATE * full) {
+    if (s->leaving) {
+        const float k = (float)frames / s->down;
+        g1 = g0 + (1.0f - g0) * (k > 1.0f ? 1.0f : k);
+        if (g1 < 1.001f) g1 = 1.0f;
+    } else if (peak >= SC_GAIN_GATE * full) {
         const float loud = peak / full; /* the follower is kept against `full`, so that a level knob does not move it */
         float n = (float)frames, fall = n / s->fall;
         if (fall > 1.0f) fall = 1.0f;

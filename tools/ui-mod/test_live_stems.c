@@ -310,6 +310,64 @@ static void transitions(void)
     assert(last == .75f);
 }
 
+/* The pieces are cut out of one sound: over a joint it goes on as it was. The fade there held the last sample for 128 frames, a thump every four seconds
+ * beside a muted bass with Key Lock on (#606). A real break is still faded, see above. */
+static double tone(unsigned k, int64_t t) { return (k ? 5000 : 12000) * sin(6.283185307179586 * (k ? 3100.0 : 55.0) * (double)t / 44100); }
+static void tone_slot(unsigned index, int64_t start, unsigned frames)
+{
+    publish(index, start, frames, 4, (int16_t[]){0, 0, 0, 0});
+    struct ls_shm_slot *s = slot(index);
+    for (unsigned k = 0; k < 2; k++)
+        for (unsigned i = 0; i < frames; i++) {
+            const int v = (int)lrint(tone(k, start + i));
+            PUT(&s->pcm[k * frames + i], (uint32_t)(uint16_t)v | (uint32_t)(uint16_t)-v << 16);
+        }
+}
+static float joint_error(int64_t from, int64_t to, unsigned block, const float gains[4])
+{
+    float most = 0;
+    for (int64_t at = from; at < to; at += block) {
+        for (unsigned i = 0; i < block; i++) { /* the whole song */
+            left[i] = (float)(lrint(tone(0, at + i)) + lrint(tone(1, at + i))) / 32768.f;
+            right[i] = -left[i];
+        }
+        mix(at, block, gains);
+        for (unsigned i = 0; i < block; i++) {
+            const float want = (gains[0] * (float)lrint(tone(0, at + i)) + gains[1] * (float)lrint(tone(1, at + i))) / 32768.f;
+            most = fmaxf(most, fmaxf(fabsf(out_l[i] - want), fabsf(out_r[i] + want)));
+        }
+    }
+    return most;
+}
+static void joints(void)
+{
+    static const float low[] = {1, 0, 0, 0}, high[] = {0, 1, 0, 0}, both[] = {1, 1, 0, 0};
+    static const float *const sets[] = {low, high, both};
+    for (unsigned g = 0; g < 3; g++)
+        for (unsigned block = 32; block <= 512; block += 60) { /* the joint falls inside of a block, on its first frames and between two blocks */
+            for (unsigned size = 960; size <= 1024; size += 16) {
+                prepare(2, 4, 1024);
+                for (unsigned k = 0; k < 5; k++)
+                    tone_slot((k * 7 + 3) % 16, k * size, size);
+                const int64_t in = (256 / block + 1) * block; /* with its own fade */
+                joint_error(0, in, block, sets[g]);
+                const float off = joint_error(in, (int64_t)(5 * size / block) * block, block, sets[g]);
+                assert(off < 1e-6f);
+            }
+        }
+    /* A piece that is written anew with the same sound, and the last part that comes back where nothing else is missing: nothing to hide, either. */
+    prepare(2, 4, 1024);
+    tone_slot(2, 0, 1024);
+    joint_error(0, 256, 64, both);
+    tone_slot(2, 0, 1024);
+    assert(joint_error(256, 512, 64, both) < 1e-6f);
+    assert(joint_error(512, 768, 64, unity) < 1e-6f);
+    for (unsigned i = 0; i < N; i++) {
+        left[i] = .75f;
+        right[i] = -.75f;
+    }
+}
+
 static int stop_writer;
 static unsigned published;
 static void *writer(void *unused)
@@ -644,6 +702,8 @@ int main(void)
     puts("PASS map bounds, invalid/stale/odd/partial fallback, in-place");
     transitions();
     puts("PASS linear fades: mix, stems, seek, split slots, reversal, missing coverage, clamp");
+    joints();
+    puts("PASS joints: the sound goes on from one piece to the next");
     stress();
     puts("PASS concurrent writer / rapid seek");
     single_frames();

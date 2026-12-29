@@ -84,6 +84,7 @@ struct ls_deck_rt_state {
     unsigned mode; /* 0 = original mix; otherwise slot index + 1 */
     unsigned remaining, fade_len, from_mix;
     float edge[2], source[2];
+    float steps[2]; /* the largest step from one sample to the next at the end of the last block */
     float (*scratch)[2]; /* LS_MAX_BLOCK of them; do not commit before validation */
 };
 
@@ -200,12 +201,46 @@ static inline void ls_stage(const struct ls_span *p, unsigned channels,
     }
 }
 
-static inline void ls_transition(struct ls_deck_rt_state *rt,
-                                const struct ls_span *p, int seek)
+/* The largest step between neighbours in n samples, `stride` floats apart. */
+enum { LS_NEAR = 16 };
+static inline float ls_largest_step(const float *x, unsigned stride, unsigned n)
+{
+    float most = 0.f;
+    for (unsigned i = 1; i < n; i++) {
+        const float d = __builtin_fabsf(x[i * stride] - x[(i - 1) * stride]);
+        if (d > most)
+            most = d;
+    }
+    return most;
+}
+
+/* Does what comes now (n samples of each side, `stride` floats apart) go on from the last sample that was played? The step into it is no larger than
+ * twice the steps around it. The pieces of a song are cut out of one sound, so the next one does; a fade there held one sample for 128 frames: a thump
+ * every four seconds, plain to hear beside a muted bass. */
+static inline int ls_goes_on(const struct ls_deck_rt_state *rt, const float before[2], const float *l, const float *r, unsigned stride, unsigned n)
+{
+    if (n > LS_NEAR)
+        n = LS_NEAR;
+    const float *const side[2] = {l, r};
+    for (unsigned c = 0; c < 2; c++) {
+        const float after = ls_largest_step(side[c], stride, n);
+        if (!(__builtin_fabsf(side[c][0] - rt->edge[c]) <= 2.f * (before[c] > after ? before[c] : after)))
+            return 0;
+    }
+    return 1;
+}
+
+static inline void ls_transition(struct ls_deck_rt_state *rt, const struct ls_span *p, int seek,
+                                const float before[2], const float *l, const float *r, unsigned stride, unsigned left)
 {
     unsigned mode = p ? p->mode : 0;
     if (rt->mode == mode && (!mode || (!seek && rt->seq == p->seq)))
         return;
+    if (rt->mode && !seek && ls_goes_on(rt, before, l, r, stride, left)) { /* nothing to hide; a fade that still runs goes on, too */
+        rt->mode = mode;
+        rt->seq = p ? p->seq : 0;
+        return;
+    }
     unsigned n = rt->fade_frames ? rt->fade_frames : 128;
     int dry = !rt->mode && !rt->remaining;
     rt->fade_len = rt->remaining = n < 256 ? n : 256;
@@ -286,10 +321,20 @@ static inline int ls_mix_block(const struct ls_shm_region *shm,
     if (LS_LOAD(shm->header.active) != 1 || LS_LOAD(shm->header.generation) != gen)
         goto bypass;
 
-    ls_transition(rt, wet ? p : NULL, start_frame != rt->next_frame);
+    if (wet)
+        ls_transition(rt, p, start_frame != rt->next_frame, rt->steps, rt->scratch[0], rt->scratch[0] + 1, 2, cut);
+    else
+        ls_transition(rt, NULL, start_frame != rt->next_frame, rt->steps, in_l, in_r, 1, frames);
     for (unsigned i = 0; i < frames; i++) {
-        if (i == cut)
-            ls_transition(rt, p + 1, 0);
+        if (i == cut) {
+            const unsigned n = i < LS_NEAR ? i : LS_NEAR;
+            float before[2] = {ls_largest_step(out_l + i - n, 1, n), ls_largest_step(out_r + i - n, 1, n)};
+            if (n < LS_NEAR)
+                for (unsigned c = 0; c < 2; c++)
+                    if (rt->steps[c] > before[c])
+                        before[c] = rt->steps[c];
+            ls_transition(rt, p + 1, 0, before, rt->scratch[i], rt->scratch[i] + 1, 2, frames - i);
+        }
         float t = 1.f;
         if (rt->remaining)
             t -= (float)--rt->remaining / rt->fade_len;
@@ -299,6 +344,9 @@ static inline int ls_mix_block(const struct ls_shm_region *shm,
         out_l[i] = rt->edge[0] = ls_sample(l, wet ? rt->scratch[i][0] : l, sl, t);
         out_r[i] = rt->edge[1] = ls_sample(r, wet ? rt->scratch[i][1] : r, sr, t);
     }
+    const unsigned n = frames < LS_NEAR ? frames : LS_NEAR;
+    rt->steps[0] = ls_largest_step(out_l + frames - n, 1, n);
+    rt->steps[1] = ls_largest_step(out_r + frames - n, 1, n);
     rt->next_frame = end;
     return wet;
 

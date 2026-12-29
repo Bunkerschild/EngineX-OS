@@ -132,6 +132,23 @@ static float peak_of(int pair, int *exact) {
     }
     return peak;
 }
+/* Auto-Gain switched on or off in the middle of a song: the largest step of the gain from one sample to the next over two seconds, and the gain of the first sample. */
+static float largest_step(int pair, float *first) {
+    float step = 0, last = 0;
+    for (int b = 0; b < 2 * RATE / N; b++) {
+        const unsigned from = at;
+        block();
+        for (int i = 0; i < N; i++) {
+            const float plain = song(from + (unsigned)i);
+            if (fabsf(plain) < level / 2) continue; /* near its zero the song says nothing about the gain */
+            const float now = buf[pair * 2][i] / plain;
+            if (last > 0) step = fmaxf(step, fabsf(now - last));
+            else if (first) *first = now;
+            last = now;
+        }
+    }
+    return step;
+}
 static float db(float v) { return 20.0f * log10f(v); }
 static float lin(float v) { return powf(10.0f, v / 20.0f); }
 
@@ -167,6 +184,36 @@ int main(void) {
         play(full * lin(-30), 14);
         got = peak_of(p, NULL) / (full * lin(-30));
         CHECK(fabsf(got - SC_GAIN_MAX) < 0.01f, "%s: a very quiet song gets all of +9 dB (%.2f)", who, got);
+    }
+
+    /* Its switch in the middle of a quiet song. The boost came and went from one sample to the next: up to 9 dB, a click (#606). */
+    static const struct { const char *code; float quiet; const char *name; } switched[] = {{"JC11\n", 0.0181f, "PRIME 4"}, {"JP21\n", 0.05f, "SC LIVE 4"}, {"RMZ2\n", 0.02f, "SYSTEM ONE"}};
+    for (unsigned k = 0; k < sizeof switched / sizeof *switched; k++) {
+        const char *who = switched[k].name;
+        float first = 0;
+        board(switched[k].code);
+        play(switched[k].quiet, 14);
+        const float up = peak_of(0, NULL) / level;
+        CHECK(up > 2.7f, "%s: a quiet song is up by %.2f", who, up);
+        settings("lang=en\n");
+        float step = largest_step(0, &first);
+        CHECK(step < 0.01f && fabsf(first - up) < 0.05f, "%s: switched off, the gain goes back from %.2f in steps of %.4f at most", who, first, step);
+        CHECK(peak_of(0, &exact) <= level * 1.0001f && exact, "%s: and after it the song is the song to the bit", who);
+        play(0.9f * switched[k].quiet, 20);
+        settings("auto_gain=1\n");
+        first = 0;
+        step = largest_step(0, &first);
+        CHECK(step < 0.01f && fabsf(first - 1.0f) < 0.01f, "%s: switched on again, it begins at %.2f and rises in steps of %.4f at most", who, first, step);
+        play(switched[k].quiet, 14);
+        CHECK(peak_of(0, NULL) / level > 2.7f, "%s: and comes up as before", who);
+        /* off and on again while it goes back: from where it is */
+        settings("lang=en\n");
+        for (int b = 0; b < 20; b++) block();
+        const float half = master_gain[0].gain;
+        settings("auto_gain=1\n");
+        first = 0;
+        step = largest_step(0, &first);
+        CHECK(half > 1.2f && half < 2.6f && step < 0.01f && fabsf(first - half) < 0.05f, "%s: switched on while it goes back, it goes on from %.2f (%.2f)", who, half, first);
     }
 
     /* The gate moved with the headroom: -35 dB under a full-level song is music there, 50 dB under it is not. */

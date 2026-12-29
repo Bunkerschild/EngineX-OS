@@ -945,6 +945,9 @@ func (p *pass) run(ctx context.Context, mountPath string) (skip string, err erro
 			return "", fmt.Errorf("%w: %w", errVolumeBusy, err)
 		}
 		defer unlock()
+		if err := rbstate.CheckMount(ctx); err != nil {
+			return "", err
+		}
 		// Re-check import state under the volume lock before binding the snapshot.
 		st, err = ImportState(p.mount)
 		switch {
