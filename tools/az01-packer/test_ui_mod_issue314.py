@@ -145,6 +145,10 @@ if (request !== oldEdit) {
 }
 assert.deepEqual([scComment, live.translator.string, scMetadataStatus],
     ['newer accepted edit', 'newer accepted edit', ''], 'the older rejection overwrote the newer accepted edit');
+scDeckTrackNetworkPath.translator.string = 'net://owner/Deck%20(Internal)/Music/own.wav';
+edit('internal'); request.finish(200, {drive: 'az01-internal', genre: 'House', comment: 'internal', label: 'L', pending: true});
+assert.equal(scMetadataStatus, 'Saved at the next start', 'the actual drive wins over the network path');
+
 
 """, text=True)
 

@@ -27324,8 +27324,8 @@ def edits(dev: bool):
     }
 
     // An edit goes into a library when Engine has let go of it: at the Eject, for the unit's own storage at the next start.
-    function scWaitingText() {
-        return root.scT(scMetadataDrive() === "az01-internal" ? "Saved at the next start" : "Saved to the drive at Eject")
+    function scWaitingText(drive) {
+        return root.scT((drive || scMetadataDrive()) === "az01-internal" ? "Saved at the next start" : "Saved to the drive at Eject")
     }
 
     // Which song the deck holds; "" when the song has no identity of its own.
@@ -27375,7 +27375,7 @@ def edits(dev: bool):
             scGenre = String(reply.genre || "")
             scComment = String(reply.comment || "")
             scLabel = String(reply.label || "")
-            scMetadataStatus = reply.pending ? scWaitingText() : ""
+            scMetadataStatus = reply.pending ? scWaitingText(reply.drive) : ""
         }
         req.onreadystatechange = function() {
             if (req.readyState !== 4) return
