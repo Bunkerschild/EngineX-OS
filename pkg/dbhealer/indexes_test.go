@@ -333,6 +333,72 @@ func TestUnreadableCueDoesNotResurrectFromOlderSnapshotWhenCleared(t *testing.T)
 	}
 }
 
+func TestHistoryDamagedCueDoesNotMaskLiveCueRecovery(t *testing.T) {
+	mount, path := checkedLibrary(t, 260)
+	r := insert(t, mount)
+	PublishMountSnapshot(t.Context(), mount, &r)
+	db := openPlain(t, path)
+	var original []byte
+	if err := db.QueryRow(`SELECT quickCues FROM PerformanceData WHERE trackId=2`).Scan(&original); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE PerformanceData SET quickCues=? WHERE trackId=2`, []byte{0, 0, 0, 9, 1})
+	mem := &checked{root: mount, uuid: "test-library-uuid", turn: 1}
+	tx, err := db.Begin()
+	if err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	hist := Report{history: true}
+	if err := healPerformance(withChecked(t.Context(), mem), tx, &hist); err != nil {
+		tx.Rollback()
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	mem.save(true, true)
+	if len(mem.known) < checkedLeast {
+		db.Close()
+		t.Fatalf("history pass did not populate checked cache: %d entries", len(mem.known))
+	}
+	tx, err = db.Begin()
+	if err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	live := Report{}
+	copies := &rowCopy{mount: mount}
+	if err := healPerformance(withRowCopy(withChecked(t.Context(), mem), copies), tx, &live); err != nil {
+		tx.Rollback()
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	copies.close()
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if live.ValuesRestored != 1 {
+		t.Fatalf("history cached unreadable row as clean: restored=%d known=%d", live.ValuesRestored, live.SongsKnown)
+	}
+	gotDB := openPlain(t, path)
+	defer gotDB.Close()
+	var got []byte
+	if err := gotDB.QueryRow(`SELECT quickCues FROM PerformanceData WHERE trackId=2`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, original) {
+		t.Fatal("live cue field was not restored from the verified copy")
+	}
+}
+
 // The mount hook writes the note itself, in C (tools/edisksd-hook: note_ejected_library; its test has the same words for the same
 // library): starting a program between Engine's release and the unmount takes a unit about as long as Engine may need to open the
 // library again.
