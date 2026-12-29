@@ -5428,7 +5428,7 @@ says([[1, 1000, 'Remote', '#00ff00']]);
 own[1].n = 'Local name';
 says([[1, 1000, 'Remote again', '#ff0000']]);
 assert.equal(own[1].n, 'Local name'); assert.equal(own[1].c, '#ff0000');
-own[1].c = '#0000ff';
+own[1].n = 'Remote again'; own[1].c = '#0000ff';
 says([[1, 1000, 'Remote final', '#ffff00']]);
 assert.equal(own[1].n, 'Remote final'); assert.equal(own[1].c, '#0000ff');
 """)
