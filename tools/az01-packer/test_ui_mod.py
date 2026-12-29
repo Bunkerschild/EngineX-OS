@@ -26408,8 +26408,8 @@ class OfflineLibraryBrowserTest(unittest.TestCase):
                 self.assertIn("http://127.0.0.1:8080/v1/enginex/offline/prepare", text)
                 self.assertIn("browseView.scOfflineLoadToDeck(firstDeck, scTrackRow.trackItem)", text)
                 self.assertIn("browseView.scOfflineLoadToDeck(modelData, scTrackRow.trackItem)", text)
-                self.assertIn("scOfflineDispatchDeckLoad(deck, loadPath, wasPlaying)", text)
-                self.assertIn("scOfflineDispatchDeckLoad(deck, trackPath, wasPlaying)", text)
+                self.assertIn("scOfflineDispatchDeckLoad(deck, loadPath, wasPlaying, playingTrack)", text)
+                self.assertIn("scOfflineDispatchDeckLoad(deck, trackPath, wasPlaying, playingTrack)", text)
                 self.assertIn("root.scTidalLoggedIn", text)
                 self.assertIn('root.scT("TIDAL (Engine)")', text)
                 # Zero background polling timers (only one-shot toast/confirm timers with repeat: false).
