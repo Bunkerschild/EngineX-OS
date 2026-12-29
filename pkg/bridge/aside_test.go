@@ -30,6 +30,40 @@ func damage(t *testing.T, mount string) []byte {
 	return b
 }
 
+func TestPendingEditsAreSetAsideWithDamagedLibrary(t *testing.T) {
+	mount := stick(t)
+	mountNow(t, mount, MountOptions{})
+	db := openStickDB(t, mount)
+	if _, err := db.Exec(`UPDATE Track SET path='../formerly.wav' WHERE id=1`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+	if err := enginedb.QueuePending(context.Background(), mount, func(p *enginedb.Pending) {
+		p.TrackMetadata = append(p.TrackMetadata, enginedb.PendingTrackMetadata{TrackID: 1, Comment: "for formerly"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	damage(t, mount)
+	for range 2 {
+		if _, err := ConvertDrive(context.Background(), mount, MountOptions{Unseen: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := query(t, mount, `SELECT comment FROM Track WHERE id=1`); len(got) != 1 || len(got[0]) != 1 || got[0][0] == "for formerly" {
+		t.Fatalf("the queued edit landed on the rebuilt track: %v", got)
+	}
+	live := filepath.Join(dbDir(mount), enginedb.PendingFile)
+	if _, err := os.Lstat(live); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the queued edit remained live: %v", err)
+	}
+	kept := filepath.Join(dbDir(mount), enginedb.PendingFile+".damaged")
+	b, err := os.ReadFile(kept)
+	if err != nil || !bytes.Contains(b, []byte("for formerly")) {
+		t.Fatalf("the queued edit was not kept beside the damaged library: %v", err)
+	}
+}
+
 // A library that cannot be read any more (Engine writes before its journal is on the drive) ended every later insertion of a
 // rekordbox stick in "database disk image is malformed", although the export beside it was whole. It is kept, and made anew.
 func TestALibrarySQLiteCannotReadIsSetAsideAndMadeAnew(t *testing.T) {
