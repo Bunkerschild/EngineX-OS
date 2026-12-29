@@ -83,7 +83,7 @@ func AskRoom(ctx context.Context, mount, kept string) (Room, error) {
 	}
 	need, fits := int64(0), RoomUsual
 	if kept != "" {
-		// The empty library's folder goes when the unit's takes its place, but never over history or other files.
+		// The empty library's folder goes when the unit's takes its place, but never over history or recovery files.
 		if fits = RoomMove; hasHistory(ctx, dir) || hasOtherDatabaseFiles(dir) {
 			fits = RoomOwn
 		}
@@ -167,8 +167,26 @@ func hasHistory(ctx context.Context, dir string) bool {
 	return err != nil || some
 }
 
-// hasOtherDatabaseFiles reports anything in Database2 besides the empty m.db and hm.db already checked.
-// RoomMove replaces the whole folder, including any recovery files, sidecar databases and queued edits.
+// engineEmptyEntry reports files that Engine can leave in an empty library.
+// The live library and its history are checked separately before a move.
+func engineEmptyEntry(e fs.DirEntry) bool {
+	name := e.Name()
+	if name == "OverviewData" {
+		return e.IsDir()
+	}
+	if !e.Type().IsRegular() {
+		return false
+	}
+	for _, base := range []string{"m.db", "hm.db", "sm.db", "stm.db"} {
+		if name == base || name == base+"-journal" || name == base+"-wal" || name == base+"-shm" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasOtherDatabaseFiles reports whether replacing Database2 would also remove
+// a recovery file, queued edits or anything outside the usual empty-library files and notes.
 func hasOtherDatabaseFiles(dir string) bool {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -178,7 +196,7 @@ func hasOtherDatabaseFiles(dir string) bool {
 		return true
 	}
 	for _, e := range entries {
-		if (e.Name() != "m.db" && e.Name() != "hm.db") || !e.Type().IsRegular() {
+		if !engineEmptyEntry(e) && !(e.Type().IsRegular() && ownName(e.Name())) {
 			return true
 		}
 	}

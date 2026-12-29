@@ -223,13 +223,36 @@ func TestRoomMoveDoesNotSweepOtherDatabaseFiles(t *testing.T) {
 	sqlFile(t, filepath.Join(dbDir(mount), "m.db"), `CREATE TABLE Information(uuid TEXT)`, `INSERT INTO Information VALUES('e')`,
 		`CREATE TABLE Track(id INTEGER PRIMARY KEY AUTOINCREMENT)`, `CREATE TABLE Playlist(id INTEGER)`)
 	sqlFile(t, filepath.Join(dbDir(mount), "hm.db"), `CREATE TABLE HistorylistEntity(id INTEGER)`)
-	if a := askRoom(t, mount, kept); a != RoomMove {
-		t.Errorf("only empty library and history: got %d, want %d", a, RoomMove)
+	for _, name := range []string{"sm.db", "stm.db"} {
+		sqlFile(t, filepath.Join(dbDir(mount), name), `CREATE TABLE Track(id INTEGER)`)
 	}
-	for _, name := range []string{asideName, asideState, "m.db.bak", "stm.db", "OverviewData/song.rgb"} {
+	// Stock Engine leaves these four databases, their empty journals and sometimes OverviewData.
+	for _, name := range []string{"m.db-journal", "hm.db-journal", "sm.db-journal", "stm.db-journal"} {
+		testfixture.Write(t, dbDir(mount), name, nil)
+	}
+	testfixture.Write(t, dbDir(mount), "OverviewData/e/song.rgb", []byte("rebuildable overview"))
+	if a := askRoom(t, mount, kept); a != RoomMove {
+		t.Errorf("Engine's empty library folder: got %d, want %d", a, RoomMove)
+	}
+	for _, db := range []string{"m.db", "hm.db", "sm.db", "stm.db"} {
+		for _, suffix := range []string{"-wal", "-shm"} {
+			testfixture.Write(t, dbDir(mount), db+suffix, nil)
+		}
+	}
+	for _, name := range []string{".rb-bridge-browse", ".enginex-checked"} {
+		testfixture.Write(t, dbDir(mount), name, []byte("rebuildable note"))
+	}
+	if a := askRoom(t, mount, kept); a != RoomMove {
+		t.Errorf("empty library with SQLite sidecars and our notes: got %d, want %d", a, RoomMove)
+	}
+	for _, name := range []string{asideName, asideName + "-2", asideState, "m.db.bak", "m.db.bak.beatgrid", "enginex-pending.json", "notes.txt"} {
 		t.Run(name, func(t *testing.T) {
 			mount := stick(t)
-			testfixture.Write(t, dbDir(mount), name, []byte("keep these bytes"))
+			if name == "m.db.bak.beatgrid" {
+				sqlFile(t, filepath.Join(dbDir(mount), name), `CREATE TABLE Track(id INTEGER)`, `INSERT INTO Track VALUES(1)`)
+			} else {
+				testfixture.Write(t, dbDir(mount), name, []byte("keep these bytes"))
+			}
 			was := stickTree(t, mount)
 			if a := askRoom(t, mount, kept); a != RoomOwn {
 				t.Errorf("would replace Database2: got %d, want %d", a, RoomOwn)
