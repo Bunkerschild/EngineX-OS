@@ -1,4 +1,6 @@
 """Deck broadcast controls without a firmware image or a network connection."""
+import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -14,6 +16,33 @@ class OnAirControls(unittest.TestCase):
             result = bp.place_on_air(source)
             self.assertEqual(result, quantize + bp.ON_AIR_BUTTON + "    NextButton {}\n" + bp.SOUNDSWITCH_BUTTON)
         self.assertEqual(bp.place_on_air(bp.SOUNDSWITCH_BUTTON), bp.ON_AIR_BUTTON + bp.SOUNDSWITCH_BUTTON)
+
+    @unittest.skipUnless(os.environ.get("ENGINEX_LAB"), "requires stock 5.4.0 QML")
+    def test_stock_layout(self):
+        qrc = Path(os.environ["ENGINEX_LAB"]) / "5.4.0/qrc"
+        patches = bp.edits(False)
+        def patched(rel):
+            path = bp.ROOT + "Views/" + rel
+            text = (qrc / path).read_text()
+            for before, after in patches[path]:
+                text = bp.patch(text, before, after, path)
+            return text
+
+        panel = patched("ControlCenter/Tabs/ControlCenterTab.qml")
+        self.assertEqual(panel.count(bp.ON_AIR_TILE), 1)
+        self.assertIn("id: scUber", panel)
+        bar = patched("StatusBar/LegacyStatusBar.qml")
+        result = bp.place_on_air(bar)
+        self.assertEqual(result.count(bp.ON_AIR_BUTTON), 1)
+        self.assertEqual(result.replace(bp.ON_AIR_BUTTON, ""), bar)
+        if bp.ON_AIR_BUTTON + bp.SOUNDSWITCH_BUTTON in result:
+            # Print component names only. Do not copy the vendor source into logs.
+            for path in (qrc / bp.ROOT / "Views/StatusBar").rglob("*.qml"):
+                names = re.findall(r"\b\w*[Qq]uantize\w*\b", path.read_text())
+                if names:
+                    print(path.name, sorted(set(names))[:12])
+            self.fail("No direct Quantize slot found in LegacyStatusBar")
+        self.assertIn("QuantizeButton", result.split(bp.ON_AIR_BUTTON)[0])
 
     def test_shared_controls(self):
         self.assertEqual(bp.load_dict()["Show Live Stream Controls"]["de"], "Livestream bereitstellen")

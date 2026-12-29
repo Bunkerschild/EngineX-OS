@@ -26,6 +26,7 @@ report() {
 }
 
 echo 'Checking German UI, login, language selectors and Gen-2 packer'
+report on-air go test -buildvcs=false -count=1 -v -run '^Test(DeckStateTracksOnlyExternalAudio|UIBroadcastSetting)$' ./pkg/broadcast ./pkg/webui
 report go go test -buildvcs=false -count=1 -v -run '^Test(ConsoleIsFullyTranslated|ConsoleDeckLanguageSwitchesLive|DeckNoticesFollowTheDecksLanguage|EveryPhoneTextHasEveryLanguage|PhonePagesDefaultToEnglishAndSwitchLanguage|ConsoleLoginScriptShowsTheMessageForEachRefusal|OwnListNamesFollowTheLanguage|SignInRowFollowsTheLanguage|BootNoticePollerOnceAndWordingShared|ConsoleBroadcastCardOffersIcecastWAVAndShoutcastAAC|ConsolePerformanceModeConfirmAndPausedHints|ConsoleSongsWithoutStems_549|WebConsoleSingleProlinkSwitch|ConsoleStemsBulk_546|ConsoleSafeModeAndStorageFullNotices|GermanKeyboardJC11S|ViewLayouts)$' ./pkg/webui ./pkg/bridge ./pkg/mods
 (cd "$packer" && report console python3 -m unittest -v test_german_console test_german_sandbox test_lang_switch_compare test_gen2_gate_tool.ImageTests)
 (cd tools/buildhost && report bundle python3 -m unittest -v test_german_images)
@@ -75,7 +76,7 @@ PY
 python3 -I tools/splash/splash_tool.py render --preset enginex-logo --stock "$work/splash.bin" --version "$version" \
     --png "$work/splash.png" --portrait-png "$work/portrait.png" --version-png "$work/version.png" \
     --prologue-version-png "$work/prologue.png"
-(cd "$ui" && report languages python3 -m unittest -v test_german test_pack_delta test_layout_notes)
+(cd "$ui" && report languages python3 -m unittest -v test_on_air_controls test_german test_pack_delta test_layout_notes)
 (cd "$packer" && PYTHONPATH=../ui-mod report live-ui python3 -m unittest -v \
     test_ui_mod.UiModSourceTest.test_i18n_translations_keep_english_lookups \
     test_ui_mod.EngineXChoiceRowsTest.test_language_is_a_row_of_buttons_and_copy_logins_keeps_its_label \

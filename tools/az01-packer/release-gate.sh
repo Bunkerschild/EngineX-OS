@@ -442,7 +442,13 @@ SH
         check "new: Streaming shows Beatport once (stock row hidden)" test "$(grep -acF "SCPROBE entry|$label|Beatport|1|" "$log")" -eq 1
         check "new: Streaming hides stock Tidal" bash -c "! grep -aqF 'SCPROBE entry|$label|Tidal|1|' '$log'"
         check "new: About shows EngineX OS $NEWV" grep -aqF "SCPROBE version|EngineX OS $NEWV " "$log"
-        check "new: Settings -> Services has the Live Stream entry (#50)" grep -aqF 'SCPROBE tile|ControlCenter_LiveStream|1|' "$log"
+        case "$PRODUCT" in
+            JP07|JP08|JP13|JP14)
+                check "new: standalone players keep the shared tracklist control" grep -aqF 'SCPROBE tile|EngineX_LocalStream|1|' "$log"
+                check "new: standalone players hide ON AIR controls" grep -aqF 'SCPROBE tile|ControlCenter_LiveStream|0|' "$log" ;;
+            *)
+                check "new: Settings -> Services has the Live Stream entry (#50)" grep -aqF 'SCPROBE tile|ControlCenter_LiveStream|1|' "$log" ;;
+        esac
         check "new: Control Center has the waveform style tile (#45)" grep -aqF 'SCPROBE tile|ControlCenter_WaveformStyle|1|' "$log"
         if [ "$PRODUCT" = JP07 ] || [ "$PRODUCT" = JP08 ] || [ "$PRODUCT" = JP13 ] || [ "$PRODUCT" = JP14 ]; then
             check "new: Control Center hides Fader Echo tiles on standalone player $PRODUCT (#52)" bash -c "grep -aqF 'SCPROBE tile|ControlCenter_UpfaderEcho|0|' '$log' && grep -aqF 'SCPROBE tile|ControlCenter_StockFaderEcho|0|' '$log'"

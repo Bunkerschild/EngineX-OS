@@ -1,7 +1,13 @@
 name: Build EngineX German Edition
-run-name: ${{ inputs.model || 'ALL' }} German Edition · ${{ github.run_number }}
+run-name: ${{ inputs.model || 'PRIME4PLUS' }} German Edition · ${{ github.run_number }}
 
 on:
+  # Check the real 5.4.0 QML on this prototype branch. Push runs never export an image.
+  push:
+    branches: [feature/on-air-controls]
+    paths:
+      - tools/ui-mod/test_on_air_controls.py
+      - tools/ui-mod/build_packs.py
   workflow_dispatch:
     inputs:
       model:
@@ -35,7 +41,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: enginex-german-${{ inputs.model || 'ALL' }}
+  group: enginex-german-${{ inputs.model || 'PRIME4PLUS' }}
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +54,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
-      MODEL: ${{ inputs.model || 'ALL' }}
+      MODEL: ${{ inputs.model || 'PRIME4PLUS' }}
       GROUP: ${{ matrix.group }}
       RECIPIENT: ${{ inputs.recipient }}
     steps:
@@ -64,7 +70,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: feature/german-localization
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Build and verify selected German images
@@ -73,7 +79,7 @@ jobs:
           set -euo pipefail
           commit=$(git rev-parse HEAD)
           echo "Building $commit"
-          echo "Source: feature/german-localization at $commit" >> "$GITHUB_STEP_SUMMARY"
+          echo "Source: $GITHUB_REF_NAME at $commit" >> "$GITHUB_STEP_SUMMARY"
           df -h "$RUNNER_TEMP"
           docker build -t enginex-de tools/buildhost
           work=$(mktemp -d)
