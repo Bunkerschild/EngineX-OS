@@ -415,6 +415,13 @@ func (p *SelfHostedProvider) filenameSearch(query string) []Track {
 		}
 	}
 	p.davWalk.mu.Unlock()
+	if songs := p.smbWalk.songs.Load(); songs != nil {
+		for _, song := range *songs {
+			if !seen[song.id] {
+				look(Track{ID: song.id, Title: song.title, Album: path.Dir(song.id), Provider: "smb"})
+			}
+		}
+	}
 	slices.SortFunc(hits, func(a, b hit) int {
 		if a.folder != b.folder {
 			if a.folder {

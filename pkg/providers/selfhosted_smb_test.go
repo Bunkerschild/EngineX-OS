@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,68 @@ func TestSMBNASListsNestedFoldersAndSkipsHousekeeping(t *testing.T) {
 	s.Stop()
 	if again, err := p.Playlists(ctx); err != nil || len(again) != len(lists) {
 		t.Fatalf("second page walked the share again: %+v %v", again, err)
+	}
+}
+
+// The store of single songs holds 5,000. One folder of that size pushed every other song out of it, and with it out of the search (#606): the walk keeps
+// the songs it has passed by itself, and the store has only those of folders that were opened.
+func TestSMBNASSearchKnowsMoreSongsThanTheStoreHolds(t *testing.T) {
+	s := testsmb.Start(t)
+	write := func(rel string) {
+		full := filepath.Join(s.Root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("ID3 fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 6 {
+		write(fmt.Sprintf("Big/File-%d.mp3", i))
+	}
+	write("House/Home Song.mp3")
+	write("A/B/C/D/E/Too Deep.mp3") // below the walk: known once its folder is opened
+	p := NewSelfHostedProvider(NASConfig{Protocol: "smb", URL: s.URL, Username: s.User, Password: s.Password}, nil)
+	p.maxCache = 3
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	found := func(query string, want ...string) {
+		t.Helper()
+		hits, err := p.Search(ctx, query)
+		var got []string
+		for _, h := range hits {
+			got = append(got, h.ID)
+			if h.Provider != "smb" || h.Album != filepath.ToSlash(filepath.Dir(h.ID)) {
+				t.Errorf("%q: %+v", query, h)
+			}
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q finds %q (%v), want %q", query, got, err, want)
+		}
+	}
+	if _, err := p.Playlists(ctx); err != nil {
+		t.Fatal(err)
+	}
+	found("home", "House/Home Song.mp3")
+	if tracks, err := p.Tracks(ctx, "House"); err != nil || len(tracks) != 1 {
+		t.Fatalf("House: %+v %v", tracks, err)
+	}
+	if tracks, err := p.Tracks(ctx, "Big"); err != nil || len(tracks) != 6 {
+		t.Fatalf("Big: %+v %v", tracks, err)
+	}
+	found("home", "House/Home Song.mp3") // once, though it was passed and opened
+	found("file-0", "Big/File-0.mp3")
+	found("deep")
+	if _, err := p.Tracks(ctx, "A/B/C/D/E"); err != nil {
+		t.Fatal(err)
+	}
+	found("deep", "A/B/C/D/E/Too Deep.mp3")
+	// Without a connection what is known is still found.
+	s.Stop()
+	found("home", "House/Home Song.mp3")
+	fresh := NewSelfHostedProvider(NASConfig{Protocol: "smb", URL: s.URL, Username: s.User, Password: s.Password}, nil)
+	if hits, err := fresh.Search(ctx, "home"); err == nil || len(hits) != 0 {
+		t.Errorf("a server that never answered: %+v %v", hits, err)
 	}
 }
 
