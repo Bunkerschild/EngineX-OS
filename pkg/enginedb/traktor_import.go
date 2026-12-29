@@ -808,6 +808,9 @@ func applyTraktorJob(ctx context.Context, root string, j *traktorJob, queued []P
 			return traktorApplied{}, m.err
 		}
 		res := m.applied
+		if res.result != "" { // the row is not this file's any more: another reason than "nothing new", which would be noted as done
+			return res, nil
+		}
 		if !m.changed() {
 			res.result, res.why = TraktorSkipped, WhyNothingNew
 			return res, nil

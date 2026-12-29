@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	tf "github.com/Cd1s/EngineX-OS/internal/testfixture"
+	"github.com/Cd1s/EngineX-OS/pkg/rekordbox"
 )
 
 // The fixture MP3 is LAME CBR at 44.1 kHz with an encoder delay of 576. Serato counts from the tag
@@ -423,4 +424,31 @@ func TestSeratoLoopAtTheStartKeepsItsLength(t *testing.T) {
 	if got[2] != nil && !approx(got[2].Start, seratoSamples(52)) {
 		t.Errorf("a loop behind the trimmed start moved: %+v", got[2])
 	}
+}
+
+// The file was replaced by one at another sample rate, and Engine has not analysed it again yet. With the library open on the unit the
+// import said "the library has all of it already" and noted the song as done: it was passed over for good (#606).
+func TestAnImportBesideAnOldAnalysisIsNotDone(t *testing.T) {
+	f := newSeratoFixture(t, tf.SeratoSampleMP3(), true)
+	var fresh []byte
+	if err := f.db.QueryRow("SELECT trackData FROM PerformanceData WHERE trackId=1").Scan(&fresh); err != nil {
+		t.Fatal(err)
+	}
+	old, err := EncodePerformance(rekordbox.Track{SampleRate: 48000, Duration: 300, BPM: 125}, &rekordbox.Analysis{Beats: []rekordbox.Beat{{Number: 1, BPM: 125, TimeMS: 20}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec("UPDATE PerformanceData SET trackData=? WHERE trackId=1", old.TrackData)
+	release := holdOpen(t, filepath.Join(f.root, "Engine Library", "Database2", "m.db"))
+	for _, dry := range []bool{true, false} {
+		if r := f.serato(t, TraktorOptions{DryRun: dry}); len(r.Tracks) != 1 || r.Tracks[0].Why != WhyRowChanged || r.Queued != 0 {
+			t.Fatalf("beside the old analysis, only looked at %v: %+v", dry, r)
+		}
+	}
+	release()
+	f.exec("UPDATE PerformanceData SET trackData=? WHERE trackId=1", fresh)
+	if r := f.serato(t, TraktorOptions{}); r.Imported != 1 {
+		t.Fatalf("after the new analysis: %+v", r)
+	}
+	checkSeratoSample(t, f)
 }

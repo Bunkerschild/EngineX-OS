@@ -326,9 +326,7 @@ func (s *Server) traktorNASRemotes(folder string) []enginedb.TraktorRemote {
 		shown := ref
 		if t.Provider == webdavScope {
 			if u, err := url.Parse(ref); err == nil {
-				if p, err := url.PathUnescape(u.Path); err == nil {
-					shown = p
-				}
+				shown = u.Path // decoded: once more would make "Mix%20A" the folder "Mix A"
 			}
 		}
 		if strings.ToLower(path.Ext(shown)) != ".mp3" {
