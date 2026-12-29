@@ -1082,6 +1082,27 @@ u = armed(50, 100); u.deck[2].speed = u.deck[2].hand = 0.5 + (101 / 126 - 1); u.
 u = armed(50, 100); const at = u.bpm(2); u.deck[2].plays = true; u.run(2500); assert.equal(u.root.scAm.phase, "wait"); assert.ok(Math.abs(u.bpm(2) - at) < 1e-6)
 """)
 
+    def test_a_tempo_set_by_hand_after_a_wide_mix_stays_when_the_next_song_is_loaded(self):
+        # The way back stepped aside for the hand, and the DJ's range came back with the pitch from before the mix all the same.
+        self.sim(self.FAR + """
+const next = u => { u.deck[2].plays = false; u.run(500); u.deck[2].song = list[2]; u.deck[2].pos = 0; u.run(1000) }
+const stays = (u, what) => { next(u); assert.equal(u.deck[2].speed, 0.65, what); assert.equal(u.deck[2].range, 50, what)
+  u.deck[2].plays = true; u.run(500); assert.ok(Math.abs(u.bpm(2) - 140.3) < 0.01, what + ": " + u.bpm(2))
+  // back within their own range by hand: the range is theirs again, and the tempo stays
+  u.deck[2].speed = u.deck[2].hand = 0.52; u.run(1000); assert.equal(u.deck[2].range, 8, what); assert.ok(Math.abs(u.bpm(2) - 122 * 1.02) < 0.01, what) }
+const set = u => { u.deck[2].speed = u.deck[2].hand = 0.65; u.run(500) }
+// paused on the way back
+let u = go(50); u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(1000); u.deck[2].plays = false; u.run(500); set(u); stays(u, "paused")
+// on the way back, the song playing
+u = go(50); u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(1000); set(u); stays(u, "on the way back")
+// right after the mix, before the way back has begun
+u = go(50); u.until(s => s.root.scAm.glide); u.run(300); set(u); stays(u, "right after the mix")
+// Back to Own BPM off
+u = go(50, x => { x.root.scAutoMixReturn = false }); u.until(s => s.starts.length === 1 && s.root.scAm.phase === "wait"); u.run(5000); set(u); stays(u, "way back off")
+// with the pitch fader, the mix is taken over
+u = go(50); u.until(s => s.root.scAm.phase === "mix"); u.run(2000); set(u); u.deck[1].plays = false; u.run(500); assert.equal(u.root.scAm.phase, "wait"); stays(u, "taken over")
+""")
+
     def test_the_three_choices_and_the_official_switch(self):
         self.sim("""
 const u = make({list: []}), r = u.root, calls = () => u.log.splice(0).map(l => l[1])

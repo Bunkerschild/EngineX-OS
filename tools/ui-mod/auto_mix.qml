@@ -342,17 +342,18 @@
 		const k = from / scAmPct(d), anew = (o, names) => { if (o) for (const n of names) if (o[n] >= 0) o[n] = 0.5 + (o[n] - 0.5) * k }
 		if (k === 1) return
 		anew(scAmPitch[d], ["was", "now"])
+		anew(scAmWide[d], ["left"])
 		anew(scAm.ways[d], ["to", "now", "hand"])
 		if (scAm.glide && scAm.glide.deck === Number(d)) anew(scAm.glide, ["to", "from", "wrote", "hand"])
 	}
 	// Auto Mix Range: the deck that comes in gets it for the mix when its own range is too narrow for the two tempos.
 	function scAmWiden(d, song, ratio) {
 		const t = root.scTr("/Engine/Deck" + d + "/SpeedRange")
-		if (!t || !scAutoMixRange || Math.abs(ratio - 1) * 100 < scAmPct(d) - 0.05 || scAmPct(d) >= scAutoMixRange) { if (scAmWide[d]) { scAmWide[d].song = song; scAmWide[d].due = false } return }
+		if (!t || !scAutoMixRange || Math.abs(ratio - 1) * 100 < scAmPct(d) - 0.05 || scAmPct(d) >= scAutoMixRange) { if (scAmWide[d]) { scAmWide[d].song = song; scAmWide[d].due = false; delete scAmWide[d].left } return }
 		const i = Array.from(t.entries || []).indexOf(String(scAutoMixRange))
 		if (i < 0) return
 		const w = scAmWide[d] || (scAmWide[d] = {was: t.index})
-		w.song = song; w.due = false
+		w.song = song; w.due = false; delete w.left
 		scAmRangeSet(d, i)
 		w.set = t.index
 	}
@@ -369,6 +370,8 @@
 			let pct = (speed.value - 0.5) * 2 * scAmPct(d)
 			if (Math.abs(pct) > theirs + 0.001) {
 				if (!gone || b.plays) continue // as wide as needed until the song is over
+				// Not what we have left there: set by hand since the mix. It stays, and the range as wide as it needs.
+				if (w.left !== undefined && Math.abs(speed.value - w.left) > 0.002) continue
 				// The song is over: the deck's own pitch from before the transition.
 				pct = scAmPitch[d] ? (scAmPitch[d].was - 0.5) * 2 * scAmPct(d) : 0
 				delete scAmPitch[d]
@@ -803,6 +806,7 @@
 		scAmPitchBack(scAm.out)
 		if (scAmWide[scAm.out]) scAmWide[scAm.out].due = true
 		if (scAmPitch[d] && speed) scAmPitch[d].now = handed ? -1 : speed.value
+		if (scAmWide[d] && speed) scAmWide[d].left = handed ? -1 : speed.value
 		if (scAm.unsync) { scAmKeepSpeed = d; scAm.unsync = false; scAmUnSync(d) }
 		scAmOver("")
 		if (!inTime && scAmWide[d]) scAmWide[d].due = true // on a beat it keeps the old one's tempo: as wide as needed until the song is over
@@ -863,6 +867,8 @@
 			for (const d of [scAm.out, scAm.into]) if (scAm.heard[d]) scAm.heard[d].touched = scAmNow
 		}
 		scAm.glide = null; scAm.unsync = false
+		const s = root.scTr("/Engine/Deck" + scAm.into + "/Speed")
+		if (scAmWide[scAm.into] && s && (scAm.phase === "mix" || scAm.phase === "close")) scAmWide[scAm.into].left = scAmTempoHanded(scAm.into) ? -1 : s.value
 		for (const d of [scAm.out, scAm.into]) if (scAmWide[d]) scAmWide[d].due = true
 		scAmOver(why)
 	}
@@ -885,6 +891,7 @@
 		if (bound || Math.abs(speed.value - g.wrote) > 0.002 || Math.abs(speed.softValue - g.hand) > 0.03 && speed.softValue !== speed.value) { scAm.glide = null; delete scAm.ways[g.deck]; return }
 		const k = Math.min(1, (now - g.at) / g.ms)
 		g.wrote = speed.value = k >= 1 ? g.to : g.from + (g.to - g.from) * k
+		if (scAmWide[g.deck]) scAmWide[g.deck].left = g.wrote
 		if (scAmPitch[g.deck]) scAmPitch[g.deck].now = g.wrote
 		if (w) w.now = g.wrote
 		if (k >= 1) { scAm.glide = null; delete scAm.ways[g.deck]; if (scAmWide[g.deck]) scAmWide[g.deck].due = true }
