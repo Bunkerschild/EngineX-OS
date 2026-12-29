@@ -2229,7 +2229,7 @@ pkill() { printf 'pkill %s\\n' "$*" >> "$KILLED"; }
             self.assertIn(line + '\n', unit)
         # Started once the units are loaded, without waiting; nothing waits for it, Engine included.
         start = [i for i, c in enumerate(cmds)
-                 if 'systemctl restart --no-block ' in c and 'enginex-data-grow.service' in c.split()]
+                 if 'systemctl start --no-block ' in c and 'enginex-data-grow.service' in c.split()]
         reload = [i for i, c in enumerate(cmds) if c.endswith('systemctl daemon-reload')]
         self.assertEqual(len(start), 1, cmds)
         self.assertTrue(reload and reload[0] < start[0], cmds)
@@ -2839,49 +2839,130 @@ ENGINEX_LEAVE_LOCKED=1 exec sh "$@"
             self.assertFalse(marker.exists())
             self.assertEqual(calls.read_text().splitlines(), ['leave --restore-tz'])
 
-    def test_s2_cold_boot_systemctl_calls_batched_and_edisksd_overlapped(self):
-        src = self.extract(self.build())
-        dest, run_dir = self.tmp / 'enginex', self.tmp / 'run'
-        (dest / 'bundle/lib').mkdir(parents=True)
+    def test_s2_activates_services_before_sd_and_waits_for_edisksd(self):
+        for old_units in (False, True):
+            with self.subTest(old_units=old_units):
+                first, _, text = self.s2_activation_runs(old_units)
+                order = ['daemon-reload|', 'udevadm control --reload-rules|']
+                if old_units:
+                    order += ['stop enginex-rb-bridge.service enginex-deemixd.service|']
+                order += ['restart --no-block enginex-stream-sync.service engine-guardian.service systemd-timesyncd.service|',
+                          'sd-highspeed boot|']
+                self.assertEqual(first[:len(order)], order, first)
+                disk = 'restart edisksd.service|'
+                self.assertEqual(first.count(disk), 1, first)
+                self.assertLess(first.index(disk), first.index('edisksd-ready|'), first)
+                self.assertEqual([line for line in first[len(order):] if line != disk],
+                                 ['start --no-block enginex-data-grow.service sshd.service|',
+                                  'start enginex-computer-mode-panel.service|', 'edisksd-ready|',
+                                  'restart --no-block engine.service|restart'], first)
+                # A late child may log its restart after the start batch. The dispatch order
+                # is fixed in the shell; ordering those two log entries is not.
+                end = text[text.index('# Sticks mounted before'):]
+                dispatch = ['systemctl restart edisksd.service &', 'systemctl start --no-block $start_units',
+                            'systemctl start enginex-computer-mode-panel.service', 'if check_gen2_tz_newer;',
+                            'wait "$edisksd_pid"', 'start_answer restart']
+                offsets = [end.index(line) for line in dispatch]
+                self.assertEqual(offsets, sorted(offsets))
+
+    def test_s2_second_activation_does_not_restart_data_grow_or_sshd(self):
+        _, second, _ = self.s2_activation_runs(False)
+        self.assertEqual(second, ['daemon-reload|', 'udevadm control --reload-rules|',
+                                  'restart --no-block enginex-stream-sync.service engine-guardian.service|',
+                                  'sd-highspeed boot|', 'start --no-block enginex-data-grow.service sshd.service|',
+                                  'start enginex-computer-mode-panel.service|',
+                                  'restart --no-block engine.service|restart'])
+
+    def s2_activation_runs(self, old_units):
+        name = 'upgrade' if old_units else 'cold'
+        src = self.extract(self.build(out=name + '-bundle'))
+        root = self.tmp / name
+        dest, run_dir = root / 'data/enginex', root / 'run'
+        bin_dir = dest / 'bundle/bin'
+        bin_dir.mkdir(parents=True)
+        (dest / 'bundle/lib').mkdir()
         (dest / 'bundle/lib/libedisksd-hook.so').touch()
         (dest / 'authorized_keys').write_text('test public key\n')
-        (run_dir / 'systemd/system').mkdir(parents=True)
-        sshd = self.tmp / 'sshd'
-        sshd.write_text('#!/bin/sh\nexit 0\n')
-        sshd.chmod(0o755)
-        asked, answer = self.tmp / 'asked', run_dir / 'enginex-start-answer'
+        (dest / 'start-computer-mode').write_text('button\n')
+        (dest / 'state').mkdir()
+        (dest / 'state/timezone').write_text('UTC\n')
+        (root / 'config/jp21.user.settings').mkdir(parents=True)
+        units = run_dir / 'systemd/system'
+        units.mkdir(parents=True)
+        if old_units:
+            for name in ('enginex-rb-bridge.service', 'enginex-deemixd.service'):
+                (units / name).write_text('[Unit]\n')
+        sshd = root / 'sshd'
+        for stub in (sshd, bin_dir / 'engine-ui-guard', bin_dir / 'enginex-suite', self.shim_bin / 'logger'):
+            stub.write_text('#!/bin/sh\nexit 0\n')
+            stub.chmod(0o755)
+        keygen = self.shim_bin / 'ssh-keygen'
+        keygen.write_text('#!/bin/sh\nexit 1\n')
+        keygen.chmod(0o755)
+        for path, name in ((self.shim_bin / 'udevadm', 'udevadm'), (bin_dir / 'enginex-sd-highspeed', 'sd-highspeed')):
+            path.write_text(f'#!/bin/sh\nprintf \'%s|\\n\' "{name} $*" >> "$ASKED"\n')
+            path.chmod(0o755)
+        asked, answer, marker = root / 'asked', run_dir / 'enginex-start-answer', run_dir / 'tz-newer'
         (self.shim_bin / 'systemctl').write_text('''#!/bin/sh
-printf '%s|%s\\n' "$*" "$(cat "$ANSWER" 2>/dev/null)" >> "$ASKED"
-if [ "$*" = 'restart edisksd.service' ]; then
-    # Model disk-service startup that is still running while the other requests are sent.
-    sleep .5
-    printf 'edisksd-ready|%s\\n' "$(cat "$ANSWER" 2>/dev/null)" >> "$ASKED"
-fi
+printf '%s|%s\n' "$*" "$(cat "$ANSWER" 2>/dev/null)" >> "$ASKED"
+case "$*" in
+    'restart edisksd.service')
+        # Keep disk startup in flight until activation reaches the timezone marker.
+        n=0
+        while [ ! -e "$TZ_MARKER" ] && [ "$n" -lt 100 ]; do
+            sleep .02
+            n=$((n + 1))
+        done
+        if [ ! -e "$TZ_MARKER" ]; then
+            printf 'edisksd-timed-out|\n' >> "$ASKED"
+            exit 1
+        fi
+        printf 'edisksd-ready|%s\n' "$(cat "$ANSWER" 2>/dev/null)" >> "$ASKED"
+        ;;
+    'restart --no-block engine.service')
+        if [ ! -e "$TZ_MARKER" ]; then printf 'missing-tz-marker|\n' >> "$ASKED"; fi
+        ;;
+esac
 ''')
-        script = self.tmp / 'boot-activate.sh'
-        script.write_text((src / 'boot-activate.sh').read_text().replace('/run/', str(run_dir) + '/')
-                          .replace('/usr/Engine/Scripts/engine', str(self.tmp / 'no-engine-script')))
-        env = dict(self.env, ENGINEX_CUSTOM=str(dest), ENGINEX_RUN_DIR=str(run_dir),
+        script = root / 'boot-activate.sh'
+        # Relocate defaults rather than setting ENGINEX_CUSTOM or ENGINEX_UDEV_RUN_DIR:
+        # either override would suppress the udev reload we need to observe.
+        text = ((src / 'boot-activate.sh').read_text().replace('/data/', str(root / 'data') + '/')
+                .replace('/run/', str(run_dir) + '/')
+                .replace('/usr/Engine/Scripts/engine', str(root / 'no-engine-script')))
+        script.write_text(text)
+        env = dict(self.env, ENGINEX_LEAVE_LOCKED='1', ENGINEX_RUN_DIR=str(run_dir),
                    ENGINEX_PID1_COMM=str(self.pid1_systemd()), ENGINEX_SSHD=str(sshd),
-                   ENGINEX_ROOT_SSH_DIR=str(self.tmp / 'root-ssh'),
-                   ENGINEX_CONFIG_DIR=str(self.tmp / 'config'), ENGINEX_TIMESTAMP_FILE=str(self.tmp / 'no-ts'),
-                   ENGINEX_STREAMING_ACCOUNTS=str(self.tmp / 'StreamingAccounts.json'),
-                   ASKED=str(asked), ANSWER=str(answer))
-        result = subprocess.run(['sh', str(script)], env=env, capture_output=True, text=True, timeout=10)
+                   ENGINEX_ROOT_SSH_DIR=str(root / 'root-ssh'), ENGINEX_SSH_HOST_KEY=str(root / 'stock-host-key'),
+                   ENGINEX_CONFIG_DIR=str(root / 'config'), ENGINEX_TIMESTAMP_FILE=str(root / 'no-ts'),
+                   ENGINEX_TIMESYNC_LIB_DIR=str(root / 'timesync'), ENGINEX_PRODUCT_CODE_FILE=str(root / 'no-product'),
+                   ENGINEX_STREAMING_ACCOUNTS=str(root / 'StreamingAccounts.json'), ENGINEX_TZ_NEWER_MARKER=str(marker),
+                   ASKED=str(asked), ANSWER=str(answer), TZ_MARKER=str(marker))
+        runs = []
+        for _ in range(2):
+            answer.unlink(missing_ok=True)
+            marker.unlink(missing_ok=True)
+            asked.write_text('')
+            result = subprocess.run(['sh', str(script)], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.host_commands.read_text(), '')
+            runs.append(asked.read_text().splitlines())
+        return runs[0], runs[1], text
+
+    def test_s2_systemd_fixture_refuses_an_unisolated_command(self):
+        text = (HERE / 'test_gen2_systemd_activate.sh').read_text()
+        isolation = text.split("<< 'PY'\n", 2)[2].split('\nPY\n', 1)[0]
+        activate = self.extract(self.build()) / 'boot-activate.sh'
+        dst = self.tmp / 'isolated-boot-activate.sh'
+        args = [sys.executable, '-I', '-c', isolation, str(activate), str(dst),
+                'enginex-activation-fixture.service', '/run/systemd/system/enginex-activation-fixture.service.d', str(self.tmp)]
+        result = subprocess.run(args, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        lines = asked.read_text().splitlines()
-        batch = ('restart --no-block enginex-stream-sync.service engine-guardian.service '
-                 'enginex-data-grow.service sshd.service systemd-timesyncd.service|')
-        self.assertCountEqual(lines, ['daemon-reload|', 'restart edisksd.service|', batch,
-                                     'edisksd-ready|', 'restart --no-block engine.service|restart'])
-        self.assertEqual(lines[0], 'daemon-reload|')
-        self.assertLess(lines.index(batch), lines.index('edisksd-ready|'), lines)
-        self.assertEqual(lines[-2:], ['edisksd-ready|', 'restart --no-block engine.service|restart'])
-        # The shell dispatches the disk restart first; the scheduler can run the
-        # two systemctl processes in either order before the disk restart finishes.
-        text = script.read_text()
-        self.assertLess(text.index('systemctl restart edisksd.service &'),
-                        text.index('systemctl restart --no-block $noblock'))
+        with activate.open('a') as script:
+            script.write('\nsystemctl start bogus.service\n')
+        result = subprocess.run(args, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('does not isolate: systemctl start bogus.service', result.stderr)
 
     def test_the_waiting_official_engine_is_told_what_to_do_475(self):
         """At every start the official Engine waits in our ALSA hook (start_wait in engine_ui_hook.c). Without a word from here it stands still until this
@@ -3035,10 +3116,11 @@ fi
             self.assertFalse(deemix.exists(), f'legacy deemixd unit kept under {conf!r}')
             self.assertEqual(line.split()[1:5], ['restart', '--no-block',
                                                 'enginex-stream-sync.service', 'engine-guardian.service'])
-            self.assertIn('enginex-data-grow.service', line.split()[5:])
+            self.assertNotIn('enginex-data-grow.service', line.split())
             self.assertNotIn('enginex-rb-bridge.service', line.split())
             self.assertNotIn('enginex-deemixd.service', line.split())
             log = self.host_commands.read_text()
+            self.assertIn('start --no-block enginex-data-grow.service', log)
             self.assertIn('stop enginex-rb-bridge.service enginex-deemixd.service', log)
             self.assertNotIn('stop --no-block enginex-rb-bridge.service enginex-deemixd.service', log)
             self.assertLess(
@@ -3096,7 +3178,7 @@ fi
             self.host_commands.write_text('')
             res = subprocess.run(['sh', str(ba)], env=env, capture_output=True)
             self.assertEqual(res.returncode, 0, res.stderr)
-            started = any('systemctl restart --no-block ' in c and 'sshd.service' in c.split()
+            started = any('systemctl start --no-block ' in c and 'sshd.service' in c.split()
                           for c in self.host_commands.read_text().splitlines())
             self.host_commands.write_text('')
             return started
@@ -3181,7 +3263,7 @@ fi
         self.assertIn(f'mount --bind {pub} {stock}.pub\n', cmds)
         self.assertIn(f'mount --bind {hk} {stock}\n', cmds)
         self.assertLess(cmds.index(f'{stock}.pub\n'), cmds.index(f'{stock}\n'))  # the public half first
-        self.assertRegex(cmds, r'(?m)systemctl restart --no-block [^\n]*\bsshd\.service\b')
+        self.assertRegex(cmds, r'(?m)systemctl start --no-block [^\n]*\bsshd\.service\b')
         self.assertNotIn('warning', err)
         self.assertNotIn(hk.read_text(), cmds + err)
         first = hk.read_bytes()
@@ -3214,7 +3296,7 @@ fi
         cmds, err = boot(f"{failing}:{env['PATH']}")
         self.assertFalse(hk.exists() or pub.exists())
         self.assertNotIn('ssh_host_ed25519_key', cmds)
-        self.assertRegex(cmds, r'(?m)systemctl restart --no-block [^\n]*\bsshd\.service\b')
+        self.assertRegex(cmds, r'(?m)systemctl start --no-block [^\n]*\bsshd\.service\b')
         self.assertIn("no SSH host key of this deck's own", err)
 
     @unittest.skipUnless(all(p.is_file() for p in STOCK_GEN2), 'needs the second-generation stock rootfs of the build-host lab')

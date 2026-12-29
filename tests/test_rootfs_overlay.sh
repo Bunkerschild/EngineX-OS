@@ -777,7 +777,6 @@ ok 'brcmfmac workaround on BCM4339 and whenever no chip is identified, stock onl
 GUARD=$ROOT/rootfs-overlay/etc/enginex/engine-ui-guard
 
 # ---- S3: keep the exact boot records and SQLite reserve checks with fewer forks ----
-s3_failed=0
 (
     a=$TMP/s3-attempt
     mkdir -p "$a/bin" "$a/ui"
@@ -807,8 +806,8 @@ s3_failed=0
         [[ $actual == "$want" && $(grep -cx mv "$S3_FORKS" || :) == 3 ]] || fail "$mode begin_attempt: expected $want mkdir and 3 mv, saw $(tr '\n' ' ' < "$S3_FORKS")"
         if grep -Eq '^(cat|cut|rm)$' "$S3_FORKS"; then fail "$mode begin_attempt forked cat, cut or rm for an absent file"; fi
     done
-    ok 'S3 begin_attempt writes the same three atomic records with no warm mkdir, cat, cut, or absent-file rm'
-) || s3_failed=1
+) || fail 'S3 begin_attempt regression'
+ok 'S3 begin_attempt writes the same three atomic records with no warm mkdir, cat, cut, or absent-file rm'
 (
     a=$TMP/s3-reserve
     db=$a/Database2
@@ -879,9 +878,8 @@ PY
         stats=$(stat -c '%i:%s:%Y:%n' "$db"/*.db | LC_ALL=C sort | sha256sum)
         expected="$db|fixture-mdb|$stamp|${stats%% *}"
     done
-    ok 'S3 checks nine reserve bytes with one hexdump on dash or only builtins on bash, rejecting non-zero and short headers'
-) || s3_failed=1
-[[ $s3_failed == 0 ]] || fail 'S3 boot guard regressions'
+) || fail 'S3 reserve-byte regression'
+ok 'S3 checks nine reserve bytes with one hexdump on dash or only builtins on bash, rejecting non-zero and short headers'
 
 export ENGINEX_UI_DIR=$TMP/ui-guard ENGINEX_STREAMING_ACCOUNTS=$TMP/StreamingAccounts.json
 export ENGINEX_ENGINE_DATA_DIR=$TMP/engine-data ENGINEX_GUARD_PRE_MARK=$TMP/guard-pre-mark
@@ -1633,7 +1631,8 @@ bdb = importlib.util.module_from_spec(bspec); bspec.loader.exec_module(bdb)
 ba = bdb.BOOT_ACTIVATE.replace("@MIGRATE_IF_DEFAULT@", bdb.MIGRATE_IF_DEFAULT).replace("@TIMESYNCD_DROPIN@", want)
 assert "/run/systemd/timesyncd.conf.d/10-enginex-ntp.conf" in ba
 assert want in ba
-assert "systemctl restart --no-block systemd-timesyncd.service" in ba
+assert 'noblock="$noblock systemd-timesyncd.service"' in ba
+assert 'systemctl restart --no-block $noblock' in ba
 assert "/run/systemd/timesyncd.conf.d/10-enginex-ntp.conf" in bdb.UNINSTALL
 PY
 SEED_CONF=$ROOT/rootfs-overlay/usr/lib/systemd/system/systemd-timesyncd.service.d/10-enginex-seed.conf

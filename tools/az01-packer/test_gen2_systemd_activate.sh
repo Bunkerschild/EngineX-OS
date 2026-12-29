@@ -163,6 +163,7 @@ sub("/run/udev/rules.d", f"{tmp}/udev")
 sub("/run/enginex", f"{tmp}/run-enginex")
 sub("accounts=${ENGINEX_STREAMING_ACCOUNTS:-/data/StreamingAccounts.json}", f"accounts={tmp}/data/StreamingAccounts.json")
 sub('systemctl restart --no-block $noblock || :', ":")
+sub('systemctl start --no-block $start_units || :', ":")
 sub('systemctl start --no-block enginex-data-grow.service || :', ":")
 sub('[ -z "$old_units" ] || systemctl stop $old_units 2>/dev/null || :', ":")
 sub('systemctl start enginex-computer-mode-panel.service || :', ":")  # #571: only with "With VIEW" chosen, tests/test_computer_mode_start.sh covers it

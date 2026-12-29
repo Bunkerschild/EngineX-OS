@@ -1199,6 +1199,12 @@ fi
 # Sticks mounted before this ran never went through the edisksd hook.
 # In a chroot systemctl only prints "Running in chroot, ignoring" and exits 0, so require systemd as PID 1.
 if is_systemd && systemctl daemon-reload >/dev/null 2>&1; then
+    [ -n "${ENGINEX_CUSTOM:-}" ] || [ -n "${ENGINEX_UDEV_RUN_DIR:-}" ] || ! command -v udevadm >/dev/null 2>&1 || udevadm control --reload-rules >/dev/null 2>&1 || :
+    # Stop old standalone daemons, if present, before stream-sync binds their ports.
+    [ -z "$old_units" ] || systemctl stop $old_units 2>/dev/null || :
+    noblock="$services"
+    [ "$timesyncd_changed" = 0 ] || noblock="$noblock systemd-timesyncd.service"
+    systemctl restart --no-block $noblock || :
     [ ! -x "$bin_dir/enginex-sd-highspeed" ] || ENGINEX_UI_DIR="$dest/ui" ENGINEX_RUN_ROOT=/run/enginex "$bin_dir/enginex-sd-highspeed" boot || :
     # Start the disk service restart now; wait for it before the Engine handoff.
     edisksd_pid=
@@ -1206,13 +1212,10 @@ if is_systemd && systemctl daemon-reload >/dev/null 2>&1; then
         systemctl restart edisksd.service &
         edisksd_pid=$!
     fi
-    [ -n "${ENGINEX_CUSTOM:-}" ] || [ -n "${ENGINEX_UDEV_RUN_DIR:-}" ] || ! command -v udevadm >/dev/null 2>&1 || udevadm control --reload-rules >/dev/null 2>&1 || :
-    # Stop old standalone daemons, if present, before stream-sync binds their ports.
-    [ -z "$old_units" ] || systemctl stop $old_units 2>/dev/null || :
-    noblock="$services enginex-data-grow.service"
-    [ -z "$ssh_start" ] || noblock="$noblock sshd.service"
-    [ "$timesyncd_changed" = 0 ] || noblock="$noblock systemd-timesyncd.service"
-    systemctl restart --no-block $noblock || :
+    # A same-boot activation must not interrupt a resize or an SSH session.
+    start_units=enginex-data-grow.service
+    [ -z "$ssh_start" ] || start_units="$start_units sshd.service"
+    systemctl start --no-block $start_units || :
     if [ "$computer_mode_panel" = 1 ]; then
         systemctl start enginex-computer-mode-panel.service || :
     fi
