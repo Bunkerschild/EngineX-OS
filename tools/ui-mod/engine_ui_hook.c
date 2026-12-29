@@ -19897,7 +19897,7 @@ static void sc_jp24_add_lc6000(void *cfg) {
 // 0xea5178, 0xea52b0, 0xea5614 and 0xea572c, and SYSTEM ONE's own configuration sets it at 0x1712044.
 static void sc_jp24_config(void *cfg) {
     if (cfg && hf_on(HF_SILENT_CUE)) ((unsigned char *)cfg)[0x37eu] = 1;
-    sc_jp24_add_lc6000(cfg);
+    if (hf_on(HF_LC6000_USB_HUB)) sc_jp24_add_lc6000(cfg);
 }
 
 // "paciasp; sub sp, sp, #0x1d0; mov x0, x8; adrp x1, GOT; ldr x1, [x1, #imm]":
@@ -19924,8 +19924,9 @@ static void *jp24_config_trampoline(uintptr_t entry, size_t page) {
 }
 
 static int install_jp24_lc6000_hook(uintptr_t base, size_t page) {
+    const int lc6000 = hf_on(HF_LC6000_USB_HUB);
     if (!build || !build->jp24_config_fn || !build->jp24_str_ctor_fn ||
-        !build->jp24_vec_assign_fn || !build->jp24_str_dtor_fn || !hf_on(HF_LC6000_USB_HUB))
+        !build->jp24_vec_assign_fn || !build->jp24_str_dtor_fn || (!lc6000 && !hf_on(HF_SILENT_CUE)))
         return 0;
     uintptr_t cfg = base + build->jp24_config_fn;
     uintptr_t sctor = base + build->jp24_str_ctor_fn;
@@ -19964,7 +19965,8 @@ static int install_jp24_lc6000_hook(uintptr_t base, size_t page) {
     jp24_str_dtor = (jp24_str_dtor_fn)sdtor;
     jp24_config_tramp = tramp;
     jp24_config_wrap = wrap;
-    redirect_function(HF_LC6000_USB_HUB, cfg, wrap, page);
+    if (lc6000) redirect_function(HF_LC6000_USB_HUB, cfg, wrap, page);
+    else redirect_function(HF_SILENT_CUE, cfg, wrap, page);
     fprintf(stderr, "engine-ui-hook: JP24 LC6000 Deck 3/4 config hook installed\n");
     return 1;
 }
