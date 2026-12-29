@@ -8419,9 +8419,10 @@ static int ls_read_sound(void *self, float *const *channels, uint32_t num_channe
     float *ch_r = num_channels >= 2 ? channels[1] : d->mono_scratch;
     const float *in_r = num_channels >= 2 ? channels[1] : ch_l;
 
-    if (known) { // the track goes back: one frame after the other, as without key lock. They lie at whole places, where every curve gives the frame itself
+    if (known) { // the track goes back: one frame after the other, as without key lock
         ls_to_single(single, &d->rt, gains);
         single->tables = NULL;
+        turned = (double)(int64_t)turned; // a block begins at a whole frame, as Engine's own read of it does: between two the part would not go away whole
         for (uint32_t i = 0; i < num_frames; i++) {
             float two[2] = {ch_l[i], in_r[i]};
             ls_single_frame(single, slot->shm, slot->bytes, turned - (double)start0 - (double)i, gains, two);
