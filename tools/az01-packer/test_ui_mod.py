@@ -30808,6 +30808,13 @@ assert.equal(land(), 'loaded', 'started and stopped again');
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node is required for QML handlers")
+    def test_unknown_playing_identity_still_counts_as_was_playing_when_lock_is_off(self):
+        self.play(r"""
+lock.string = 'Off'; plays(1).state = true; uri(1).string = '';
+tap(); assert.equal(land(), 'loaded', 'empty identities are inconclusive, not a different song');
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for QML handlers")
     def test_the_button_does_what_load_does_on_a_deck_that_played_when_it_was_pressed(self):
         self.play(r"""
 lock.string = 'Off'; plays(1).state = true; uri(1).string = 'file:///media/CARD/first.mp3'; tap();
