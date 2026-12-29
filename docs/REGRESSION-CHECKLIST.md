@@ -6,7 +6,7 @@ Rows marked **`[NO AUTOMATED TEST]`** in the verification column do not yet have
 
 ---
 
-## Regression Table (1501 Rows)
+## Regression Table (1502 Rows)
 
 | # | Behaviour that must keep working | Issue / commit that fixed it | How it is checked (automated test name, or exact real-deck / sandbox step) | Release gate / deck acceptance / recording coverage |
 | --- | --- | --- | --- | --- |
@@ -1511,6 +1511,7 @@ Rows marked **`[NO AUTOMATED TEST]`** in the verification column do not yet have
 | 1508 | **An import of one folder stays in that folder** (taking a drive out and putting it back cleared the field while the question about replacing cues was open). Traktor and Serato keep the program, folder and Replace choice made before the question | `#606` | `pkg/webui::TestDriveMountPage`, `TestDriveMountWrites` | Choose one folder, start an overwrite, pull the drive and put it back before answering. No cue changes, including outside the chosen folder |
 | 1509 | **Relocate can correct only drives in its preview** (the service searched all current drives again after the question). It checks the complete selection before the first correction | `#606` | `pkg/webui::TestDriveMountRelocatePreview`, `TestDriveMountPage` | Scan one drive with a moved song. Insert another with a moved song while the question is open and accept. Only the first library changes |
 | 1510 | **Files chosen or dropped together go to one drive and playlist** (a refresh while the file picker was open could change the destination, and a later file could reach a replacement stick). Copying stops on a change and shows the number saved | `#606` | `pkg/webui::TestDriveMountPage`, `TestDriveMountWrites` | Change the drive while the file picker is open, then while sending the second of several songs. Check the number saved and that the new drive received none |
+| 1511 | **The search finds the songs of a NAS with more than 5,000 of them** (over SMB it knew the store of the last 5,000 single songs only: the walk through the folders and every folder that was opened put their songs in there, and a large one pushed all others out; also in r10). The walk keeps the names it has passed by itself, 20,000 at most, as over WebDAV; the store has the songs of the folders that were opened. Row 574 stays: 500 folders, four levels, four seconds a walk | `#606`, `#300` | `pkg/providers::TestSMBNASSearchKnowsMoreSongsThanTheStoreHolds`, `TestSMBNASBrowseSearchAndDownload` | A NAS with a folder of more than 5,000 songs and a small one: scroll the large one to its end, search for a song of the small one: it is found |
 
 ## Automated Test Gaps (`[NO AUTOMATED TEST]`)
 1. **Row 1 — Manual cross-unit `MASTER` handoff across all play/pause combinations (`L1 ↔ R2`) (`[NO AUTOMATED TEST]`)**: `test_shadow_master.c` and `ShadowMasterBackTest` verify that silent shadow slots are excluded from `MASTER` election and surrender `MASTER`, and `MasterLedStockTest` pins stock non-master dim level `1`, but no automated dual-Engine test currently exercises manual `MASTER` button presses between two real decks across all four play/pause combinations (`both playing`, `one paused`, `both paused`) to assert that the prior master's LED returns to stock dim level `1` and only one `LEAD` badge remains lit.
