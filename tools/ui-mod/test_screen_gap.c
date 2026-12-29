@@ -83,7 +83,13 @@ static void rules(void) {
     assert(future.gap.number == 0u);
     struct sc_screen_gap unknown = {.from = 1u, .to = 1000000000u, .asked = 0u};
     future.last = unknown.to;
-    assert(sc_screen_judge(&future, &unknown, unknown.to + SC_SCREEN_AFTER + 1u, -1) == SC_SCREEN_NOTHING);
+    assert(sc_screen_judge(&future, &unknown, unknown.to + SC_SCREEN_AFTER + 1u, -1) == SC_SCREEN_MAIN && sc_screen_judge(&future, &unknown, unknown.to + SC_SCREEN_AFTER + 1u, 0) == SC_SCREEN_NOTHING);
+    /* A waveform had just asked when the browser came over it: they do not ask again, no gap. Seen again after it, it is one. */
+    struct sc_screen_gap covered = {.from = 1u, .to = 1000000000u, .asked = 850000001u};
+    future.last = covered.asked;
+    assert(sc_screen_judge(&future, &covered, covered.to + SC_SCREEN_AFTER + 1u, 1) == SC_SCREEN_NOTHING);
+    future.last = covered.to + 1u;
+    assert(sc_screen_judge(&future, &covered, covered.to + SC_SCREEN_AFTER + 1u, -1) == SC_SCREEN_DRAWING);
 }
 
 /* Then the hook, its watcher and real threads. */

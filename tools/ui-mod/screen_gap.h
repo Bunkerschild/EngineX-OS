@@ -63,7 +63,7 @@ static inline enum sc_screen_say sc_screen_judge(const struct sc_screen *s, cons
     if (now < g->to || now - g->to < SC_SCREEN_AFTER) return SC_SCREEN_LATER;
     if (last + 20000000u < g->to) return SC_SCREEN_NOTHING;
     if (g->asked && g->to >= g->asked && g->to - g->asked >= SC_SCREEN_LONG / 2u) return SC_SCREEN_DRAWING;
-    return main > 0 ? SC_SCREEN_MAIN : SC_SCREEN_NOTHING; /* they ask again */
+    return main ? SC_SCREEN_MAIN : SC_SCREEN_NOTHING; /* they ask again; -1: nobody has looked, and it is said all the same */
 }
 
 /* Is the picture late at this moment? */
