@@ -2,10 +2,6 @@ name: Build EngineX German Edition
 run-name: PRIME 4+ German Edition · ${{ github.run_number }}
 
 on:
-  # Exercise this job on the feature branch only while validating the workflow.
-  push:
-    branches: [feature/german-localization]
-    paths: ['.github/workflows/german-edition.yml', 'tools/buildhost/**']
   workflow_dispatch:
     inputs:
       model:
@@ -28,14 +24,14 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'Bunkerschild/EngineX-OS' && (github.event_name == 'push' || inputs.model == 'PRIME4PLUS')
+    if: github.repository == 'Bunkerschild/EngineX-OS' && inputs.model == 'PRIME4PLUS'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
       RECIPIENT: ${{ inputs.recipient }}
     steps:
       - name: Validate optional public key
-        if: github.event_name == 'workflow_dispatch' && inputs.recipient != ''
+        if: inputs.recipient != ''
         shell: bash
         run: |
           [[ "$RECIPIENT" =~ ^age1[0-9a-z]{58}$ ]] || { echo 'Expected a public age recipient'; exit 1; }
@@ -72,7 +68,7 @@ jobs:
           fi
 
       - name: Upload encrypted test build
-        if: success() && github.event_name == 'workflow_dispatch' && inputs.recipient != ''
+        if: success() && inputs.recipient != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: EngineX-JC11S-DE-${{ github.run_id }}-${{ github.run_attempt }}
