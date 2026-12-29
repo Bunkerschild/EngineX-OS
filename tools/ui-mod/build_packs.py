@@ -27325,11 +27325,13 @@ def edits(dev: bool):
     }
 
     function scMetadataIsPending() {
-        return !!(root.scMetadataSaves && root.scMetadataSaves[trackData.deckIndex])
+        const s = root.scMetadataSaves && root.scMetadataSaves[trackData.deckIndex]
+        return !!(s && Date.now() - s.at < 10000)
     }
 
     function scOpenMetadata(field, value) {
-        if (!scMetadataEditable || (root.scMetadataSaves && root.scMetadataSaves[trackData.deckIndex])) return
+        const s = root.scMetadataSaves && root.scMetadataSaves[trackData.deckIndex]
+        if (!scMetadataEditable || (s && Date.now() - s.at < 10000)) return
         scEditField = field
         scMetadataDialogTitle = root.scT("Edit %1").arg(root.scT(field))
         scMetadataDialogLabel = root.scT(field)
@@ -27392,10 +27394,11 @@ def edits(dev: bool):
         const req = new XMLHttpRequest()
         const d = trackData.deckIndex
         const pending = Object.assign({}, root.scMetadataSaves || {})
-        pending[d] = req
+        pending[d] = {req: req, at: Date.now()}
         root.scMetadataSaves = pending
         const finish = reply => {
-            if (root.scMetadataSaves[d] !== req) return
+            const cur = root.scMetadataSaves && root.scMetadataSaves[d]
+            if (!cur || cur.req !== req) return
             const left = Object.assign({}, root.scMetadataSaves)
             delete left[d]
             root.scMetadataSaves = left
