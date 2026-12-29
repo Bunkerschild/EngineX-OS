@@ -86,9 +86,10 @@ static char test_transient_dir[PATH_MAX];
 #define SYSTEMD_TRANSIENT_DIR test_transient_dir
 // stream-sync's gateway for the Eject's pass and insert-time read-only prompt: none (0) until a test starts its stand-in.
 static int test_gateway_port;
-static int64_t test_media_prompt_timeout_ms=12000;
+static int64_t test_media_prompt_timeout_ms=12000,test_save_edits_ms=4000;
 #define WRITEBACK_GATEWAY_PORT test_gateway_port
 #define MEDIA_PROMPT_TIMEOUT_MS test_media_prompt_timeout_ms
+#define SAVE_EDITS_MS test_save_edits_ms
 #define CUES_IN_SYNC_DIR test_runtime
 #include <errno.h>
 #include <sys/stat.h>
@@ -698,41 +699,69 @@ static void test_the_bridge_is_told_whether_the_drive_is_unseen(const char *root
     test_rb_bridge[0]=0;unlink(log);
     puts("rb-bridge is told that the drive is unseen before the mount, and not behind it: PASS");
 }
+// The note is one sector of the drive (pkg/dbhealer/indexes.go).
+static void write_library_note(const char *path,const char *said) {
+    char sector[512]={0};snprintf(sector,sizeof sector,"%s",said);
+    int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600);assert(fd>=0);
+    assert(write(fd,sector,sizeof sector)==(ssize_t)sizeof sector);assert(!close(fd));
+}
+static void expect_library_note(const char *path,const char *said) {
+    char got[600]={0};struct stat st;int fd=open(path,O_RDONLY|O_CLOEXEC);assert(fd>=0);
+    assert(!fstat(fd,&st)&&st.st_size==512&&read(fd,got,sizeof got-1)==512);close(fd);
+    if(strcmp(got,said)){fprintf(stderr,"note: \"%s\", not \"%s\"\n",got,said);abort();}
+}
+static char noted[PATH_MAX],noted_before_unmount[600];
+static int unmount_reads_the_note(struct libmnt_context *c) {
+    c->status=1;real_calls++;memset(noted_before_unmount,0,sizeof noted_before_unmount);
+    int fd=open(noted,O_RDONLY|O_CLOEXEC);
+    if(fd>=0){ssize_t n=read(fd,noted_before_unmount,sizeof noted_before_unmount-1);(void)n;close(fd);}
+    return 0;
+}
+static int eject_and_read_note(const char *vol,const char *said) {
+    struct libmnt_context eject={.target=vol};
+    return !unmount_dispatch(&eject,unmount_reads_the_note)&&!strcmp(noted_before_unmount,said);
+}
 static void test_eject_notes_the_compared_library(const char *root) {
-    char vol[PATH_MAX],p[PATH_MAX],log[PATH_MAX],script[PATH_MAX*2],want[PATH_MAX+32];
+    char vol[PATH_MAX],p[PATH_MAX],db[PATH_MAX],journal[PATH_MAX],log[PATH_MAX],script[PATH_MAX*2];unsigned char hdr[4096]={0};
     join(vol,MEDIA_ROOT,"NOTE-STICK");
     join(p,vol,"Engine Library/Database2");assert(!make_dirs(p));
     join(p,vol,".enginex-backup");assert(!make_dirs(p));
-    join(log,root,"note.log");join(test_guardian_system,root,"note-guardian");
+    join(db,vol,"Engine Library/Database2/m.db");join(journal,vol,"Engine Library/Database2/m.db-journal");
+    memcpy(hdr,"SQLite format 3",16);hdr[26]=1;hdr[27]=41;
+    int fd=open(db,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,0600);assert(fd>=0&&write(fd,hdr,sizeof hdr)==(ssize_t)sizeof hdr);
+    struct timespec when[2]={{.tv_sec=1764468000},{.tv_sec=1764468000,.tv_nsec=999000000}};assert(!futimens(fd,when)&&!close(fd));
+    // No program may run for it: a stand-in would say so.
+    join(log,root,"note.log");join(test_guardian_system,root,"note-guardian");unlink(log);
     snprintf(script,sizeof script,"#!/bin/sh\necho \"$@\" >> '%s'\nexit 0\n",log);
     write_file(test_guardian_system,script);assert(!chmod(test_guardian_system,0700));
-    snprintf(want,sizeof want,"--note-ejected %s",vol);
-    wb_seen=0;snprintf(wb_log,sizeof wb_log,"%s",log);snprintf(wb_expect,sizeof wb_expect,"%s",want);
+    join(noted,vol,".enginex-backup/verified");
+    const char *in_use="EngineX in use 1\n",*as_ejected="EngineX verified 1\nm.db 297 4096 1764468000\n"; // pkg/dbhealer: TestTheMountHookWritesTheSameNote
 
-    unlink(log);
-    struct libmnt_context never={.target=vol};
-    assert(!unmount_dispatch(&never,unmount_after_wb)&&wb_seen==0); // no record: no insertion compared it
+    unlink(noted);
+    assert(eject_and_read_note(vol,"")&&access(noted,F_OK)); // no record: no insertion compared it
+    write_library_note(noted,"EngineX verified 1\nm.db 5 6 7\n");
+    assert(eject_and_read_note(vol,"EngineX verified 1\nm.db 5 6 7\n")); // not marked in use: left as it is
 
-    join(p,vol,".enginex-backup/verified");write_file(p,"EngineX in use 1\n");
+    write_library_note(noted,in_use);
     struct libmnt_context lazy={.target=vol};assert(!mnt_context_enable_lazy(&lazy,1));
-    assert(!unmount_dispatch(&lazy,unmount_after_wb)&&wb_seen==0); // pulled
+    assert(!unmount_dispatch(&lazy,unmount_reads_the_note));expect_library_note(noted,in_use); // pulled
     mnt_free_context(&lazy);
-    assert(access(log,F_OK)==-1&&errno==ENOENT);
 
-    struct libmnt_context eject={.target=vol};
-    assert(!unmount_dispatch(&eject,unmount_after_wb)&&wb_seen==1); // noted before the unmount
+    write_file(journal,"hot");assert(eject_and_read_note(vol,in_use)); // a change is under way, or was cut off
+    write_file(journal,"");assert(eject_and_read_note(vol,as_ejected)); // noted before the unmount
+    assert(!unlink(journal));
+
+    write_library_note(noted,in_use);assert(!truncate(db,60));assert(eject_and_read_note(vol,in_use)); // not a library
+    fd=open(db,O_WRONLY|O_TRUNC|O_CLOEXEC);assert(fd>=0&&write(fd,hdr,sizeof hdr)==(ssize_t)sizeof hdr&&!futimens(fd,when)&&!close(fd));
 
     // A refused Eject: the drive stays in use, whatever was noted for the Eject is taken back.
-    snprintf(script,sizeof script,"#!/bin/sh\nprintf 'EngineX verified 1\\n' 1<>\"$2/.enginex-backup/verified\"\n");
-    write_file(test_guardian_system,script);assert(!chmod(test_guardian_system,0700));
-    write_file(p,"EngineX in use 1\n");
     struct libmnt_context busy={.target=vol};
-    assert(unmount_dispatch(&busy,unmount_busy)==-EBUSY);
-    char got[64]={0};int fd=open(p,O_RDONLY);assert(fd>=0&&read(fd,got,sizeof got-1)>0);close(fd);
-    assert(!strncmp(got,"EngineX in use 1\n",17));
+    assert(unmount_dispatch(&busy,unmount_busy)==-EBUSY);expect_library_note(noted,in_use);
+    assert(eject_and_read_note(vol,as_ejected)); // and the next Eject notes it
+    assert(access(log,F_OK)==-1&&errno==ENOENT);
 
-    test_guardian_system[0]=0;unlink(log);unlink(p);
-    puts("a proper eject notes a compared library, a refused one takes the note back, a pulled drive is not noted: PASS");
+    test_guardian_system[0]=0;unlink(noted);unlink(db);
+    puts("a proper eject notes a compared library and starts no program for it, a refused one takes the note back, a pulled drive is not noted: PASS");
 }
 // #321 review R2: rb-bridge waiting for stream-sync's final pass past the write-back budget is
 // killed when it runs out, and the unmount goes on at once: it succeeds, or it fails (the pass
@@ -3603,6 +3632,45 @@ static void test_eject_pending_cues_through_the_gateway(const char *root) {
     test_systemctl[0]=0;test_rb_bridge[0]=0;unlink(eject_log);unlink(gateway_log);unlink(mark);
     puts("2026-11-30: pending cues are written back through stream-sync's gateway before the unmount, rb-bridge only when no stream-sync takes the pass: PASS");
 }
+// #606 No. 54: a genre typed on the unit waited for the next insertion into a unit, and Engine DJ on a computer showed the old one.
+static int unmount_logged(struct libmnt_context *c){gateway_note("unmount\n");return unmount_record_time(c);}
+static void test_eject_saves_the_waiting_edits(const char *root) {
+    char vol[PATH_MAX],queue[PATH_MAX],mark[PATH_MAX];
+    join(vol,MEDIA_ROOT,"WAITING EDITS");make_rb_stick(vol);in_sync_mark_path(vol,mark);unlink(mark);
+    join(queue,vol,"Engine Library/Database2/enginex-pending.json");write_file(queue,"{}");
+    join(eject_log,root,"waiting.log");join(gateway_log,root,"waiting-gateway.log");unlink(eject_log);
+    eject_standin(test_systemctl,root,"systemctl","0.045",5);eject_standin(test_rb_bridge,root,"rb-bridge","0.455",0);
+    const char *save="request POST /v1/enginex/library/save-queued?final=1&drive=WAITING%20EDITS HTTP/1.1\nreplied\n",
+               *cues="request POST /v1/enginex/rekordbox/writeback?final=1&drive=WAITING%20EDITS HTTP/1.1\nreplied\n";
+    char both[1024],one[1024];
+    // 1. The edits go into the library, then the cues to rekordbox (they take the edits along), then the drive is let go.
+    snprintf(both,sizeof both,"%s%sunmount\n",save,cues);snprintf(one,sizeof one,"%sunmount\n",cues);
+    unlink(gateway_log);gateway_start(0,GATEWAY_OK,NULL);
+    struct libmnt_context c1={.target=vol};assert(!unmount_dispatch(&c1,unmount_logged));expect_file(gateway_log,both);
+    // 2. Pulled: nothing is asked.
+    unlink(gateway_log);struct libmnt_context lazy={.target=vol};assert(!mnt_context_enable_lazy(&lazy,1));
+    assert(!unmount_dispatch(&lazy,unmount_logged));expect_file(gateway_log,"unmount\n");mnt_free_context(&lazy);
+    // 3. Nothing waits: not asked either.
+    assert(!unlink(queue));unlink(gateway_log);
+    struct libmnt_context c3={.target=vol};assert(!unmount_dispatch(&c3,unmount_logged));expect_file(gateway_log,one);
+    gateway_stop();
+    // 4. A drive without a rekordbox export has only this. An answer that does not come (or an earlier stream-sync's) does not hold the Eject.
+    char plain[PATH_MAX];join(plain,MEDIA_ROOT,"ENGINE-ONLY");join(queue,plain,"Engine Library/Database2");assert(!make_dirs(queue));
+    join(queue,plain,"Engine Library/Database2/enginex-pending.json");write_file(queue,"{}");
+    test_save_edits_ms=300;
+    for(int k=0;k<3;k++) {
+        unlink(gateway_log);gateway_start(k==1?2000:0,k==2?"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n":GATEWAY_OK,NULL);
+        struct libmnt_context ck={.target=plain};int64_t t0=now_ms();
+        assert(!unmount_dispatch(&ck,unmount_logged));
+        assert(count_in(gateway_log,"library/save-queued?final=1&drive=ENGINE-ONLY")==1&&count_in(gateway_log,"writeback")==0&&count_in(gateway_log,"unmount\n")==1);
+        if(k==1)assert(umount_at-t0>=300&&umount_at-t0<300+300);
+        gateway_stop();
+    }
+    test_save_edits_ms=4000;
+    assert(count_in(eject_log,"rb-bridge")==0);
+    test_systemctl[0]=0;test_rb_bridge[0]=0;unlink(eject_log);unlink(gateway_log);unlink(queue);unlink(mark);
+    puts("#606: a proper Eject has the waiting edits saved before the write-back and the unmount; none waiting, a pull or no answer hold nothing: PASS");
+}
 static pid_t engine_reopens(const char *file,int delay_ms) {
     pid_t parent=getpid(),pid=fork();assert(pid>=0);
     if(!pid) {
@@ -3625,13 +3693,19 @@ static void drop_disk(const char *root,const char *name) {
     char disk[PATH_MAX],dname[NAME_MAX];snprintf(dname,sizeof dname,"disk-%s",name);
     join(disk,root,dname);assert(!umount2(disk,MNT_DETACH));rmdir(disk);
 }
+// An insertion compared the drive's library: every Eject has a note to write.
+static void mark_compared(const char *vol) {
+    char p[PATH_MAX];join(p,vol,".enginex-backup");assert(!make_dirs(p));
+    join(p,vol,".enginex-backup/verified");write_library_note(p,"EngineX in use 1\n");
+}
 static void test_overlapped_eject_beats_engines_reopen(const char *root) {
     for(int rw=1;rw>=0;rw--) {
         char a[PATH_MAX],b[PATH_MAX],db[PATH_MAX];
         join(eject_log,root,"overlap.log");unlink(eject_log);
         eject_standin(test_systemctl,root,"systemctl","0.045",5);eject_standin(test_rb_bridge,root,"rb-bridge","0.455",0);
+        eject_standin(test_guardian_system,root,"engine-guardian","0.455",0);
         bind_stick(root,rw?"KDATA-1":"KDATA-2",a);bind_stick(root,rw?"enginex-hfs":"USB-2",b);
-        mark_in_sync(a);mark_in_sync(b);
+        mark_in_sync(a);mark_in_sync(b);mark_compared(a);mark_compared(b);
         if(rw){snprintf(test_hfs_rw_target,sizeof test_hfs_rw_target,"%s",b);test_dev_present_val=1;}
         struct libmnt_context ca={.target=a};assert(!unmount_dispatch(&ca,real_unmount_timed)&&ca.status==1);
         // The second stick's Eject starts at once; Engine opens its library again 434 ms later.
@@ -3644,17 +3718,18 @@ static void test_overlapped_eject_beats_engines_reopen(const char *root) {
         fprintf(stderr,"overlapped Eject (%s): rc %d after %lld ms, %d helper runs\n",rw?"rw HFS+":"FAT32",rc,(long long)took,ran);
         assert(!rc&&cb.status==1&&took<IMMEDIATE_MS&&!ran);
     }
-    test_systemctl[0]=0;test_rb_bridge[0]=0;unlink(eject_log);
+    test_systemctl[0]=0;test_rb_bridge[0]=0;test_guardian_system[0]=0;unlink(eject_log);
     puts("2026-11-30: the second of two overlapping Ejects unmounts before Engine opens its library again (rw HFS+ and FAT32): PASS");
 }
 static void test_single_stick_eject_is_immediate(const char *root) {
     char v[PATH_MAX];join(eject_log,root,"single.log");unlink(eject_log);
     eject_standin(test_systemctl,root,"systemctl","0.045",5);eject_standin(test_rb_bridge,root,"rb-bridge","0.455",0);
-    bind_stick(root,"SINGLE",v);mark_in_sync(v);
+    eject_standin(test_guardian_system,root,"engine-guardian","0.455",0);
+    bind_stick(root,"SINGLE",v);mark_in_sync(v);mark_compared(v);
     snprintf(test_hfs_rw_target,sizeof test_hfs_rw_target,"%s",v);test_dev_present_val=1;
     struct libmnt_context c={.target=v};int64_t t0=now_ms();int rc=unmount_dispatch(&c,real_unmount_timed);
     int64_t took=umount_at-t0;int ran=count_in(eject_log,"\n"); // one line per helper run
-    unbind_stick(v);drop_disk(root,"SINGLE");test_hfs_rw_target[0]=0;test_systemctl[0]=0;test_rb_bridge[0]=0;unlink(eject_log);
+    unbind_stick(v);drop_disk(root,"SINGLE");test_hfs_rw_target[0]=0;test_systemctl[0]=0;test_rb_bridge[0]=0;test_guardian_system[0]=0;unlink(eject_log);
     fprintf(stderr,"single Eject: rc %d after %lld ms, %d helper runs\n",rc,(long long)took,ran);
     assert(!rc&&c.status==1&&took<IMMEDIATE_MS&&!ran);
     puts("2026-11-30: a single Eject of a stick in sync unmounts within milliseconds and starts nothing: PASS");
@@ -5041,7 +5116,7 @@ int main(int argc,char **argv) {
     join(test_media,root,"media");join(test_library,root,"libraries");join(test_runtime,root,"runtime");
     join(test_legacy_library,root,"legacy-libraries");join(test_utab,root,"utab");assert(!make_dirs(test_utab));
     join(test_transient_dir,root,"transient");assert(!make_dirs(test_transient_dir));
-    assert(!make_dirs(test_media));test_guardian_window_floor();test_paths_and_copy(root);test_premount_shallow_walk_large_assets(root);test_eject_stops_the_background_import(root);test_eject_stops_the_remount_helper(root);test_eject_runs_cue_writeback(root);test_eject_notes_the_compared_library(root);test_the_bridge_is_told_whether_the_drive_is_unseen(root);test_eject_writeback_overrun(root);test_fat_flush_error_on_eject();test_eject_in_sync_runs_nothing(root);test_eject_pending_cues_through_the_gateway(root);test_only_an_eject_marks_the_stick(root);test_refused_eject_names_who_holds_the_drive(root);test_leftover_mount_folder(root);test_compat_symlink_root(root);test_time();test_slow_marker_follows_every_export_file(root);test_only_an_export_makes_a_rekordbox_stick(root);test_monitor_sees_plain_device_mount(root);test_monitor_hides_new_and_old_view_names(root);test_hfs_rw_unit(root);test_hfs_gen2_unit(root);test_review_r2_proofs(root);test_apfs_unit(root);test_issue_372_post_mount_no_root_scan(root);test_issue_373_bounded_reap_unit(root);test_removable_bdi_tuning(root);
+    assert(!make_dirs(test_media));test_guardian_window_floor();test_paths_and_copy(root);test_premount_shallow_walk_large_assets(root);test_eject_stops_the_background_import(root);test_eject_stops_the_remount_helper(root);test_eject_runs_cue_writeback(root);test_eject_notes_the_compared_library(root);test_the_bridge_is_told_whether_the_drive_is_unseen(root);test_eject_writeback_overrun(root);test_fat_flush_error_on_eject();test_eject_in_sync_runs_nothing(root);test_eject_pending_cues_through_the_gateway(root);test_eject_saves_the_waiting_edits(root);test_only_an_eject_marks_the_stick(root);test_refused_eject_names_who_holds_the_drive(root);test_leftover_mount_folder(root);test_compat_symlink_root(root);test_time();test_slow_marker_follows_every_export_file(root);test_only_an_export_makes_a_rekordbox_stick(root);test_monitor_sees_plain_device_mount(root);test_monitor_hides_new_and_old_view_names(root);test_hfs_rw_unit(root);test_hfs_gen2_unit(root);test_review_r2_proofs(root);test_apfs_unit(root);test_issue_372_post_mount_no_root_scan(root);test_issue_373_bounded_reap_unit(root);test_removable_bdi_tuning(root);
     if(argc>1&&!strcmp(argv[1],"--media-ro")){test_read_only_mount();test_read_only_answer_is_kept();test_read_only_one_question_for_one_plug();}
     if(argc>1&&(!strcmp(argv[1],"--instant")||!strcmp(argv[1],"--mounts")))test_hfs_instant_check(root);
     if(argc>1&&(!strcmp(argv[1],"--pull-folder")||!strcmp(argv[1],"--mounts")))test_hotpull_removes_mount_folder(root);

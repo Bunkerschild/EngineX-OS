@@ -18,7 +18,7 @@ type trackMetadataPostReq struct {
 	TrackID     int64  `json:"trackId"`
 	TrackURI    string `json:"trackUri,omitempty"`
 	NetworkPath string `json:"trackNetworkPath,omitempty"`
-	StockEdit   bool   `json:"stockEdit,omitempty"`
+	StockEdit   bool   `json:"stockEdit,omitempty"` // the deck itself shows the new text already; decides nothing here
 	Genre       string `json:"genre"`
 	Comment     string `json:"comment"`
 	Label       string `json:"label"`
@@ -30,7 +30,9 @@ type trackMetadataResponse struct {
 	Genre   string `json:"genre"`
 	Comment string `json:"comment"`
 	Label   string `json:"label"`
-	Pending bool   `json:"pending,omitempty"`
+	// Pending: Engine has the library open, and the edit goes in at the Eject. Only an edit that is in the drive's queue is called that:
+	// a song that is not on this unit, one of a linked player for example, is refused (#606; the hot cues since #485).
+	Pending bool `json:"pending,omitempty"`
 }
 
 func (s *Server) handleTrackMetadata(w http.ResponseWriter, r *http.Request) {
@@ -48,10 +50,6 @@ func (s *Server) handleTrackMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	driveDir, drive, trackID, err := s.resolveTrackDrive(r.Context(), req.Drive, req.TrackID, req.TrackURI, req.NetworkPath)
 	if err != nil {
-		if req.StockEdit && (req.Drive == "" || !strings.ContainsAny(req.Drive, `/\\`)) {
-			respond(w, trackMetadataResponse{Drive: req.Drive, TrackID: req.TrackID, Genre: req.Genre, Comment: req.Comment, Label: req.Label, Pending: true})
-			return
-		}
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
@@ -64,18 +62,10 @@ func (s *Server) handleTrackMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	dbPath := filepath.Join(driveDir, "Engine Library", "Database2", "m.db")
 	if st, err := os.Stat(dbPath); err != nil || !st.Mode().IsRegular() {
-		if req.StockEdit {
-			respond(w, trackMetadataResponse{Drive: drive, TrackID: trackID, Genre: req.Genre, Comment: req.Comment, Label: req.Label, Pending: true})
-			return
-		}
 		fail(w, http.StatusConflict, errors.New("Engine library is unavailable"))
 		return
 	}
 	if !trackExists(r.Context(), dbPath, trackID) {
-		if req.StockEdit {
-			respond(w, trackMetadataResponse{Drive: drive, TrackID: trackID, Genre: req.Genre, Comment: req.Comment, Label: req.Label, Pending: true})
-			return
-		}
 		fail(w, http.StatusConflict, errors.New("track is not in the Engine library"))
 		return
 	}

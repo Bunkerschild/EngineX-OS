@@ -191,11 +191,12 @@ static void *next_symbol_ver(void **cache, const char *name, const char *ver) {
     return fn;
 }
 
-// Engine Link uses TCP sockets owned by stock gRPC. A cable or address drop can
-// otherwise leave an established socket blackholed until gRPC's callback object
-// is gone, which is the late CallbackWithSuccessTag::Run UAF seen in #360.
-// Bound detection in the kernel, on both armhf and arm64, without running on
-// an audio callback or changing the gRPC object's lifetime.
+// Engine keeps about ten TCP connections to every other player and mixer, and gRPC's own. A peer that loses its power says no goodbye, and a connection
+// on which this side only listens would stay open for good: keepalive ends it after 35 s (#360).
+// No TCP_USER_TIMEOUT here. Linux counts it from retrans_stamp, and a connection can keep that mark from an older loss: from the second hiccup of the
+// network on, the 30 s we had set were over at the second lost packet. In eleven breaks of 3 to 10 s, 100 of 100 connections with the limit ended and
+// none of 100 without it (tools/shadow-twin/tcp_pull_limits.py). Engine builds its connections again only when the whole player was gone. With single
+// ones missing, two players stayed apart until one was restarted: both MASTER, no SYNC between them (5.4.0.3 to 5.4.0.5, #606).
 static int is_engine(void);
 static void *connect_cache;
 static void *accept_cache;
@@ -242,10 +243,6 @@ static void sc_tcp_harden_fd(int fd) {
 #ifdef TCP_KEEPCNT
     int count = 4;
     (void)setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof count);
-#endif
-#ifdef TCP_USER_TIMEOUT
-    int timeout_ms = 30000;
-    (void)setsockopt(fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &timeout_ms, sizeof timeout_ms);
 #endif
     errno = saved;
 }
