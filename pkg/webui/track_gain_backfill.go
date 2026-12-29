@@ -302,11 +302,10 @@ func readTrackGainLib(ctx context.Context, mdb string) (trackGainLib, []scanRow,
 	if err != nil || !before.Mode().IsRegular() {
 		return trackGainLib{}, nil, errNoLibrary
 	}
-	uuid, rows, ids, err := trackGainLibraryRows(ctx, mdb)
+	uuid, rows, ids, seq, err := trackGainLibraryRows(ctx, mdb)
 	if err != nil {
 		return trackGainLib{}, nil, err
 	}
-	seq := trackGainTrackSeq(ctx, mdb)
 	after, err := os.Stat(mdb)
 	if err != nil || !os.SameFile(before, after) {
 		return trackGainLib{}, nil, errLibraryUnreadable // replaced while it was read
@@ -315,21 +314,6 @@ func readTrackGainLib(ctx context.Context, mdb string) (trackGainLib, []scanRow,
 		readTrackGainLibHook(mdb)
 	}
 	return trackGainLib{uuid: uuid, ids: ids, seq: seq, file: after}, rows, nil
-}
-
-// trackGainTrackSeq is the highest Track id the library ever gave out (Engine's Track id is AUTOINCREMENT and never
-// reused), or 0 when the library has no such record (then the highest id read stands in for it).
-func trackGainTrackSeq(ctx context.Context, mdb string) int64 {
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: mdb}).String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(1000)")
-	if err != nil {
-		return 0
-	}
-	defer db.Close()
-	var seq sql.NullInt64
-	if db.QueryRowContext(ctx, "SELECT seq FROM sqlite_sequence WHERE name = 'Track'").Scan(&seq) != nil || !seq.Valid {
-		return 0
-	}
-	return seq.Int64
 }
 
 // readTrackGainLibHook is called after each library read for a prune (tests).
@@ -444,34 +428,32 @@ func (s *Server) trackGainPruneLibrary(ctx context.Context, uuid string) {
 	s.trackGainPruneVerified(ctx, first, uuid)
 }
 
-// trackGainLibraryRows reads, read only, the library's uuid, its Track rows that have a path, and the ids of all its
-// Track rows (nil when a row could not be read: the list is then not complete). The database is closed again before
-// anything is looked up on the volume.
-func trackGainLibraryRows(ctx context.Context, mdb string) (string, []scanRow, []int64, error) {
+// trackGainLibraryRows reads the library's UUID, Track paths, all Track IDs (nil if incomplete), and its
+// AUTOINCREMENT mark using one read-only connection. The database is closed before other work on the volume.
+func trackGainLibraryRows(ctx context.Context, mdb string) (string, []scanRow, []int64, int64, error) {
 	if st, err := os.Stat(mdb); err != nil || !st.Mode().IsRegular() {
-		return "", nil, nil, errNoLibrary
+		return "", nil, nil, 0, errNoLibrary
 	}
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: mdb}).String()+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(1000)")
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, nil, 0, err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	var uuid sql.NullString
 	if err := db.QueryRowContext(ctx, "SELECT uuid FROM Information LIMIT 1").Scan(&uuid); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil, nil, errNoLibrary
+			return "", nil, nil, 0, errNoLibrary
 		}
-		return "", nil, nil, errLibraryUnreadable
+		return "", nil, nil, 0, errLibraryUnreadable
 	}
 	if !uuid.Valid || uuid.String == "" {
-		return "", nil, nil, errNoLibrary
+		return "", nil, nil, 0, errNoLibrary
 	}
 	rs, err := db.QueryContext(ctx, "SELECT id, path FROM Track ORDER BY id")
 	if err != nil {
-		return uuid.String, nil, nil, err
+		return uuid.String, nil, nil, 0, err
 	}
-	defer rs.Close()
 	var rows []scanRow
 	ids := []int64{}
 	for rs.Next() {
@@ -491,8 +473,19 @@ func trackGainLibraryRows(ctx context.Context, mdb string) (string, []scanRow, [
 			rows = append(rows, scanRow{id: id, path: path.String})
 		}
 	}
+	rsErr := rs.Err()
+	_ = rs.Close() // Release the single connection before reading the sequence.
+	if rsErr != nil {
+		return uuid.String, nil, nil, 0, rsErr
+	}
+	// If the library has no AUTOINCREMENT record, its highest observed ID stands in for it.
+	var seq sql.NullInt64
+	var trackSeq int64
+	if db.QueryRowContext(ctx, "SELECT seq FROM sqlite_sequence WHERE name = 'Track'").Scan(&seq) == nil && seq.Valid {
+		trackSeq = seq.Int64
+	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].id < rows[j].id })
-	return uuid.String, rows, ids, rs.Err()
+	return uuid.String, rows, ids, trackSeq, nil
 }
 
 func (s *Server) trackGainBackfillPost(w http.ResponseWriter, r *http.Request) {
