@@ -226,11 +226,23 @@ func TestTrackGainReadingsComeBackAfterANewExport(t *testing.T) {
 			if n, want := d.measured()-30, c.loads+2; n != want || left() != 0 {
 				t.Fatalf("%d songs measured after the export (want %d: the loads and the new songs), %d without a reading", n, want, left())
 			}
-			// Another unit gets them with the card.
+			// Another unit gets every measured current reading, but no unverified guess.
 			d.s.loudnessDrivePassOver(t.Context(), nil, d.s.loudnessDriveLibraries())
 			m, st, err := analyzer.ReadDriveLoudness(analyzer.DriveLoudnessPath(vol, c.uuid), c.uuid)
-			if err != nil || st != analyzer.DriveOK || len(m) != len(now) {
-				t.Fatalf("the card's copy: %v %v, %d readings of %d songs", st, err, len(m), len(now))
+			if err != nil || st != analyzer.DriveOK {
+				t.Fatalf("the card's copy: %v %v", st, err)
+			}
+			for i := range now {
+				id := c.first + int64(i)
+				local, ok := analyzer.LookupLoudnessEntry(c.uuid, id)
+				if !ok {
+					t.Fatalf("lost local reading for song %d", id)
+				}
+				portable, present := m[id]
+				if portable.Guess || local.Guess && present && portable.Stamp == local.Stamp ||
+					!local.Guess && (!present || !analyzer.SameLoudness(portable, local)) {
+					t.Fatalf("song %d: local %+v, card %+v", id, local, portable)
+				}
 			}
 		})
 	}
