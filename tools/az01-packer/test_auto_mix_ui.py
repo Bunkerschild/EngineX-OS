@@ -1043,6 +1043,22 @@ assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
 u = set(down, 65000, {player: true}); assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
 """)
 
+    def test_a_hand_on_the_pitch_fader_right_after_a_mix_keeps_its_tempo(self):
+        # The way back began a second after the mix and noted the tempo only then: what the DJ had set meanwhile was where it began, and it went back.
+        self.sim("""
+const list = [song(1, 120, 80000), song(2, 126, 200000), song(3, 118, 90000)]
+for (const lit of [false, true]) for (const after of [0, 100, 500, 900]) {
+  const u = make({decks: 2, list}); u.root.scAutoMixReturnBars = 2; u.begin(1, 0); if (lit) u.deck[2].sync = "BeatOrBarSync"
+  u.until(s => s.root.scAm.glide); u.run(after); u.deck[2].hand = u.deck[2].speed = 0.7; const theirs = u.bpm(2); u.run(8000)
+  assert.equal(u.bpm(2), theirs, after + " ms after the mix" + (lit ? ", SYNC lit" : "")); assert.equal(u.root.scAm.glide, null); assert.deepEqual(Object.keys(u.root.scAm.ways), [])
+}
+// while the old song is being stopped
+const u = make({decks: 2, list}); u.root.scAutoMixReturnBars = 2; u.begin(1, 0); u.until(s => s.root.scAm.phase === "close"); u.deck[2].hand = u.deck[2].speed = 0.7; u.run(8000)
+assert.equal(u.deck[2].speed, 0.7)
+// hands off: back as ever
+const v = make({decks: 2, list}); v.root.scAutoMixReturnBars = 2; v.begin(1, 0); v.until(s => s.root.scAm.glide); v.run(8000); assert.equal(v.deck[2].speed, 0.5)
+""")
+
     def test_the_three_choices_and_the_official_switch(self):
         self.sim("""
 const u = make({list: []}), r = u.root, calls = () => u.log.splice(0).map(l => l[1])

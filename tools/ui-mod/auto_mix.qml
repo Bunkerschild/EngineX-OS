@@ -779,17 +779,22 @@
 			scAmFull([scAm.into])
 		} else scAmFull([scAm.out, scAm.into])
 		scAm.played[scAm.out] = scAm.song
-		const d = scAm.into, inTime = scAm.inTime, speed = root.scTr("/Engine/Deck" + d + "/Speed")
+		const d = scAm.into, inTime = scAm.inTime, speed = root.scTr("/Engine/Deck" + d + "/Speed"), handed = scAmTempoHanded(d)
 		scAmPitchBack(scAm.out)
 		if (scAmWide[scAm.out]) scAmWide[scAm.out].due = true
-		if (scAmPitch[d] && speed) scAmPitch[d].now = speed.value
+		if (scAmPitch[d] && speed) scAmPitch[d].now = handed ? -1 : speed.value
 		if (scAm.unsync) { scAmKeepSpeed = d; scAm.unsync = false; scAmUnSync(d) }
 		scAmOver("")
 		if (!inTime && scAmWide[d]) scAmWide[d].due = true // on a beat it keeps the old one's tempo: as wide as needed until the song is over
-		if (inTime && scAutoMixReturn && speed) {
+		if (inTime && scAutoMixReturn && speed && !handed) {
 			scAm.glide = scAmWayBack(d, b, now + 1000, 0.5)
 			scAm.ways[d] = {song: b.song, to: scAmPitch[d] ? scAmPitch[d].was : 0.5, now: speed.value, hand: speed.softValue}
 		}
+	}
+	// The DJ has moved the pitch fader of the deck that comes in since the mix began.
+	function scAmTempoHanded(d) {
+		const s = root.scTr("/Engine/Deck" + d + "/Speed"), was = scAm.hands[2]
+		return !!s && s.softValue !== undefined && !!was && Math.abs(s.softValue - was[scAmHandNames.length]) > 0.03
 	}
 	// The screen stood still at the end of a transition, and the old song ran to its very end: Continue puts the next one on that deck and starts it by
 	// itself, beside the song that has just come in. It is not let into the room; it is stopped and waits there as our next song.
@@ -851,6 +856,8 @@
 		const w = scAm.ways[g.deck]
 		if (g.from < 0) {
 			if (bound) { if (now - g.at > 3000) { scAm.glide = null; delete scAm.ways[g.deck] } return } // SYNC has the tempo: it is the DJ's
+			// Changed since the mix has ended, where scAmClose has noted both: a hand, and the tempo is the DJ's.
+			if (w && (Math.abs(speed.value - w.now) > 0.002 || Math.abs(speed.softValue - w.hand) > 0.03 && speed.softValue !== speed.value)) { scAm.glide = null; delete scAm.ways[g.deck]; return }
 			g.from = g.wrote = speed.value; g.hand = speed.softValue; g.at = now
 			if (w) { w.now = g.wrote; w.hand = g.hand }
 			return
