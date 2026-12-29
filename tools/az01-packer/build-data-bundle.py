@@ -1748,6 +1748,19 @@ def fail(msg):
     raise SystemExit(f'build-data-bundle: {msg}')
 
 
+def boot_activate(migrate=MIGRATE_IF_DEFAULT):
+    """boot-activate.sh as it goes into a bundle. The tests that run it take it from here, too: two of them put the parts together
+    themselves, missed the settings schema when it came, and stopped in the middle of the script."""
+    ntp = (Path(__file__).resolve().parents[2] / 'rootfs-overlay/etc/systemd/timesyncd.conf.d/10-enginex-ntp.conf').read_text()
+    text = BOOT_ACTIVATE
+    for part, words in (('@SWAP_UNDO@', SWAP_UNDO), ('@MIGRATE_IF_DEFAULT@', migrate), ('@SETTINGS_SCHEMA@', SETTINGS_SCHEMA), ('@TIMESYNCD_DROPIN@', ntp)):
+        text = text.replace(part, words)
+    left = re.findall(r'@[A-Z_]{4,}@', text)
+    if left:
+        fail(f'boot-activate.sh has parts nobody fills in: {left}')
+    return text
+
+
 SPLASH_CLIPS_DIR = Path(__file__).resolve().parents[2] / 'tools/ui-mod/icons/splash/clips'
 
 
@@ -2081,9 +2094,7 @@ def build(version, suite, hook, ui_packs, out, prefix='SCLIVE4', edisksd_hook=No
     # The release this bundle belongs to (v<version>, or v<version>-rN for a same-version
     # re-release): stream-sync compares a release's tag with it, see installedRelease.
     files['release-tag'] = (f'{release_tag}\n'.encode(), 0o644)
-    ntp_dropin = (Path(__file__).resolve().parents[2] / 'rootfs-overlay/etc/systemd/timesyncd.conf.d/10-enginex-ntp.conf').read_text()
-    files['boot-activate.sh'] = (BOOT_ACTIVATE.replace('@SWAP_UNDO@', SWAP_UNDO).replace('@MIGRATE_IF_DEFAULT@', MIGRATE_IF_DEFAULT)
-                                 .replace('@SETTINGS_SCHEMA@', SETTINGS_SCHEMA).replace('@TIMESYNCD_DROPIN@', ntp_dropin).encode(), 0o755)
+    files['boot-activate.sh'] = (boot_activate().encode(), 0o755)
     files['99-enginex.conf'] = (ALSA_CONF.encode(), 0o644)
     files['alsa-dir'] = (f'{alsa_dir(prefix)}\n'.encode(), 0o644)
     files['install.sh'] = (INSTALL.replace('@SWAP_UNDO@', SWAP_UNDO).replace('@MIGRATE_IF_DEFAULT@', MIGRATE_IF_DEFAULT).encode(), 0o755)
