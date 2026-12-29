@@ -485,8 +485,12 @@ func (r *pendingRun) plan(p Pending) []pendingOp {
 			}
 			err := SetQuickCue(ctx, tx, c.TrackID, c.Index, c.Label, c.Color, c.PositionMS)
 			var invalid invalidQuickCue
+			var unreadable unreadableQuickCue
 			if errors.Is(err, sql.ErrNoRows) || errors.As(err, &invalid) {
 				return pendingDropped, nil, nil // missing track or unusable cue, not a failed database operation
+			}
+			if errors.As(err, &unreadable) {
+				return pendingKept, nil, err // recover the row or retry when its packed data is readable
 			}
 			return pendingApplied, nil, err
 		})
@@ -838,6 +842,30 @@ type invalidQuickCue string
 
 func (e invalidQuickCue) Error() string { return string(e) }
 
+// unreadableQuickCue means the row's packed PerformanceData needs recovery or a retry.
+type unreadableQuickCue string
+
+func (e unreadableQuickCue) Error() string { return string(e) }
+
+func isEmptyQtBlob(b []byte) bool {
+	return len(b) == 0 || (len(b) >= 4 && len(b) <= 8 && binary.BigEndian.Uint32(b) == 0)
+}
+
+func quickCueRateChecked(blob []byte) (float64, bool) {
+	if isEmptyQtBlob(blob) {
+		return 44100, true
+	}
+	raw, err := QUncompress(blob, 4096)
+	if err != nil || len(raw) < 8 {
+		return 0, false
+	}
+	rate := math.Float64frombits(binary.BigEndian.Uint64(raw))
+	if math.IsNaN(rate) || rate < 8000 || rate > 384000 {
+		return 0, false
+	}
+	return rate, true
+}
+
 // SetQuickCue sets one of the 8 Hot Cues of a track in PerformanceData.quickCues:
 // label and colour (#RRGGBB), and the position when posMS is not nil.
 func SetQuickCue(ctx context.Context, q sqlExecQuerier, trackID int64, index int, label, color string, posMS *float64) error {
@@ -872,12 +900,22 @@ func SetQuickCue(ctx context.Context, q sqlExecQuerier, trackID int64, index int
 		return err
 	}
 	raw, err := QUncompress(blob, 64<<10)
-	if err != nil || len(raw) < 8 || binary.BigEndian.Uint64(raw) != 8 {
+	if err != nil {
+		if !isEmptyQtBlob(blob) {
+			return unreadableQuickCue("unreadable hot cue data")
+		}
+		return invalidQuickCue("no hot cue data")
+	}
+	if len(raw) < 8 || binary.BigEndian.Uint64(raw) != 8 {
 		return invalidQuickCue("no hot cue data")
 	}
 	var rate float64
 	if posMS != nil {
-		rate = quickCueRateFromBlob(trackData)
+		var ok bool
+		rate, ok = quickCueRateChecked(trackData)
+		if !ok {
+			return unreadableQuickCue("unreadable trackData")
+		}
 	}
 	out := append([]byte(nil), raw[:8]...)
 	off := 8

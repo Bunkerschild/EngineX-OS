@@ -1871,6 +1871,16 @@ func healMountChecked(ctx context.Context, mount string, opts MountOptions, lc *
 					return out, cerr
 				}
 			}
+			if n, wf, rerr := restoreQueuedRows(ctx, mount, db); rerr != nil {
+				_ = db.Close()
+				r.Healthy = false
+				attachRestoreMeta(&r)
+				return mountCheckStop, rerr
+			} else if n > 0 {
+				r.ValuesRestored += n
+				r.Waveforms += wf
+				r.restoredWaveforms += wf
+			}
 			editsApplied = true
 			if qerr := q.Apply(ctx); qerr != nil {
 				_ = db.Close()
