@@ -2430,7 +2430,10 @@ def case_silentcue():
         try:
             urllib.request.urlopen("http://127.0.0.1:8098/note?ch=%d&note=%d&vel=%d" % (*button, 127 if down else 0), timeout=5).read()
         except urllib.error.URLError:  # SC5000M and SC6000M have no panel in this bench: what their button file does with the note
-            tr(prop if tr(pref, field="state") and mark else deck_path(1, "Track/Bleep"), down, "state")
+            if not (mark and tr(pref, field="state")):
+                tr(deck_path(1, "Track/Bleep"), down, "state")
+            elif down:  # a press switches it, letting go does nothing: as measured on the models with a panel
+                tr(prop, not tr(prop, field="state"), "state")
         time.sleep(0.25)
 
     def hot_cue():

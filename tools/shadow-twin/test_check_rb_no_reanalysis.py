@@ -3,6 +3,10 @@
 import unittest
 from unittest.mock import Mock, patch
 
+try:
+    import numpy  # noqa: F401  the bench's sticks are made with it
+except ImportError:
+    raise unittest.SkipTest("needs numpy")
 import check_rb_no_reanalysis as bench
 
 
