@@ -775,6 +775,114 @@ brcm_opts='debug=1'
 ok 'brcmfmac workaround on BCM4339 and whenever no chip is identified, stock only on an identified other chip'
 
 GUARD=$ROOT/rootfs-overlay/etc/enginex/engine-ui-guard
+
+# ---- S3: keep the exact boot records and SQLite reserve checks with fewer forks ----
+s3_failed=0
+(
+    a=$TMP/s3-attempt
+    mkdir -p "$a/bin" "$a/ui"
+    export S3_FORKS=$a/forks
+    printf '123.45 67.89\n' > "$a/uptime"
+    printf 'stale\n' > "$a/ui/boot-token"
+    for tool in cat cut mkdir mv rm; do
+        printf '#!/bin/sh\nprintf "%%s\\n" "%s" >> "$S3_FORKS"\nexec "%s" "$@"\n' \
+            "$tool" "$(command -v "$tool")" > "$a/bin/$tool"
+        chmod +x "$a/bin/$tool"
+    done
+    sed -n '/^record() {/,/^}/p; /^clear_marker() {/,/^}/p; /^uptime_seconds() {.*}$/p; /^uptime_seconds() {$/,/^}/p; /^begin_attempt() {/,/^}/p' "$GUARD" > "$a/helpers"
+    run_attempt() {
+        PATH="$a/bin:$PATH" UI="$1" run_ui="$a/run" ENGINEX_BOOT_UPTIME="$a/uptime" \
+            ENGINEX_QUIT_REASON_FILE="$a/absent-quit" sh -ec '. "$1"; begin_attempt' sh "$a/helpers"
+    }
+    for mode in warm cold; do
+        : > "$S3_FORKS"
+        ui=$a/ui
+        [[ $mode == warm ]] || ui=$a/new-ui
+        run_attempt "$ui" || fail 'begin_attempt failed'
+        [[ $(<"$ui/boot-started") == 123 && $(<"$ui/boot-stage") == engine-start ]] || fail 'boot state changed'
+        grep -Eq '^[0-9a-f-]{36}-[0-9]+-123$' "$ui/boot-token" || fail 'boot attempt token changed'
+        want=0
+        [[ $mode == warm ]] || want=1
+        actual=$(grep -cx mkdir "$S3_FORKS" || :)
+        [[ $actual == "$want" && $(grep -cx mv "$S3_FORKS" || :) == 3 ]] || fail "$mode begin_attempt: expected $want mkdir and 3 mv, saw $(tr '\n' ' ' < "$S3_FORKS")"
+        if grep -Eq '^(cat|cut|rm)$' "$S3_FORKS"; then fail "$mode begin_attempt forked cat, cut or rm for an absent file"; fi
+    done
+    ok 'S3 begin_attempt writes the same three atomic records with no warm mkdir, cat, cut, or absent-file rm'
+) || s3_failed=1
+(
+    a=$TMP/s3-reserve
+    db=$a/Database2
+    mkdir -p "$a/bin" "$db"
+    export S3_FORKS=$a/forks
+    printf 'v1\n' > "$db/.enginex-mp3-grid-stamp"
+    python3 - "$db" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for name in ('m.db', *(f'other{i}.db' for i in range(8))):
+    header = bytearray(4096)
+    header[:21] = b'SQLite format 3\x00\x10\x00\x01\x01\x00'
+    if name == 'other6.db':
+        header[16:20] = b'\x80\xff\x0a\x01'
+    (root / name).write_bytes(header)
+PY
+    for tool in dd od; do
+        printf '#!/bin/sh\nprintf "%%s\\n" "%s" >> "$S3_FORKS"\nexec "%s" "$@"\n' \
+            "$tool" "$(command -v "$tool")" > "$a/bin/$tool"
+        chmod +x "$a/bin/$tool"
+    done
+    # Some build hosts have no hexdump. Model its two formats, and count every call.
+    cat > "$a/bin/hexdump" <<'PY'
+#!/usr/bin/env python3
+import os, pathlib, sys
+with open(os.environ['S3_FORKS'], 'a') as log:
+    log.write('hexdump\n')
+if sys.argv[1:5] == ['-s', '20', '-n', '1']:
+    sys.stdout.write(pathlib.Path(sys.argv[-1]).read_bytes()[20:21].hex())
+elif sys.argv[1:] == ['-ve', '21/1 "%02x" "\\n"']:
+    data = sys.stdin.buffer.read()
+    for i in range(0, len(data), 21):
+        print(data[i:i+21].hex())
+else:
+    sys.exit(2)
+PY
+    chmod +x "$a/bin/hexdump"
+    sed -n '/^db_reserve_zero() {/,/^}/p; /^db_all_reserve_zero() {/,/^}/p; /^mp3_guard_fp() {/,/^}/p' "$GUARD" > "$a/helpers"
+    fp() { PATH="$a/bin:$PATH" LC_ALL=C.UTF-8 "$1" -ec '. "$1"; mp3_guard_fp "$2" fixture-mdb' sh "$a/helpers" "$db"; }
+    stats=$(stat -c '%i:%s:%Y:%n' "$db"/*.db | LC_ALL=C sort | sha256sum)
+    stamp=$(stat -c '%i:%s:%Y' "$db/.enginex-mp3-grid-stamp")
+    expected="$db|fixture-mdb|$stamp|${stats%% *}"
+    for shell in dash bash; do
+        cp "$db/other7.db" "$a/other7-original"
+        : > "$S3_FORKS"
+        actual=$(fp "$shell") || fail "$shell: all nine reserve bytes are zero"
+        [[ $actual == "$expected" ]] || fail "$shell: MP3 fingerprint changed"
+        want=0
+        [[ $shell != dash ]] || want=1
+        n=$(grep -cx hexdump "$S3_FORKS" || :)
+        [[ $n == "$want" ]] || fail "$shell: expected $want hexdump calls, saw $n"
+        if grep -Eq '^(dd|od)$' "$S3_FORKS"; then fail "$shell: per-file reserve check was not batched"; fi
+        for value in 16 10 255 short; do
+            python3 - "$db/other7.db" "$a/other7-original" "$value" <<'PY'
+import pathlib, sys
+out, original = map(pathlib.Path, sys.argv[1:3])
+b = bytearray(original.read_bytes())
+if sys.argv[3] == 'short':
+    b = b[:20]
+else:
+    b[20] = int(sys.argv[3])
+out.write_bytes(b)
+PY
+            if fp "$shell" >/dev/null; then fail "$shell: accepted a bad header ($value)"; fi
+        done
+        cp "$a/other7-original" "$db/other7.db"
+        # Restoring the fixture can change stat's mtime; compare the new, exact fingerprint next time.
+        stats=$(stat -c '%i:%s:%Y:%n' "$db"/*.db | LC_ALL=C sort | sha256sum)
+        expected="$db|fixture-mdb|$stamp|${stats%% *}"
+    done
+    ok 'S3 checks nine reserve bytes with one hexdump on dash or only builtins on bash, rejecting non-zero and short headers'
+) || s3_failed=1
+[[ $s3_failed == 0 ]] || fail 'S3 boot guard regressions'
+
 export ENGINEX_UI_DIR=$TMP/ui-guard ENGINEX_STREAMING_ACCOUNTS=$TMP/StreamingAccounts.json
 export ENGINEX_ENGINE_DATA_DIR=$TMP/engine-data ENGINEX_GUARD_PRE_MARK=$TMP/guard-pre-mark
 # #56: every start leaves Engine a TIDAL account entry (valid JSON, other accounts
