@@ -8347,11 +8347,12 @@ static const struct ls_map_slot *ls_hold(struct ls_hook_deck *d, const void *sas
 static struct ls_single ls_singles[LS_INDEX_DECKS]; // the decks' render threads: without key lock (hook_ls_single)
 static void ls_release(struct ls_hook_deck *d) { __atomic_store_n(&d->rt_busy_slot, 0, __ATOMIC_RELEASE); }
 
-// Whether the deck runs in reverse: the places it asks for are not those of the track then.
+// Whether the deck runs in reverse, in a scratch as well: the places it asks for go on all the same then, and are not those of the track.
 static int ls_in_reverse(const void *sas) {
     void *pb = *(void *const *)((const char *)sas + build->ls_sas_playback_state_off);
     return pb && *(const uint32_t *)((const char *)pb + build->ls_sas_direction_off);
 }
+static int ls_turned(const void *sas, double at, double *place); // the place of the track for one of them, below
 
 static void ls_here(struct ls_hook_deck *d, int64_t place) {
     __atomic_store_n(&d->place, (int32_t)place, __ATOMIC_RELAXED);
@@ -8399,12 +8400,10 @@ static int ls_read_sound(void *self, float *const *channels, uint32_t num_channe
 
     int64_t start0 = *(const int64_t *)((const char *)self + build->ls_sas_start_sample_off);
     float gains[4];
-    if (ls_in_reverse(self)) {
-        gains[0] = gains[1] = gains[2] = gains[3] = 1.f;
-    } else {
-        for (unsigned k = 0; k < 4; k++)
-            gains[k] = *(const float *)((const char *)self + build->ls_sas_gain_off[k]);
-    }
+    double turned = 0.0;
+    const int reverse = ls_in_reverse(self), known = reverse && ls_turned(self, (double)start_sample, &turned);
+    for (unsigned k = 0; k < 4; k++)
+        gains[k] = reverse && !known ? 1.f : *(const float *)((const char *)self + build->ls_sas_gain_off[k]);
 
     if (d->rt.bound != slot->shm || d->rt.bytes != slot->bytes) {
         ls_rt_clear(d);
@@ -8414,20 +8413,31 @@ static int ls_read_sound(void *self, float *const *channels, uint32_t num_channe
         }
     }
 
-    ls_to_blocks(&ls_singles[d - ls_hook_decks], &d->rt);
-
+    struct ls_single *single = &ls_singles[d - ls_hook_decks];
     int64_t base_frame = (int64_t)((uint64_t)start_sample - (uint64_t)start0);
     float *ch_l = channels[0];
     float *ch_r = num_channels >= 2 ? channels[1] : d->mono_scratch;
     const float *in_r = num_channels >= 2 ? channels[1] : ch_l;
 
-    uint32_t off = 0;
-    while (off < num_frames) {
-        uint32_t chunk = num_frames - off;
-        if (chunk > LS_MAX_BLOCK) chunk = LS_MAX_BLOCK;
-        (void)ls_mix_block(slot->shm, &d->rt, (int64_t)((uint64_t)base_frame + (uint64_t)off),
-                           chunk, ch_l + off, in_r + off, ch_l + off, ch_r + off, gains);
-        off += chunk;
+    if (known) { // the track goes back: one frame after the other, as without key lock. They lie at whole places, where every curve gives the frame itself
+        ls_to_single(single, &d->rt, gains);
+        single->tables = NULL;
+        for (uint32_t i = 0; i < num_frames; i++) {
+            float two[2] = {ch_l[i], in_r[i]};
+            ls_single_frame(single, slot->shm, slot->bytes, turned - (double)start0 - (double)i, gains, two);
+            ch_l[i] = two[0];
+            if (num_channels >= 2) ch_r[i] = two[1];
+        }
+    } else {
+        ls_to_blocks(single, &d->rt);
+        uint32_t off = 0;
+        while (off < num_frames) {
+            uint32_t chunk = num_frames - off;
+            if (chunk > LS_MAX_BLOCK) chunk = LS_MAX_BLOCK;
+            (void)ls_mix_block(slot->shm, &d->rt, (int64_t)((uint64_t)base_frame + (uint64_t)off),
+                               chunk, ch_l + off, in_r + off, ch_l + off, ch_r + off, gains);
+            off += chunk;
+        }
     }
 #if !defined(__aarch64__)
     if (num_channels >= 2) sfx_live(self, slot, ch_l, ch_r, num_frames);
@@ -8502,6 +8512,17 @@ static double song_spot(const void *self, double at) {
     spot += adjust >> 1;
     if (adjust & 1) fn = SONG_FIELD(*(const char *const *)spot, fn, uintptr_t);
     return ((double (*)(const void *, double))fn)(spot, at);
+}
+
+/* The same for a deck with Live Stems that runs in reverse: Engine turns its places round in the object that also says which way it runs. Without it a
+ * part that was taken out came back for the way back of every scratch, and for REVERSE (#606). 0: Engine does not say, and the mix plays. */
+static int ls_turned(const void *sas, double at, double *place) {
+    const char *spot = SONG_FIELD(sas, build->ls_sas_playback_state_off, const char *);
+    if (build->ls_sas_playback_state_off != SONG_SPOT || !spot || (!SONG_FIELD(spot, SPOT_FN, uintptr_t) && !(SONG_FIELD(spot, SPOT_ADJUST, intptr_t) & 1))) return 0;
+    const double here = song_spot(sas, at), way = song_spot(sas, at + 1.0) - here;
+    if (!(way > -1.001 && way < -0.999)) return 0;
+    *place = here;
+    return 1;
 }
 
 /* Frames of the song by the same function that reads a deck without key lock anyway, each at a whole place, where it gives the frame as it is. Not
@@ -8604,12 +8625,13 @@ static uint32_t hook_ls_single(double at, void *self, uint32_t channels, float *
         const int64_t start = *(const int64_t *)((const char *)self + build->ls_sas_start_sample_off);
         float gains[4];
         for (unsigned k = 0; k < 4; k++) gains[k] = *(const float *)((const char *)self + build->ls_sas_gain_off[k]);
-        const int now = slot && !ls_in_reverse(self);
+        double place = at;
+        const int now = slot && (!ls_in_reverse(self) || ls_turned(self, at, &place));
         const struct song_tables *clean = __atomic_load_n(&song_on, __ATOMIC_RELAXED) ? __atomic_load_n(&song_plays, __ATOMIC_ACQUIRE) : NULL; // #464
         ls_singles[i].tables = clean ? clean->parts : NULL;
         ls_singles[i].reader = clean ? &song_decks[SONG_DECKS + i].reader : NULL;
         ls_to_single(&ls_singles[i], &ls_hook_decks[i].rt, gains);
-        ls_single_frame(&ls_singles[i], now ? slot->shm : NULL, now ? slot->bytes : 0, at - (double)start, gains, out);
+        ls_single_frame(&ls_singles[i], now ? slot->shm : NULL, now ? slot->bytes : 0, place - (double)start, gains, out);
     }
 #if !defined(__aarch64__)
     sfx_one(self, slot, at, out);

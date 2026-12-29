@@ -514,8 +514,16 @@ func TestLiveSchedulerSameJumpAgain(t *testing.T) {
 	}
 	for press := range 6 {
 		p.play(cue + 6000)
-		whole := schedulerWait(t, p.s, func(c DeckLiveCoverage) bool { return c.Progress == 1 })
-		was, gen := made.Load(), whole.Generation
+		was, gen := made.Load(), p.s.Coverage(1).Generation
+		for until := time.Now().Add(5 * time.Second); ; was = made.Load() { // the rest of the song is made meanwhile, as long as it has a place
+			time.Sleep(30 * time.Millisecond)
+			if made.Load() == was {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("pieces are made without an end")
+			}
+		}
 		if n := p.jump(cue); n != 0 {
 			t.Fatalf("press %d: %d frames without a piece: %+v", press, n, p.s.Coverage(1).ReadyRanges)
 		}
