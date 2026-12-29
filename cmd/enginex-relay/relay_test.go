@@ -1152,7 +1152,7 @@ func TestDeckConsoleURLKeepsOnlyHTTPAndHTTPSWithHost(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			in := deckInfo{ID: tc.name, Model: "SC5000", ConsoleURL: tc.raw}
 			if tc.name == "explicit-invalid-does-not-fallback-to-lanip" {
-				in.LANIP = "192.168.1.52"
+				in.LANIP = "192.168.50.52"
 			}
 			got := ds.upsert(in)
 			if got.ConsoleURL != tc.want || got.view(time.Now()).ConsoleURL != tc.want {
@@ -1160,8 +1160,8 @@ func TestDeckConsoleURLKeepsOnlyHTTPAndHTTPSWithHost(t *testing.T) {
 			}
 		})
 	}
-	got := ds.upsert(deckInfo{ID: "derived", LANIP: "192.168.1.51"})
-	if got.ConsoleURL != "http://192.168.1.51:8080" {
+	got := ds.upsert(deckInfo{ID: "derived", LANIP: "192.168.50.51"})
+	if got.ConsoleURL != "http://192.168.50.51:8080" {
 		t.Fatalf("derived console URL=%q", got.ConsoleURL)
 	}
 
