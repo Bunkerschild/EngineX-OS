@@ -93,10 +93,10 @@ tcp_listening() {
         FNR > 1 && $4 == "0A" { m = split($2, a, ":"); if (toupper(a[m]) in want) found = 1 } END { exit !found }' \
         "$R/proc/net/tcp" "$R/proc/net/tcp6" 2>/dev/null
 }
-stream_sync_ports_free() { ! tcp_listening 1F90 1F91 19C3; }  # 8080 web, 8081 loopback API, 6595 embedded deemixd
+stream_sync_ports_free() { ! tcp_listening 1F90 46A8 1F91 19C3; }  # 8080 web, 18088 remote console (8081 before 5.4.0.6), 6595 embedded deemixd
 
 # Outside systemd boot-activate.sh starts stream-sync (and sshd) itself: that is its chroot branch. On a deck systemd runs the
-# unit instead, so stop that copy and let the unit's own start take :8080 / :8081 / :6595. Left running, it wins the bind, the
+# unit instead, so stop that copy and let the unit's own start take :8080 / :18088 / :6595. Left running, it wins the bind, the
 # unit's copy exits ("address already in use") and the "still running" check sees a dead pid.
 stop_activator_stream_sync() {
     in_root /run/gate/pkill -TERM -f 'enginex-suite stream-sync --listen' || :
