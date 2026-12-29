@@ -11677,11 +11677,11 @@ SERVICES_MAIN = """
 	function scStemRowId(uuid, tid, file) {
 		let wantedRoot = ""
 		if (typeof file === "string") {
-			const m = /^\/media\/([^/]+)\//.exec(file)
-			if (m) wantedRoot = "/media/" + m[1] + "/Engine Library"
+			const m = /^\\/media\\/([^/]+)\\//.exec(file)
+			if (m && m[1].toLowerCase() !== "az01-internal") wantedRoot = "/media/" + m[1].normalize("NFC") + "/Engine Library"
 		} else if (Array.isArray(file)) {
-			const place = file.find(p => p && typeof p.root === "string" && /^\/media\/[^/]+\/Engine Library$/.test(p.root))
-			if (place) wantedRoot = place.root
+			const place = file.find(p => p && typeof p.root === "string" && /^\\/media\\/[^/]+\\/Engine Library$/.test(p.root))
+			if (place && !/^\\/media\\/az01-internal\\//i.test(place.root)) wantedRoot = place.root.normalize("NFC")
 		}
 		for (let slot = 0; slot < 32; slot++) {
 			const uid = String(slot * 281474976710656 + tid), pin = scReParse(uid)
