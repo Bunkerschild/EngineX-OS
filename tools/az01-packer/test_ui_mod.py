@@ -3845,6 +3845,77 @@ console.log('FX481 group PASS');
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("FX481 group PASS", res.stdout)
 
+    @unittest.skipUnless(shutil.which("node"), "needs Node for the QML handlers")
+    def test_fx_enabled_by_hand_during_load_is_not_cleared(self):
+        main = bp.SERVICES_MAIN
+
+        def handler(name):
+            mark = name + ":"
+            m = re.search(r"(?m)^\s*" + re.escape(mark) + r"[ \t]*([^\n]+)", main)
+            if not m:
+                return ""  # no Active handler on the old page
+            line = m[1]
+            if line.endswith("{"):
+                return line[:-1] + extract_qml_js_block(main, mark)
+            return line
+
+        script = r"""
+const assert = require('node:assert/strict');
+for (const mask of [0, 31]) {
+    const members = mask ? ['Channel1', 'Channel2', 'Channel3', 'Channel4', 'Main'] : ['Channel1'];
+    const deckIdx = 1, scFxReady = true;
+    let scFxDeckActive, scFxLoaded, scFxLoading, scFxHandEnabledInLoad;
+    const active = new Map(members.map(n => [n, false]));
+    const all = state => members.every(n => active.get(n) === state);
+    function activeChanged() { @ACTIVE@ }
+    function triggerLoading(state) { if (state !== scFxLoading) { scFxLoading = state; @LOADING@ } }
+    function triggerLoaded(state) { if (state !== scFxLoaded) { scFxLoaded = state; @LOADED@ } }
+    function setActive(name, state) {
+        if (active.get(name) === state) return;
+        active.set(name, state);
+        if (name === 'Channel1') { scFxDeckActive = state; activeChanged(); }
+    }
+    const enable = state => members.forEach(n => setActive(n, state));
+    const root = {
+        scFxOffOnLoad: true, scUiLoaded: true, scHasMixer: true, scFxGroup: mask,
+        scFxMarkTrackLoad() {}, scRequestFxLedReplay() {},
+        scFxGroupPaths(group) @PATHS@,
+        scTr(p) {
+            const name = p.split('/')[3];
+            if (!active.has(name)) return null;
+            if (p.endsWith('/Assigned')) return { state: name === 'Channel1' };
+            return { get state() { return active.get(name); }, set state(v) { setActive(name, v); } };
+        },
+        scClearLoadedFx(deck) @CLEAR@
+    };
+    function reset(oldTrack, oldFx) {
+        scFxLoaded = oldTrack; scFxLoading = false; scFxHandEnabledInLoad = false;
+        enable(oldFx);
+    }
+    reset(false, true); triggerLoading(true); triggerLoaded(true); triggerLoading(false);
+    assert.ok(all(false), 'FX already on when load begins is still cleared, mask ' + mask);
+    reset(false, false); triggerLoading(true); enable(true); triggerLoaded(true); triggerLoading(false);
+    assert.ok(all(true), 'mid-load FX enable must survive on an empty deck, mask ' + mask);
+    reset(true, false); triggerLoading(true); enable(true); triggerLoaded(false); triggerLoaded(true); triggerLoading(false);
+    assert.ok(all(true), 'mid-load FX enable must survive while the old track still says loaded, mask ' + mask);
+    triggerLoading(true); triggerLoaded(false); triggerLoaded(true); triggerLoading(false);
+    assert.ok(all(false), 'the next untouched load must clear FX again, mask ' + mask);
+    reset(true, true); triggerLoading(true); enable(false); enable(true); triggerLoaded(false);
+    triggerLoading(false); triggerLoaded(true);
+    assert.ok(all(true), 'off/on and loading falling before new loaded are both preserved, mask ' + mask);
+}
+"""
+        for key, value in {
+            "ACTIVE": handler("onScFxDeckActiveChanged"),
+            "LOADING": handler("onScFxLoadingChanged"),
+            "LOADED": handler("onScFxLoadedChanged"),
+            "PATHS": extract_qml_js_block(main, "function scFxGroupPaths("),
+            "CLEAR": extract_qml_js_block(main, "function scClearLoadedFx("),
+        }.items():
+            script = script.replace("@" + key + "@", value)
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_djfx_activate_replay_never_repeats_a_value_the_panel_has_issue481(self):
         # The stock FX Enable LED sends every ledValue change itself; the r5 replay pulse made it send the same value
         # a second time. The trace after FX Off on Track Load must equal the trace after a press of the FX button.
