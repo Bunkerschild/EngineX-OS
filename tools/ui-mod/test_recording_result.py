@@ -20,11 +20,11 @@ const assert = require('node:assert/strict')
 const [source, title, cases, checks] = JSON.parse(process.argv[1])
 const make = new Function('Planck', 'Qt', 'RecordingViewStateController', 'recordingView', 'pRecordingDevices', 'titleCode', source)
 const states = {DriveSelect: 1, Ready: 2, Recording: 3, Paused: 4, Stopped: 5,
-    FilenamePrompt: 7, Result: 8, Blocked: 9, Normalising: 10, OK: 6}
+    FilenamePrompt: 7, Result: 8, Blocked: 9, Normalising: 10, OK: 6, CancelNormalization: 11}
 for (const [name, start, events, expected] of cases) {
     const controller = {state: states[start], error: '', canceled: false,
         errorMessage() { return this.error }, wasNormalisationCanceled() { return this.canceled },
-        processEvent(event) { assert.equal(event, states.OK) }}
+        processEvent(event) { assert.ok(event === states.OK || event === states.CancelNormalization) }}
     const view = {shown: false, visible: false}, later = []
     const device = {translator: {string: '/media/REC'}}
     const page = make({recordingViewController: controller},
@@ -32,9 +32,9 @@ for (const [name, start, events, expected] of cases) {
     let result = controller.state === states.Result ? page.result() : undefined
     while (later.length) later.shift()()
     for (const [signal, error, canceled, state, path] of events) {
-        if (signal === 'OK') {
+        if (signal === 'OK' || signal === 'CancelNormalization') {
             if (path !== undefined) device.translator.string = path
-            page.save(); continue
+            page.fire(signal); continue
         }
         const before = controller.state
         controller.error = error; controller.canceled = canceled; controller.state = states[state]
@@ -70,8 +70,8 @@ def result_js(text):
                   'recordingView.scTrackState = scTrackState',
                   'Object.defineProperty(recordingView, "scNotSaved", { get: () => scNotSaved })',
                   'scTrackState()'))
-    j.append('return {stateChanged() {' + ('recState = Planck.recordingViewController.state; scTrackState()' if patched else '') + '}, save() {'
-             + ('fireEvent(RecordingViewStateController.OK)' if patched else '') + '}, result() {')
+    j.append('return {stateChanged() {' + ('recState = Planck.recordingViewController.state; scTrackState()' if patched else '') + '}, fire(name) {'
+             + ('fireEvent(RecordingViewStateController[name])' if patched else '') + '}, result() {')
     j.extend(('let errorMessage = ' + binding('errorMessage'),
               'let wasCanceled = ' + binding('wasCanceled'), 'const events = {}'))
     if patched:
@@ -138,6 +138,13 @@ class RecordingResultTest(unittest.TestCase):
              [['NormalisationCanceled', '', True, 'Result']], good],
             ['normalisation canceled with a message', 'Normalising',
              [['NormalisationCanceled', 'Stopped.', True, 'Result']], failed('Stopped.', 'Info')],
+            ['yank after a prior canceled normalisation', 'Recording',
+             [['StateChanged', '', True, 'Result', '']], failed(fallback)],
+            ['cancel clears destination with official error', 'FilenamePrompt', [['OK'], normalise,
+             ['CancelNormalization'], ['NormalisationCanceled', 'Recording normalization canceled.', True, 'Result', '']],
+             failed('Recording normalization canceled.', 'Info')],
+            ['cancel clears destination with no official error', 'FilenamePrompt', [['OK'], normalise,
+             ['CancelNormalization'], ['NormalisationCanceled', '', True, 'Result', '']], good],
             ['first look at an existing result', 'Result', [], good],
             ['unknown transition before result', 'FilenamePrompt',
              [['StateChanged', '', False, 'Blocked'], landed], good],

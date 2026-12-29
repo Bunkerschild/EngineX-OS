@@ -21904,6 +21904,8 @@ def edits(dev: bool):
         if (recState === RecordingViewStateController.FilenamePrompt && event === RecordingViewStateController.OK) {
             scSaveCommitted = true
             scSaveDevice = scCurrentDevice()
+        } else if (event === RecordingViewStateController.CancelNormalization) {
+            scSaveDevice = ""
         }
         Planck.recordingViewController.processEvent(event)
     }
@@ -21925,7 +21927,7 @@ def edits(dev: bool):
                 if (controller.state !== RecordingViewStateController.Result) return
                 const rawError = controller.errorMessage() || ""
                 errorMessage = rawError || (recordingView.scNotSaved ? scNotSavedText : "")
-                wasCanceled = !!controller.wasNormalisationCanceled()
+                wasCanceled = !!controller.wasNormalisationCanceled() && !(recordingView.scNotSaved && rawError === "")
             }
 
             Component.onCompleted: {
