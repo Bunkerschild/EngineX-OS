@@ -183,7 +183,7 @@ HOSTS
         exit 1
     }
 
-    # Verify offline first boot in China (with 127.0.0.10 temporarily blackholed) starts at BUILD_EPOCH (2026-10-30), NOT 2025 TIME_EPOCH
+    # Verify offline first boot in China (with 127.0.0.10 temporarily blackholed) starts at BUILD_EPOCH, NOT 2025 TIME_EPOCH
     ip addr del 127.0.0.10/8 dev lo 2>/dev/null || :
     ip route add blackhole 127.0.0.10/32
     setup_volatile 5
@@ -338,6 +338,7 @@ HOSTS
 
     cp "$W/probe-boot2.qml" "$DATA/enginex/ui/packs/en/Skins/Common/Items/QmlWarnings.qml"
     rm -f "$DATA/enginex/ui/safe-mode" "$DATA/enginex/ui/boot-count" "$DATA/enginex/ui/boot-token"
+    rm -rf "$DATA/enginex/ui/qml-cache" # engine-ui-guard empties it when the pack changes; it does not run here, and the first boot's page came back
     start_stream_sync "$W/streamsync-boot2.log"
     chroot "$R" /usr/bin/dbus-daemon --system --fork --nopidfile > "$W/dbus2.log" 2>&1 || chroot "$R" /usr/bin/dbus-daemon --system --fork
     chroot "$R" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
