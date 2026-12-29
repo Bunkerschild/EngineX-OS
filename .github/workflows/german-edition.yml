@@ -1,15 +1,31 @@
 name: Build EngineX German Edition
-run-name: PRIME 4+ German Edition · ${{ github.run_number }}
+run-name: ${{ inputs.model || 'ALL' }} German Edition · ${{ github.run_number }}
 
 on:
   workflow_dispatch:
     inputs:
       model:
-        description: Target deck (Gen 2, JC11S)
+        description: Target model (ALL verifies all 16 without exporting)
         required: true
         type: choice
         options:
           - PRIME4PLUS
+          - MIXSTREAMPROGO
+          - MIXSTREAMPRO
+          - MIXSTREAMPROPLUS
+          - PRIME2
+          - PRIME4
+          - PRIME4G2
+          - PRIMEGO
+          - PRIMEGOPLUS
+          - SC5000
+          - SC5000M
+          - SC6000
+          - SC6000M
+          - SCLIVE2
+          - SCLIVE4
+          - SYSTEMONE
+          - ALL
       recipient:
         description: Public age1… recipient for download. Leave empty to build and verify only.
         required: false
@@ -19,21 +35,28 @@ permissions:
   contents: read
 
 concurrency:
-  group: enginex-german-jc11s
+  group: enginex-german-${{ inputs.model || 'ALL' }}
   cancel-in-progress: false
 
 jobs:
   build:
-    if: github.repository == 'Bunkerschild/EngineX-OS' && inputs.model == 'PRIME4PLUS'
+    if: github.repository == 'Bunkerschild/EngineX-OS'
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON((inputs.model == 'ALL') && '["GEN2","AZ04","SC5000","SC6000","PRIME4"]' || '["single"]') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
+      MODEL: ${{ inputs.model || 'ALL' }}
+      GROUP: ${{ matrix.group }}
       RECIPIENT: ${{ inputs.recipient }}
     steps:
       - name: Validate optional public key
         if: inputs.recipient != ''
         shell: bash
         run: |
+          [[ "$MODEL" != ALL ]] || { echo "Choose one model for download"; exit 1; }
           [[ "$RECIPIENT" =~ ^age1[0-9a-z]{58}$ ]] || { echo 'Expected a public age recipient'; exit 1; }
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends age
@@ -44,7 +67,7 @@ jobs:
           ref: feature/german-localization
           persist-credentials: false
 
-      - name: Build ARMv7 components and check the JC11S image
+      - name: Build and verify selected German images
         shell: bash
         run: |
           set -euo pipefail
@@ -52,17 +75,25 @@ jobs:
           echo "Building $commit"
           echo "Source: feature/german-localization at $commit" >> "$GITHUB_STEP_SUMMARY"
           df -h "$RUNNER_TEMP"
-          docker build -t enginex-jc11s tools/buildhost
+          docker build -t enginex-de tools/buildhost
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           docker run --rm --security-opt=no-new-privileges \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$work:/output" \
-            -e SOURCE_COMMIT="$commit" -e PYTHONDONTWRITEBYTECODE=1 \
-            enginex-jc11s bash tools/buildhost/german-edition.sh
-          test -s "$work/JC11S.zip"
+            -e MODEL -e GROUP -e SOURCE_COMMIT="$commit" -e PYTHONDONTWRITEBYTECODE=1 \
+            enginex-de bash tools/buildhost/german-edition.sh
+          shopt -s nullglob
+          archives=("$work"/*.zip)
+          (( ${#archives[@]} > 0 ))
+          mkdir "$RUNNER_TEMP/german-export"
+          for archive in "${archives[@]}"; do
+            test -s "$archive"
+            echo "Verified $(basename "$archive")" >> "$GITHUB_STEP_SUMMARY"
+          done
           echo 'Image and pack checks passed. No hardware boot test.' >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$RECIPIENT" ]]; then
-            age -r "$RECIPIENT" -o "$RUNNER_TEMP/JC11S.zip.age" "$work/JC11S.zip"
+            (( ${#archives[@]} == 1 ))
+            age -r "$RECIPIENT" -o "$RUNNER_TEMP/german-export/$(basename "${archives[0]}").age" "${archives[0]}"
           else
             echo 'Verification only. No artifact requested.' >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -71,8 +102,8 @@ jobs:
         if: success() && inputs.recipient != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: EngineX-JC11S-DE-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/JC11S.zip.age
+          name: EngineX-${{ inputs.model }}-DE-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/german-export/*.zip.age
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
