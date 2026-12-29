@@ -84,12 +84,21 @@ class StartStems(unittest.TestCase):
                 self.assertEqual((rc, calls), (0, [['--drive', str(self.plain), '--join', str(self.space)]]), out)
 
     def test_a_folder_with_a_space_however_it_is_written(self):
-        # As it was sent, TAB led to "Drive path does not exist": a shell puts a backslash before the space.
-        for typed in ('MY\t\n', "'%s'\n" % self.space, '"%s" \n' % self.space, str(self.space).replace(' ', '\\ ') + '\n', f'{self.space}\n'):
+        # As it was sent, TAB led to "Drive path does not exist": a shell puts a backslash before the space, and macOS Terminal puts a space behind a dragged folder.
+        for typed in ('MY\t\n', "'%s'\n" % self.space, '"%s" \n' % self.space, str(self.space).replace(' ', '\\ ') + '\n',
+                      str(self.space).replace(' ', '\\ ') + ' \n', f'{self.space}\n'):
             for shell in SHELLS:
                 with self.subTest(typed=typed, shell=shell):
                     rc, out, calls = self.go('2\n', typed, shell=shell)
                     self.assertEqual((rc, calls), (0, [['--drive', str(self.space), '--list']]), out)
+        rc, out, calls = self.go('2\n', f'{self.plain} \n')
+        self.assertEqual((rc, calls), (0, [['--drive', str(self.plain), '--list']]), out)
+        trailing = self.top / 'STICK '
+        trailing.mkdir()
+        for typed in (str(trailing).replace(' ', '\\ ') + '\n', str(trailing).replace(' ', '\\ ') + ' \n'):
+            with self.subTest(typed=typed):
+                rc, out, calls = self.go('2\n', typed)
+                self.assertEqual((rc, calls), (0, [['--drive', str(trailing), '--list']]), out)
         (self.top / 'home' / 'usb').mkdir()
         rc, out, calls = self.go('2\n', '~/usb\n')
         self.assertEqual((rc, calls), (0, [['--drive', str(self.top / 'home' / 'usb'), '--list']]), out)
