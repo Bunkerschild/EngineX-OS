@@ -388,7 +388,12 @@ func (s *songWork) make(ctx context.Context, b *Backend, song [][]byte, size int
 	s.number++
 	n := s.number
 	s.mu.Unlock()
-	if err := p.send(ctx, songLine{Song: n, Size: size, Kind: kind, High: model == ModelHigh, Limit: MaxSongStems}, song); err != nil {
+	uploadStop := context.AfterFunc(ctx, p.end)
+	uploadTimer := time.AfterFunc(paced(songSilence, model), p.end)
+	err = p.send(songLine{Song: n, Size: size, Kind: kind, High: model == ModelHigh, Limit: MaxSongStems}, song)
+	uploadTimer.Stop()
+	uploadStop()
+	if err != nil {
 		return failed(fmt.Errorf("the program ended: %w", err))
 	}
 	silence := time.NewTimer(paced(songSilence, model))
@@ -627,24 +632,13 @@ func (p *songProgram) word(v songLine) error {
 	return err
 }
 
-func (p *songProgram) send(ctx context.Context, v songLine, song [][]byte) error {
+func (p *songProgram) send(v songLine, song [][]byte) error {
 	if err := p.word(v); err != nil {
 		return err
 	}
 	for i, b := range song {
-		for len(b) > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-p.quit:
-				return os.ErrClosed
-			default:
-			}
-			n := min(len(b), 64<<10)
-			if _, err := p.in.Write(b[:n]); err != nil {
-				return err
-			}
-			b = b[n:]
+		if _, err := p.in.Write(b); err != nil {
+			return err
 		}
 		song[i] = nil
 	}
