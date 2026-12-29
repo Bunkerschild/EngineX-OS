@@ -1094,6 +1094,21 @@ u.until(s => s.root.scAm.phase === "mix" && s.deck[1].pos > s.root.scAm.plan.toM
 u.until(s => s.deck[1].song && s.deck[1].song.id === 3); u.run(2000); assert.equal(u.deck[1].plays, false); assert.equal(u.root.scAm.ours[1], u.root.scAmLook(1).song)
 """)
 
+    def test_a_channel_switched_to_line_takes_the_deck_away_at_once(self):
+        # As with DVS: chosen before that, the deck was still faded and started, with a CD player on its channel.
+        self.sim(self.LIST + """
+for (const line of [1, 2]) for (const [from, to] of [[1, 2], [2, 1]]) for (const phase of ["load", "ready", "armed", "mix"]) {
+  const what = "Line on Deck " + line + ", a transition from " + from + " to " + to + ", " + phase
+  const u = make({decks: 2, list, syncMode: 2}); u.begin(from, 0); u.until(s => s.root.scAm.phase === phase && (phase !== "mix" || s.now - s.root.scAm.at > 1500) && (phase !== "armed" || s.syncMode.string === "Beat"))
+  const n = {log: u.log.length, fades: u.fades.length}, was = [u.deck[1].plays, u.deck[2].plays]
+  u.deck[line].line = true; u.cont = false; u.run(300)
+  assert.equal(u.root.scAm.phase, "wait", what); assert.deepEqual([u.deck[1].plays, u.deck[2].plays], was, what); assert.deepEqual([u.deck[1].gain, u.deck[2].gain], [1, 1], what)
+  assert.equal(u.syncMode.string, "Tempo", what); u.run(5000)
+  assert.deepEqual(u.fades.slice(n.fades).filter(f => f[2] !== "free"), [], what)
+  assert.deepEqual(u.log.slice(n.log).map(e => e[1]).filter(e => /^(play|stop|seek|press Track|press Unload)/.test(e)), [], what)
+}
+""")
+
     def test_a_hand_on_the_pitch_fader_right_after_a_mix_keeps_its_tempo(self):
         # The way back began a second after the mix and noted the tempo only then: what the DJ had set meanwhile was where it began, and it went back.
         self.sim("""

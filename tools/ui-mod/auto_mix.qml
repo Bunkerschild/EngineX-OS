@@ -502,7 +502,8 @@
 		if (scAmWhyShown && (now - scAmWhyAt >= 12000 || (scAmWhyDeck && !scAmWhyClosed(scAmWhyDeck)))) scAmWhyShown = false
 		scAmFullAsk()
 		if (!scAutoMixOn) { scAmPitchDue(); scAmRangesBack(); scAmQuick = Object.keys(scAmOwed).length > 0 || Object.keys(scAmWide).length > 0 || scAmLent(); return } // switched off: only that
-		if (scDvsOn[scAm.out] || scDvsOn[scAm.into]) scAmSteered()
+		if (scAm.out && !scAmUsable(scAm.out) || scAm.into && !scAmUsable(scAm.into)) scAmSteered()
+		if (scAm.coming && !scAmUsable(scAm.coming.deck)) scAm.coming = null
 		const looks = [null, null, null, null, null]
 		for (let d = 1; d <= 4; d++) if (scAmUsable(d) || d === scAm.out || d === scAm.into) looks[d] = scAmLook(d)
 		if (scAm.hush) scAmHush(looks, now)
@@ -565,7 +566,7 @@
 			scAm.phase = "load"; scAm.pressed = false; scAm.stopped = false; scAm.heldAt = now
 			scAmFade("d" + o + "=silent:1:12000", ok => {
 				if (!ok) { root.scAm.none = true; root.scAmBack("the hook does not answer"); return }
-				if (root.scDvsOn[o]) return // since then; the next look sees it
+				if (!root.scAmUsable(o) || !root.scAmUsable(root.scAm.out)) return // since then; the next look sees it
 				root.scAm.pressed = true; root.scAm.coming = {deck: o, before: root.scAm.before, at: root.scAm.at}
 				root.scPress("/Engine/Deck" + o + "/Track/NextTrack")
 			})
@@ -615,11 +616,13 @@
 		if (scAmWide[scAm.into]) scAmWide[scAm.into].due = true
 		scAmOver(why)
 	}
-	// DVS was switched on for one of the two decks (#333): from now on a control record steers it, and nothing here touches it any more.
+	// One of the two decks is not ours any more: DVS was switched on for it (#333) and a control record steers it, its channel was switched to Line, or it
+	// shows another player's deck. Nothing here touches it from now on.
 	function scAmSteered() {
-		if (scAm.phase === "mix" || scAm.phase === "close") scAmLetGo("a control record")
-		else if (scAm.phase !== "wait") scAmBack("a control record")
-		if (scDvsOn[scAm.out]) { scAm.out = 0; scAm.song = "" }
+		const why = scDvsOn[scAm.out] || scDvsOn[scAm.into] ? "a control record" : "a deck is not ours any more"
+		if (scAm.phase === "mix" || scAm.phase === "close") scAmLetGo(why)
+		else if (scAm.phase !== "wait") scAmBack(why)
+		if (!scAmUsable(scAm.out)) { scAm.out = 0; scAm.song = "" }
 	}
 	// Plain Continue for this song. The next one that is on the free deck already is taken off again: Engine passes over a song that is on a deck,
 	// and Continue would leave it out.
