@@ -849,6 +849,9 @@ void dvs_decoder_reset(struct dvs_decoder *dec)
     preroll_reset(dec);
 
     dec->swapped_lr = false;
+    /* An explicit reset means a new input, mode or rate: the old record's
+     * spin backoff must not keep this record from being listened to. */
+    dec->listen_at = 0;
     dec->silent_samples = 0;
     dec->same_again = 0;
     dec->cable = 0;
