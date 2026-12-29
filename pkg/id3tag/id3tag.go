@@ -15,7 +15,11 @@ import (
 const (
 	// MaxTagBytes: a tag larger than this is not read.
 	MaxTagBytes = 16 << 20
-	maxFrames   = 4096
+	// MaxTags and MaxPadding match internal/audioheader: consecutive ID3v2 tags at the start of a file
+	// and zero bytes between them.
+	MaxTags    = 8
+	MaxPadding = 64 << 10
+	maxFrames  = 4096
 )
 
 var (
@@ -181,17 +185,19 @@ func Walk(r io.ReaderAt, size, at int64, visit func(Frame) (stop bool, err error
 		if major == 3 {
 			n = int64(binary.BigEndian.Uint32(fh[4:8]))
 		} else {
-			v, ok := Syncsafe(fh[4:8])
-			if !ok || !frameFits(src, pos+10+int64(v), limit) {
-				// Some writers store a plain 32-bit size in ID3v2.4. Use it only when it, and not
-				// the syncsafe reading, lands on the next frame or the end of the tag.
-				plain := int64(binary.BigEndian.Uint32(fh[4:8]))
-				if !frameFits(src, pos+10+plain, limit) {
-					return end, fmt.Errorf("%w: frame size", ErrMalformed)
-				}
-				n = plain
-			} else {
+			// Some writers store a plain 32-bit size in ID3v2.4. When both readings fit, a real frame
+			// header beats padding, and padding requires zeros to the end of the tag or for 10 bytes.
+			plain := int64(binary.BigEndian.Uint32(fh[4:8]))
+			pf := frameFit(src, pos+10+plain, limit)
+			sf := fitNone
+			if v, ok := Syncsafe(fh[4:8]); ok {
+				sf = frameFit(src, pos+10+int64(v), limit)
 				n = int64(v)
+			}
+			if pf > sf {
+				n = plain
+			} else if sf == fitNone {
+				return end, fmt.Errorf("%w: frame size", ErrMalformed)
 			}
 		}
 		if n < 0 || pos+10+n > limit {
@@ -206,23 +212,141 @@ func Walk(r io.ReaderAt, size, at int64, visit func(Frame) (stop bool, err error
 	return end, nil
 }
 
-// frameFits reports whether next is the end of the tag, padding, or a plausible frame header.
-func frameFits(src io.ReaderAt, next, limit int64) bool {
+// WalkTags walks up to MaxTags consecutive ID3v2 tags from the start of r, stepping over at most
+// MaxPadding zero bytes in total between tags, until visit returns stop or an error, or no further
+// ID3v2 tag follows. If have reports that an earlier tag already yielded what the caller needed, an
+// error in a later tag is ignored.
+func WalkTags(r io.ReaderAt, size int64, have func() bool, visit func(Frame) (stop bool, err error)) error {
+	var at int64
+	var padded int
+	for n := 0; n < MaxTags; n++ {
+		had := n > 0 && have != nil && have()
+		stopped := false
+		end, err := Walk(r, size, at, func(f Frame) (bool, error) {
+			stop, err := visit(f)
+			stopped = stop
+			return stop, err
+		})
+		if err != nil {
+			if n > 0 && (errors.Is(err, ErrNoTag) || had) {
+				return nil
+			}
+			return err
+		}
+		if stopped || end <= at || n+1 >= MaxTags {
+			return nil
+		}
+		next, ok := nextTag(r, size, end, &padded)
+		if !ok {
+			return nil
+		}
+		at = next
+	}
+	return nil
+}
+
+// nextTag steps from end over at most MaxPadding-padded zero bytes to the next "ID3" header.
+func nextTag(r io.ReaderAt, size, end int64, padded *int) (int64, bool) {
+	if size-end < 10 {
+		return 0, false
+	}
+	var h [10]byte
+	if _, err := r.ReadAt(h[:], end); err != nil {
+		return 0, false
+	}
+	if string(h[:3]) == "ID3" {
+		return end, true
+	}
+	if h[0] != 0 {
+		return 0, false
+	}
+	nz := 0
+	for nz < len(h) && h[nz] == 0 {
+		nz++
+	}
+	if *padded+nz > MaxPadding {
+		return 0, false
+	}
+	*padded += nz
+	off := end + int64(nz)
+	if nz < len(h) {
+		if size-off < 10 {
+			return 0, false
+		}
+		if nz <= len(h)-3 {
+			return off, string(h[nz:nz+3]) == "ID3"
+		}
+		var id [3]byte
+		_, err := r.ReadAt(id[:], off)
+		return off, err == nil && string(id[:]) == "ID3"
+	}
+	var zbuf [512]byte
+	for size-off >= 3 {
+		k := int(min(int64(len(zbuf)), size-off))
+		if _, err := r.ReadAt(zbuf[:k], off); err != nil {
+			return 0, false
+		}
+		z := 0
+		for z < k && zbuf[z] == 0 {
+			z++
+		}
+		if *padded+z > MaxPadding {
+			return 0, false
+		}
+		*padded += z
+		off += int64(z)
+		if z < k {
+			if size-off < 10 {
+				return 0, false
+			}
+			if k-z >= 3 {
+				return off, string(zbuf[z:z+3]) == "ID3"
+			}
+			var id [3]byte
+			_, err := r.ReadAt(id[:], off)
+			return off, err == nil && string(id[:]) == "ID3"
+		}
+	}
+	return 0, false
+}
+
+type fitKind int
+
+const (
+	fitNone  fitKind = iota
+	fitLoose         // accepted before (one zero byte or <10 bytes with a frame ID), kept when nothing better fits
+	fitPad           // end of the tag, or zero padding up to the end or for at least 10 bytes
+	fitFrame         // a 10-byte frame header with a valid ID
+)
+
+// frameFit classifies next as the end of the tag or zero padding, a full frame header, or neither.
+func frameFit(src io.ReaderAt, next, limit int64) fitKind {
 	if next == limit {
-		return true
+		return fitPad
 	}
 	if next > limit {
-		return false
+		return fitNone
 	}
-	var id [4]byte
-	k := min(int64(4), limit-next)
-	if _, err := src.ReadAt(id[:k], next); err != nil {
-		return false
+	var buf [10]byte
+	k := min(int64(len(buf)), limit-next)
+	if _, err := src.ReadAt(buf[:k], next); err != nil {
+		return fitNone
 	}
-	if id[0] == 0 {
-		return true
+	if buf[0] == 0 {
+		for _, c := range buf[:k] {
+			if c != 0 {
+				return fitLoose
+			}
+		}
+		return fitPad
 	}
-	return k == 4 && ValidFrameID(id[:])
+	if k >= 4 && ValidFrameID(buf[:4]) {
+		if k == int64(len(buf)) {
+			return fitFrame
+		}
+		return fitLoose
+	}
+	return fitNone
 }
 
 // ValidFrameID reports whether id is made of capital letters and digits.
