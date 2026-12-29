@@ -148,17 +148,18 @@ def main():
                 p.kill()
         for side in "ab":
             subprocess.run(["ip", "netns", "del", ns[side]], capture_output=True)
-    print("Linux %s, %d connections, %s of each kind" % (os.uname().release, a.connections, a.connections // len(kinds)))
+    print("Linux %s, %d connections" % (os.uname().release, a.connections))
     for i, (when, mode, seconds) in enumerate(plan):
-        until = plan[i + 1][0] if i + 1 < len(plan) else 1e9
+        until = plan[i + 1][0] if i + 1 < len(plan) else at - 1  # what ends with the run itself is no loss
         found = collections.defaultdict(list)
         for w in said:
             if w[0] == "END" and when <= float(w[2]) < until:
                 found[(w[1], w[3])].append(float(w[2]) - when)
         print("break %2d, %4.1f s (%s): %s" % (i + 1, seconds, mode, "; ".join("%s %s %d, %.1f to %.1f s after it began" % (*k, len(v), min(v), max(v)) for k, v in sorted(found.items())) or "no connection ended"))
-    alive = {w[1]: int(w[2]) for w in said if w[0] == "ALIVE"}
-    for kind in kinds:
-        print("limits %-5s %d of %d connections lived through it" % (kind, alive.get(kind, 0), a.connections // len(kinds)))
+    lost = collections.Counter(w[1] for w in said if w[0] == "END" and float(w[2]) < at - 1)
+    for k, kind in enumerate(kinds):
+        both_ends = 2 * len(range(k, a.connections, len(kinds)))
+        print("limits %-5s %d of %d ends of connections lived through it" % (kind, both_ends - lost[kind], both_ends))
 
 
 if __name__ == "__main__":
