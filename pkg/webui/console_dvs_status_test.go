@@ -22,17 +22,17 @@ func TestConsoleDVSStatusNamesTheRecord(t *testing.T) {
 	if fn == nil {
 		t.Fatal("no renderDvsStatus in the page")
 	}
-	if row := regexp.MustCompile(`(?m)^dvsUnknown:\[.*$`).Find(page); strings.Count(string(row), "','") != 3 {
-		t.Fatalf("dvsUnknown is not there in four languages: %s", row)
+	if row := regexp.MustCompile(`(?m)^dvsUnknown:\[.*$`).Find(page); strings.Count(string(row), "','") != len(uiLanguages)-1 {
+		t.Fatalf("dvsUnknown is not there in five languages: %s", row)
 	}
 	for _, k := range []string{"dvsBound", "dvsRefused"} { // t() fills in {0}; "%1" stood on the page as it is
-		if row := regexp.MustCompile(`(?m)^` + k + `:\[.*$`).Find(page); strings.Count(string(row), "{0}") != 4 {
+		if row := regexp.MustCompile(`(?m)^` + k + `:\[.*$`).Find(page); strings.Count(string(row), "{0}") != len(uiLanguages) {
 			t.Errorf("%s has no place for its value in every language: %s", k, row)
 		}
 	}
 	for _, k := range []string{"dvsCh3zone", "dvsCh3refused", "dvsCh3setup", "dvsCh3format", "dvsMissing_aux", "dvsMissing_auxcut", "dvsMissing_mic2switch", "dvsMissing_oneonly", "dvsMissing_mic1", "dvsMissing_mic2"} {
-		if row := regexp.MustCompile(`(?m)^` + k + `:\[.*$`).Find(page); strings.Count(string(row), "','") != 3 {
-			t.Errorf("%s is not there in four languages: %s", k, row)
+		if row := regexp.MustCompile(`(?m)^` + k + `:\[.*$`).Find(page); strings.Count(string(row), "','") != len(uiLanguages)-1 {
+			t.Errorf("%s is not there in five languages: %s", k, row)
 		}
 	}
 	script := `const T={dvsCh3zone:1,dvsCh3refused:1,dvsMissing_auxcut:1},el={},$=()=>el,t=(k,a)=>a===undefined?k:k+'('+a+')';` + string(fn) + `;renderDvsStatus(JSON.parse(process.argv[1]));process.stdout.write(el.textContent)`
