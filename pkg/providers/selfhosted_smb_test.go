@@ -260,6 +260,25 @@ func TestSMBNASSearchAfterASlowWalk(t *testing.T) {
 	search("Album", 1)
 }
 
+func TestSMBNASSearchUsesLiteralFolderNames(t *testing.T) {
+	s := testsmb.Start(t)
+	for _, folder := range []string{"#1 Hits/Artist", "100%Beef"} {
+		dir := filepath.Join(s.Root, folder)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "Song.mp3"), []byte("ID3 fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := NewSelfHostedProvider(NASConfig{Protocol: "smb", URL: s.URL, Username: s.User, Password: s.Password}, nil)
+	for _, query := range []string{"artist", "100%beef"} {
+		if songs, err := p.smbSearch(t.Context(), query); err != nil || len(songs) != 1 {
+			t.Errorf("%q gave %d, want 1: %v", query, len(songs), err)
+		}
+	}
+}
+
 func TestSMBNASWalkLimitKeepsTopLevelFolders(t *testing.T) {
 	s := testsmb.Start(t)
 	for _, d := range []string{"A", "B", "C"} {
