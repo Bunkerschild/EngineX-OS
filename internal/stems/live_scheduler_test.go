@@ -294,6 +294,78 @@ func TestLiveSchedulerLoopKeepsItsPieces(t *testing.T) {
 	}
 }
 
+// Loops that cross into other pieces, with the four and the eight pieces a deck has room for. The song goes on being made while the loop runs, and
+// what is made must not take the room of the loop's own pieces.
+func TestLiveSchedulerLoopOverSeveralPieces(t *testing.T) {
+	const core = 32000
+	for _, c := range []struct {
+		slots    int
+		from, to int64
+		clean    int // the first pass from which on every place of the loop has its piece
+	}{
+		{4, core + 100, core + 9000, 1},
+		{4, core - 6000, core + 9000, 1},
+		{4, core - 6000, 2*core + 9000, 2}, // three pieces: the first one was gone before anybody knew of a loop
+		{8, core - 6000, 3*core + 9000, 1},
+	} {
+		t.Run(fmt.Sprintf("%d pieces from %d to %d", c.slots, c.from, c.to), func(t *testing.T) {
+			o := schedulerOpts(t, 60*core, func(ctx context.Context, q LiveSegmentRequest) (*http.Response, error) {
+				return schedulerResponse(q)
+			})
+			o.NumSlots, o.DebounceWindow = c.slots, time.Millisecond
+			s := NewLiveScheduler(o)
+			defer s.Close()
+			if err := s.OnTrackLoad(1, TrackLoadSpec{}); err != nil {
+				t.Fatal(err)
+			}
+			there := func(frame int64) bool {
+				return slices.ContainsFunc(s.Coverage(1).ReadyRanges, func(r FrameRange) bool { return r.StartFrame <= frame && frame < r.EndFrame })
+			}
+			settle := func() { // until the one worker has nothing to do but the background's work
+				for until := time.Now().Add(5 * time.Second); ; time.Sleep(200 * time.Microsecond) {
+					s.mu.Lock()
+					tr := s.decks[0].track
+					rest := !tr.due.After(time.Now()) && tr.pick(PriorityImmediate) < 0 && tr.pick(PriorityLookahead) < 0
+					s.mu.Unlock()
+					if rest {
+						return
+					}
+					if time.Now().After(until) {
+						t.Fatalf("never at rest: %+v", s.Coverage(1))
+					}
+				}
+			}
+			settle()
+			for at := int64(0); at < c.from; at += 4000 {
+				s.OnPlayheadAdvance(1, at)
+				settle()
+			}
+			for pass := 0; pass < 5; pass++ {
+				if pass > 0 {
+					if err := s.OnSeekOrSlide(1, c.from); err != nil {
+						t.Fatal(err)
+					}
+				}
+				for at := c.from; at < c.to; at += 3000 {
+					if pass >= c.clean && !there(at) {
+						t.Fatalf("pass %d: no piece at %d: %+v", pass, at, s.Coverage(1).ReadyRanges)
+					}
+					time.Sleep(2 * time.Millisecond) // past the pause after a jump
+					s.OnPlayheadAdvance(1, at)
+					settle()
+				}
+			}
+			for at := c.to; at < c.to+3*core; at += 4000 { // out of the loop: the song's pieces are ready before the deck comes to them
+				if !there(at) {
+					t.Fatalf("after the loop: no piece at %d: %+v", at, s.Coverage(1).ReadyRanges)
+				}
+				s.OnPlayheadAdvance(1, at)
+				settle()
+			}
+		})
+	}
+}
+
 // A place without its piece is a new beginning as before: a new partition from there on, and no piece of the old one.
 func TestLiveSchedulerJumpAwayBeginsAnew(t *testing.T) {
 	const core = 32000
