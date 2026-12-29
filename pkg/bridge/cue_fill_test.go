@@ -334,3 +334,138 @@ func TestTheInsertOfANewExportWritesNoneOfTheOldCuesBack(t *testing.T) {
 	cueFillPasses(t, mount)
 	cueFillFiles(t, mount, "a pad C after loading the new export", "A700;C2000;")
 }
+
+// cueFillLibrary is every row of every table of the stick's library, to compare row by row.
+func cueFillLibrary(t *testing.T, mount string) map[string]bool {
+	t.Helper()
+	db := openStickDB(t, mount)
+	defer db.Close()
+	out := map[string]bool{}
+	for _, table := range query(t, mount, `SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`) {
+		rows, err := db.Query(`SELECT * FROM "` + table[0] + `"`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols, err := rows.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			values := make([]any, len(cols))
+			for i := range values {
+				values[i] = new(any)
+			}
+			if err = rows.Scan(values...); err != nil {
+				t.Fatal(err)
+			}
+			line := table[0]
+			for i, v := range values {
+				line += fmt.Sprintf(" %s=%x", cols[i], fmt.Sprint(*v.(*any)))
+			}
+			out[line] = true
+		}
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// Write-back writes rekordbox's files and the bridge's notes, never a row of the library.
+func TestWriteBackOfARowWithCuesAloneLeavesEveryRowOfTheLibrary(t *testing.T) {
+	mount, id := cueFillStick(t)
+	cueFillLoad(t, mount, id)
+	cueFillPad(t, mount, id, 2, 2000)
+	before := cueFillLibrary(t, mount)
+	cueFillPasses(t, mount)
+	mountNow(t, mount, MountOptions{OnDemand: true})
+	cueFillFiles(t, mount, "a pad C", "A500;C2000;D900;loop1500-1750;")
+	after := cueFillLibrary(t, mount)
+	for line := range before {
+		if !after[line] {
+			t.Errorf("a row is not as it was: %.200s", line)
+		}
+	}
+	if len(before) != len(after) || len(before) < 6 {
+		t.Errorf("%d rows, had %d", len(after), len(before))
+	}
+}
+
+// A file that cannot be read at write-back says nothing about its cues: the row waits, nothing is taken away, and the
+// edit goes out once the file reads again.
+func TestAFileThatCannotBeReadAtWriteBackDeletesNoCue(t *testing.T) {
+	mount, id := cueFillStick(t)
+	cueFillLoad(t, mount, id)
+	cueFillPasses(t, mount)
+	ext := filepath.Join(mount, issue381ANLZRel(cueFillBare, "EXT"))
+	good := mustReadFile(t, ext)
+	if err := os.WriteFile(ext, []byte("PMAI damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := pioneerFiles(t, mount)
+	cueFillPad(t, mount, id, 0, -1) // A cleared
+	cueFillPasses(t, mount)
+	if changed := changedPioneerFiles(t, mount, files); len(changed) != 0 {
+		t.Fatalf("written beside a file that cannot be read: %v", changed)
+	}
+	if err := os.WriteFile(ext, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cueFillPasses(t, mount)
+	cueFillFiles(t, mount, "the file reads again", "D900;loop1500-1750;")
+}
+
+// Power cuts in a write-back: after the note and before the files, and after the files and before the snapshot.
+func TestAPowerCutInTheWriteBackOfARowWithCuesAlone(t *testing.T) {
+	mount, id := cueFillStick(t)
+	cueFillLoad(t, mount, id)
+	cueFillPasses(t, mount)
+	cueFillPad(t, mount, id, 2, 2000)
+	row := readPerfRow(t, mount, id)
+	uuid := snapshot(t, mount).LibraryUUID
+	if err := noteCueState(dbDir(mount), cueState{UUID: uuid, ID: id, Cues: row.cues, Loops: row.loops, Active: row.active.Int64}); err != nil {
+		t.Fatal(err)
+	}
+	snap := filepath.Join(dbDir(mount), rbstate.SnapshotName)
+	old := mustReadFile(t, snap)
+	cueFillPasses(t, mount)
+	cueFillFiles(t, mount, "noted, then cut: the next pass", "A500;C2000;D900;loop1500-1750;")
+	if err := os.WriteFile(snap, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cueFillPasses(t, mount)
+	cueFillFiles(t, mount, "cut before the snapshot: the next pass", "A500;C2000;D900;loop1500-1750;")
+	cueFillPad(t, mount, id, 2, -1)
+	cueFillPasses(t, mount)
+	cueFillFiles(t, mount, "C cleared after both", cueFillAsExported)
+}
+
+// A new export, and a file that cannot be read at the load after it: the row stays without cues, rekordbox's files keep
+// them, and nothing is written for a pad the DJ then sets but that pad.
+func TestANewExportWhoseFilesCannotBeReadAtTheLoadLosesNoCue(t *testing.T) {
+	mount, id := cueFillStick(t)
+	cueFillLoad(t, mount, id)
+	cueFillPasses(t, mount)
+	later := time.Now().Add(2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(mount, "PIONEER/rekordbox/export.pdb"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	mountNow(t, mount, MountOptions{OnDemand: true})
+	ext := filepath.Join(mount, issue381ANLZRel(cueFillBare, "EXT"))
+	good := mustReadFile(t, ext)
+	if err := os.WriteFile(ext, []byte("PMAI damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res, cues, _ := cueFillAsk(t, mount); res != nil || cues != nil {
+		t.Fatal("cues from half the files")
+	}
+	if err := os.WriteFile(ext, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cueFillEngine(t, mount, id, nil, nil) // Engine analysed the stub meanwhile
+	cueFillPasses(t, mount)
+	cueFillFiles(t, mount, "stored without cues after the new export", cueFillAsExported)
+	cueFillPad(t, mount, id, 2, 2000)
+	cueFillPasses(t, mount)
+	cueFillFiles(t, mount, "then a pad C", "A500;C2000;D900;loop1500-1750;")
+}

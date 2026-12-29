@@ -2266,7 +2266,7 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 						placeInsertCues(&deck, row, offset)
 					}
 					var anlzExists [3]bool
-					hasANLZCues := false
+					hasANLZCues, unread := false, false
 					if base, baseOK := anlzBase(primary.AnalysisPath); baseOK {
 						for i, ext := range anlzExts {
 							if cues, ok := readANLZVariantCues(resolver, base, ext, i == 2); ok {
@@ -2275,11 +2275,15 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 								if len(cues) > 0 {
 									hasANLZCues = true
 								}
-							} else if _, there := resolveANLZVariant(resolver, base, ext); there && i < 2 && (owed || row.track.CuesKept || row.cueFill != nil) {
-								deck.QuickCuesUnknown, deck.LoopsUnknown = true, true // what rekordbox has in it is not known: nothing is added beside it
+							} else if _, there := resolveANLZVariant(resolver, base, ext); there && i < 2 {
+								unread = true
+								if owed || row.track.CuesKept {
+									deck.QuickCuesUnknown, deck.LoopsUnknown = true, true // what rekordbox has in it is not known: nothing is added beside it
+								}
 							}
 						}
-						if missingCueSibling(base, row.track.Built.ANLZ, anlzExists) {
+						// A row filled with cues alone is compared with both files or not at all (cue_fill.go).
+						if missingCueSibling(base, row.track.Built.ANLZ, anlzExists) || unread && row.cueFill != nil {
 							// Defer the row, not the whole volume. Keep prior pending
 							// receipts until the edit can actually be compared.
 							matched[row.key] = false
