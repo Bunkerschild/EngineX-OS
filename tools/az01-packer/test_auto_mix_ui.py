@@ -1124,6 +1124,17 @@ const u = make({decks: 2, list}); u.begin(1, 0); u.until(s => s.root.scAm.phase 
 assert.equal(u.root.scAm.phase, "wait"); assert.equal(u.deck[2].gain, 1); assert.deepEqual(u.said("play"), [])
 """)
 
+    def test_a_song_left_close_to_its_end_comes_in_from_its_cue_point(self):
+        # The DJ had listened to how it ends: it came in from there and was over before the transition was.
+        self.sim(self.LIST + """
+const long = [song(1, 120, 120000), ...list.slice(1)], mine = () => song(50, 120, 200000, {cue: 2000})
+for (const [left, from] of [[500, 2000], [12000, 2000], [60000, 140200]]) {
+  const u = make({decks: 2, list: long, others: [mine()]}); u.begin(1, 0); u.run(1000); u.load(2, mine(), false); u.run(5000); u.deck[2].pos = 200000 - left + 130
+  u.until(s => s.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]); assert.equal(Number(u.said("seek 2").pop().split(" ")[2]), from, left + " ms before its end")
+  u.until(s => s.root.scAm.phase === "wait"); assert.equal(u.root.scAm.why, ""); assert.ok(u.deck[2].plays)
+}
+""")
+
     def test_a_hand_on_the_pitch_fader_right_after_a_mix_keeps_its_tempo(self):
         # The way back began a second after the mix and noted the tempo only then: what the DJ had set meanwhile was where it began, and it went back.
         self.sim("""

@@ -677,7 +677,9 @@
 		if (!scAm.nextAsked || (!scAm.next && now - scAm.nextAt > 4000)) { // asked again while a new song is still analysed
 			scAm.nextAsked = true; scAm.nextAt = now
 			const chosen = scAm.chosen
-			scAmPlanOf(scAm.into, b, v => { if (v && root.scAm.phase === "ready" && root.scAm.chosen === chosen) root.scAm.next = v }, scAm.theirs && scAm.heard[scAm.into].moved ? b.pos : -1)
+			// From where they have left it, unless its end is so near that nothing would be left of it after the transition.
+			const enough = b.len - b.pos > scAm.plan.toMs - scAm.plan.fromMs + 10000
+			scAmPlanOf(scAm.into, b, v => { if (v && root.scAm.phase === "ready" && root.scAm.chosen === chosen) root.scAm.next = v }, scAm.theirs && scAm.heard[scAm.into].moved && enough ? b.pos : -1)
 		}
 		scAmAskAgain(a, now)
 		const left = scAmUntil(a, now, scAm.theirs)
