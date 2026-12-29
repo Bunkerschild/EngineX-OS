@@ -999,6 +999,117 @@ for (const more of [0, 700, 2000]) {
 }
 """)
 
+    def test_a_song_the_dj_has_cued_before_choosing_auto_mix_comes_in_from_there(self):
+        # It came in from its Cue point: the page began its book of the deck with the first look, when the DJ's move was over.
+        self.sim(self.LIST + """
+const long = [song(1, 120, 170000), ...list.slice(1)], mine = more => song(50, 120, 200000, Object.assign({cue: 2000}, more))
+const seeks = u => u.said("seek 2").map(x => Number(x.split(" ")[2]))
+const set = (s, before) => { const u = make({decks: 2, list: long, others: [s]}); u.begin(1, 0); u.root.scAutoMixOn = false; u.run(1000); if (before) before(u); return u }
+const on = u => { u.starts.length = 0; u.root.scAutoMixOn = true; u.root.scAmSwitched(); u.until(x => x.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]) }
+// loaded and cued with the jog wheel while Auto Mix was off
+let s = mine(), u = set(s); u.load(2, s, false); u.run(5000); u.deck[2].pos = 30130; u.run(10000); on(u); assert.equal(seeks(u).pop(), 30200)
+// left where the load has put it: its Cue point, and nobody is told of a place
+u = set(s = mine()); u.load(2, s, false); u.run(15000); on(u); assert.equal(seeks(u).pop(), 2000); assert.equal(u.asked, undefined)
+// chosen at once, while the deck still says the last song's place
+u = set(s = mine()); u.deck[2].pos = 90000; u.load(2, s, false); u.until(x => x.deck[2].song === s); on(u); assert.equal(u.asked, undefined)
+// a new song: it stands on its first beat only when its analysis has ended, which is no hand; a move after that is one
+u = set(s = mine({cue: 0, fresh: 6000})); u.load(2, s, false); u.run(12000); on(u); assert.equal(u.asked, undefined)
+u = set(s = mine({cue: 0, fresh: 6000})); u.load(2, s, false); u.run(12000); u.deck[2].pos = 30130; u.run(1000); on(u); assert.equal(seeks(u).pop(), 30200)
+// listened to and paused, Auto Mix off all the while: a preview puts no song anywhere, its Cue point as with Auto Mix on
+const preview = (u, ms) => { u.deck[2].plays = true; u.run(ms); u.deck[2].plays = false; u.run(3000) }
+for (const after of [3000, 100]) { u = set(s = mine()); u.load(2, s, false); u.until(x => x.deck[2].song === s); u.run(after); preview(u, 12000); on(u); assert.equal(seeks(u).pop(), 2000, "PLAY " + after + " ms after the load"); assert.equal(u.asked, undefined) }
+// and moved after that: the DJ's
+u = set(s = mine()); u.load(2, s, false); u.run(3000); preview(u, 12000); u.deck[2].pos = 30130; u.run(3000); on(u); assert.equal(seeks(u).pop(), 30200)
+// moved first and listened to from there: from where it was paused
+u = set(s = mine()); u.load(2, s, false); u.run(3000); u.deck[2].pos = 30130; u.run(2000); preview(u, 10000); on(u); assert.equal(seeks(u).pop(), 40200)
+// Auto Mix was on before, switched off, another song loaded and cued, on again
+u = set(s = mine()); u.root.scAutoMixOn = true; u.run(1000); u.root.scAutoMixOn = false; u.root.scAmSwitched()
+u.load(2, s, false); u.run(5000); u.deck[2].pos = 30130; u.run(5000); on(u); assert.equal(seeks(u).pop(), 30200)
+""")
+        page = PAGE.read_text()
+        for deck in "1234":
+            self.assertIn('Connections { target: root.scTr("/Engine/Deck%s/Track/SongAnalyzed"); ignoreUnknownSignals: true; function onStateChanged() { scAmPlaceTimer.restart() } }' % deck, page)
+
+    def test_a_song_listened_to_in_the_headphones_for_over_a_minute_is_still_the_next_one(self):
+        # It counted as played after a minute, fader down or not, and the next song of the list was loaded over it.
+        self.sim(self.LIST + """
+const long = [song(1, 120, 170000), ...list.slice(1)], mine = () => song(50, 120, 200000, {cue: 2000})
+const set = (shut, ms, opts) => { const u = make(Object.assign({decks: 2, list: long, others: [mine()]}, opts)); u.begin(1, 0); u.run(1000); shut(u)
+  u.deck[2].song = mine(); u.run(3000); u.deck[2].plays = true; u.run(ms); u.deck[2].plays = false; u.run(1000); return u }
+const down = u => u.touchMixer(2, "Volume/Level", 0), across = u => { u.mixer["2Crossfader/SendRight"] = true; u.touchMixer(0, "x", 0.02) }
+for (const [shut, open] of [[down, u => u.touchMixer(2, "Volume/Level", 1)], [across, u => u.touchMixer(0, "x", 0.5)]]) {
+  const u = set(shut, 65000); open(u); u.until(x => x.root.scAm.phase === "mix"); assert.equal(u.deck[2].song.id, 50); assert.equal(u.said("press Track/NextTrack").length, 0)
+}
+// heard in the room for over a minute and then faded out, still playing: played
+let u = set(u => {}, 1); u.deck[2].plays = true; u.run(70000); down(u); u.run(30000); u.deck[2].plays = false; u.run(1000)
+assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
+// to its very end in the headphones: over, whoever heard it
+u = set(down, 1); u.cont = false; u.deck[2].pos = 190000; u.deck[2].plays = true; u.run(12000); assert.equal(u.deck[2].plays, false)
+assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
+// a player does not know the mixer's faders: a minute is played, as before
+u = set(down, 65000, {player: true}); assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
+""")
+
+    def test_a_hand_on_the_pitch_fader_right_after_a_mix_keeps_its_tempo(self):
+        # The way back began a second after the mix and noted the tempo only then: what the DJ had set meanwhile was where it began, and it went back.
+        self.sim("""
+const list = [song(1, 120, 80000), song(2, 126, 200000), song(3, 118, 90000)]
+for (const lit of [false, true]) for (const after of [0, 100, 500, 900]) {
+  const u = make({decks: 2, list}); u.root.scAutoMixReturnBars = 2; u.begin(1, 0); if (lit) u.deck[2].sync = "BeatOrBarSync"
+  u.until(s => s.root.scAm.glide); u.run(after); u.deck[2].hand = u.deck[2].speed = 0.7; const theirs = u.bpm(2); u.run(8000)
+  assert.equal(u.bpm(2), theirs, after + " ms after the mix" + (lit ? ", SYNC lit" : "")); assert.equal(u.root.scAm.glide, null); assert.deepEqual(Object.keys(u.root.scAm.ways), [])
+}
+// while the old song is being stopped
+const u = make({decks: 2, list}); u.root.scAutoMixReturnBars = 2; u.begin(1, 0); u.until(s => s.root.scAm.phase === "close"); u.deck[2].hand = u.deck[2].speed = 0.7; u.run(8000)
+assert.equal(u.deck[2].speed, 0.7)
+// hands off: back as ever
+const v = make({decks: 2, list}); v.root.scAutoMixReturnBars = 2; v.begin(1, 0); v.until(s => s.root.scAm.glide); v.run(8000); assert.equal(v.deck[2].speed, 0.5)
+""")
+
+    def test_a_mix_that_is_broken_off_leaves_the_waiting_deck_at_its_own_tempo(self):
+        # Paused just before the mix: SYNC was taken off, and the song that waited started by hand at the other one's 100 BPM, the range still at 50 %.
+        self.sim(self.FAR + """
+const armed = (range, after, more, opts) => { const u = go(range, more, opts); u.until(s => s.root.scAm.phase === "armed" && s.deck[2].sync === "BeatOrBarSync"); u.run(after); return u }
+const own = (u, speed, what) => { u.run(2500); assert.equal(u.root.scAm.phase, "wait", what); assert.ok(!u.deck[2].plays, what)
+  assert.equal(u.deck[2].sync, "Off", what); assert.equal(u.deck[2].speed, speed, what); assert.equal(u.deck[2].range, 8, what) }
+const by_hand = (u, speed, what) => { u.deck[2].plays = true; u.run(500); assert.ok(Math.abs(u.bpm(2) - 126 * (1 + (speed - 0.5) * 0.16)) < 1e-6, what + ": " + u.bpm(2)) }
+for (const after of [0, 100, 600]) {
+  let u = armed(50, after); u.deck[1].plays = false; own(u, 0.5, "paused " + after + " ms after SYNC"); by_hand(u, 0.5, "PLAY")
+  u = armed(50, after); u.root.scAutoMixOn = false; u.root.scAmSwitched(); own(u, 0.5, "switched off " + after + " ms after SYNC")
+  assert.equal(u.deck[2].song, null) // ours is taken off again
+}
+// the unit's Sync Mode on Tempo, and a pitch of the DJ's own on the deck that waited
+let u = armed(50, 100, null, {syncMode: 2}); u.deck[1].plays = false; own(u, 0.5, "Sync Mode Tempo")
+u = armed(50, 100, x => { x.deck[2].speed = x.deck[2].hand = 0.5625 }); u.deck[1].plays = false; own(u, 0.5625, "their own +1 %"); by_hand(u, 0.5625, "their own +1 %")
+// their hand on that pitch fader, on our next song: theirs
+u = armed(50, 300); u.deck[2].speed = u.deck[2].hand = 0.4; u.run(100); u.deck[1].plays = false; u.run(2500); assert.equal(u.deck[2].speed, 0.4)
+// SYNC follows the other deck's pitch fader meanwhile: still SYNC's, and the deck's own tempo comes back
+u = armed(50, 100); u.deck[2].speed = u.deck[2].hand = 0.5 + (101 / 126 - 1); u.deck[1].speed = u.deck[1].hand = 0.5 + 1 / 16; u.run(200); u.deck[1].plays = false; own(u, 0.5, "it followed")
+// it plays already: no jump in what is heard
+u = armed(50, 100); const at = u.bpm(2); u.deck[2].plays = true; u.run(2500); assert.equal(u.root.scAm.phase, "wait"); assert.ok(Math.abs(u.bpm(2) - at) < 1e-6)
+""")
+
+    def test_a_tempo_set_by_hand_after_a_wide_mix_stays_when_the_next_song_is_loaded(self):
+        # The way back stepped aside for the hand, and the DJ's range came back with the pitch from before the mix all the same.
+        self.sim(self.FAR + """
+const next = u => { u.deck[2].plays = false; u.run(500); u.deck[2].song = list[2]; u.deck[2].pos = 0; u.run(1000) }
+const stays = (u, what) => { next(u); assert.equal(u.deck[2].speed, 0.65, what); assert.equal(u.deck[2].range, 50, what)
+  u.deck[2].plays = true; u.run(500); assert.ok(Math.abs(u.bpm(2) - 140.3) < 0.01, what + ": " + u.bpm(2))
+  // back within their own range by hand: the range is theirs again, and the tempo stays
+  u.deck[2].speed = u.deck[2].hand = 0.52; u.run(1000); assert.equal(u.deck[2].range, 8, what); assert.ok(Math.abs(u.bpm(2) - 122 * 1.02) < 0.01, what) }
+const set = u => { u.deck[2].speed = u.deck[2].hand = 0.65; u.run(500) }
+// paused on the way back
+let u = go(50); u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(1000); u.deck[2].plays = false; u.run(500); set(u); stays(u, "paused")
+// on the way back, the song playing
+u = go(50); u.until(s => s.root.scAm.glide && s.root.scAm.glide.from >= 0); u.run(1000); set(u); stays(u, "on the way back")
+// right after the mix, before the way back has begun
+u = go(50); u.until(s => s.root.scAm.glide); u.run(300); set(u); stays(u, "right after the mix")
+// Back to Own BPM off
+u = go(50, x => { x.root.scAutoMixReturn = false }); u.until(s => s.starts.length === 1 && s.root.scAm.phase === "wait"); u.run(5000); set(u); stays(u, "way back off")
+// with the pitch fader, the mix is taken over
+u = go(50); u.until(s => s.root.scAm.phase === "mix"); u.run(2000); set(u); u.deck[1].plays = false; u.run(500); assert.equal(u.root.scAm.phase, "wait"); stays(u, "taken over")
+""")
+
     def test_the_three_choices_and_the_official_switch(self):
         self.sim("""
 const u = make({list: []}), r = u.root, calls = () => u.log.splice(0).map(l => l[1])

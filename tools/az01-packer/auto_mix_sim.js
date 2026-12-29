@@ -156,6 +156,8 @@ function unit(source, opts) {
         scDeckLocked: d => (o.copies || []).includes(d), scShadowVisible: () => false, scAutoMixOn: true,
         scAmSyncPref: sim.syncMode, Planck: {librarianController: {collectionController: {who: () => "Collections"}}},
     })
+    // the page's one-shot timer for the place a load has left a song at
+    root.scAmPlaceTimer = {restart() { sim.placeAt = sim.now + root.scAmLoadedMs }}
     sim.root = root
     // what pkg/webui/auto_mix.go says, for a song on a straight grid
     sim.plan = (s, bars, at) => {
@@ -189,6 +191,7 @@ function unit(source, opts) {
                 x.coming = null; x.pos = s.cue || 0; x.freshUntil = s.fresh ? sim.now + s.fresh : 0
                 // Recorded in the real Engine every 5 ms: 50 ms after the analysis of a new song has ended it stands on its first beat, if it still stood at its beginning.
                 if (s.fresh) sim.later.push([sim.now + s.fresh + 50, () => { s.fresh = 0; if (x.song === s && !x.plays && x.pos === 0) x.pos = s.first }])
+                if (s.fresh) sim.later.push([sim.now + s.fresh, () => { if (x.song === s) root.scAmPlaceTimer.restart() }]) // the page is told that the analysis has ended
                 x.plays = !!x.playAfter
                 if (x.plays) { x.was = true; sim.starts.push([sim.now, d, s.id, x.latch ? "by itself" : "continue"]) }
             }
@@ -206,6 +209,7 @@ function unit(source, opts) {
                 if (root.scAmBeforeTold) { root.scAmBeforeTold(d, sim.now); if (props(d, "Track/SongLoaded").state) root.scAmBeforeTold(d, sim.now) } // of a load it tells more than once
             }
         }
+        if (sim.placeAt && sim.now >= sim.placeAt && !sim.frozen) { sim.placeAt = 0; if (root.scAmPlaces) root.scAmPlaces() }
         const heard = [1, 2, 3, 4].filter(d => D[d].plays && D[d].gain > 0.02)
         if (heard.length > 1) sim.over += ms
         if (!heard.length) sim.quiet += ms; else { sim.longestQuiet = Math.max(sim.longestQuiet || 0, sim.quiet); sim.quiet = 0 }
