@@ -10433,6 +10433,20 @@ static int mixstream_board(void) {
     if (!build || !alsa_read_trimmed_line(product_code_path, code, sizeof code)) return 0;
     return mixstream_board_for(code, build->name);
 }
+// Engine builds a deck's muting part, Silent Cue, only where Config.device.hasSilentCue is set, and sets it for SYSTEM ONE alone. These models have
+// the Censor button and the same code in their Engine. PRIME GO, PRIME GO+ and the Mixstreams have no such button: there the choice stays hidden.
+// PRIME 4 G2 is set in sc_jp24_config.
+static int silent_cue_board_for(const char *code, const char *profile) {
+    static const char *const gen1[] = {"JC11", "JC16", "JP07", "JP08", "JP13", "JP14", NULL}, *const gen2[] = {"JC11S", "JP20", "JP21", NULL};
+    if (!code || !profile || (strcmp(profile, "5.4.0") && strcmp(profile, "5.4.0-sclive4"))) return 0;
+    for (const char *const *b = strcmp(profile, "5.4.0") ? gen2 : gen1; *b; b++)
+        if (!strcmp(code, *b)) return 1;
+    return 0;
+}
+static int silent_cue_board(void) {
+    char code[16] = "";
+    return build && alsa_read_trimmed_line(product_code_path, code, sizeof code) && silent_cue_board_for(code, build->name);
+}
 // The all-in-ones whose sound card gives its input as a device of its own (the finished mix for the recorder, on PRIME 4 and 4+ the turntables
 // too): only there the start waits for the input. The others open both together, the players have none.
 static int own_input_board_for(const char *code, const char *profile) {
@@ -10869,6 +10883,8 @@ A32_ONLY static void prepare_config(uintptr_t base, size_t page) {
         HF_CONFIG(HF_SWEEP_FX, 0xe320f000),
         HF_CONFIG(HF_SWEEP_FX, 0xe320f000),
         HF_CONFIG(HF_SWEEP_FX, 0xe320f000),
+        HF_CONFIG(HF_SILENT_CUE, 0xe320f000), // Silent Cue: mov r2, #1
+        HF_CONFIG(HF_SILENT_CUE, 0xe320f000), // strb r2, [r0, #0x2b2] (Config.device.hasSilentCue)
         HF_CONFIG(HF_ALWAYS, 0xe59f2004), // replay the two displaced literal loads
         HF_CONFIG(HF_ALWAYS, 0xe59f3004),
         HF_CONFIG(HF_ALWAYS, 0xe59ff004),
@@ -10902,6 +10918,11 @@ A32_ONLY static void prepare_config(uintptr_t base, size_t page) {
         code[27] = HF_CONFIG(HF_SWEEP_FX, 0xe3520000); // cmp r2, #0
         code[28] = HF_CONFIG(HF_SWEEP_FX, 0x13a02000); // movne r2, #0
         code[29] = HF_CONFIG(HF_SWEEP_FX, 0x15c0212d); // strbne r2, [r0, #0x12d] (hasLimitedTouchFx = false)
+    }
+    if (silent_cue_board() && hf_on(HF_SILENT_CUE)) {
+        // Asked in the deck's constructor (0xe00400, 0xe00578, 0xe0078c of the first generation) and by the page of the Censor button.
+        code[30] = HF_CONFIG(HF_SILENT_CUE, 0xe3a02001);
+        code[31] = HF_CONFIG(HF_SILENT_CUE, 0xe5c022b2u);
     }
     if (build->config_zoom && hf_on(HF_ZOOM30)) {
         // #77: the players' 30 s zoom-out limit on every model (same SoC; Engine
@@ -10940,7 +10961,7 @@ A32_ONLY static void prepare_config(uintptr_t base, size_t page) {
             HF_CONFIG(HF_SRC_MODE, (uint32_t)(base + build->config_site + 8)),
         };
         _Static_assert(SC_SRC_DIRECT_FRAMES == 256u, "the mov above");
-        code[35] = HF_CONFIG(HF_SRC_MODE, (uint32_t)(uintptr_t)rx_code(direct, sizeof direct, page));
+        code[37] = HF_CONFIG(HF_SRC_MODE, (uint32_t)(uintptr_t)rx_code(direct, sizeof direct, page));
         fprintf(stderr, "engine-ui-hook: outputs at Engine's own 48 kHz, no resampler (#464)\n");
     }
     config_jump[0] = 0xe51ff004;
@@ -19685,6 +19706,13 @@ static void sc_jp24_add_lc6000(void *cfg) {
     fprintf(stderr, "engine-ui-hook: JP24 Config.device.compatibleControllerNames += JC20 (LC6000 Deck 3/4)\n");
 }
 
+// What the wrapper calls with PRIME 4 G2's finished configuration. Silent Cue as in silent_cue_board_for; the 64-bit deck asks for the same mark at
+// 0xea5178, 0xea52b0, 0xea5614 and 0xea572c, and SYSTEM ONE's own configuration sets it at 0x1712044.
+static void sc_jp24_config(void *cfg) {
+    if (cfg && hf_on(HF_SILENT_CUE)) ((unsigned char *)cfg)[0x37eu] = 1;
+    sc_jp24_add_lc6000(cfg);
+}
+
 // "paciasp; sub sp, sp, #0x1d0; mov x0, x8; adrp x1, GOT; ldr x1, [x1, #imm]":
 // relocate the PC-relative GOT slot load into a literal and resume at entry + 20.
 static void *jp24_config_trampoline(uintptr_t entry, size_t page) {
@@ -19732,14 +19760,14 @@ static int install_jp24_lc6000_hook(uintptr_t base, size_t page) {
         0x58000130u, /* ldr x16, [pc, #36]: words 14-15 (tramp) */
         0xd63f0200u, /* blr x16 */
         0xaa1303e0u, /* mov x0, x19 */
-        0x58000110u, /* ldr x16, [pc, #32]: words 16-17 (sc_jp24_add_lc6000) */
+        0x58000110u, /* ldr x16, [pc, #32]: words 16-17 (sc_jp24_config) */
         0xd63f0200u, /* blr x16 */
         0xaa1303e0u, /* mov x0, x19 */
         0xf9400bf3u, /* ldr x19, [sp, #16] */
         0xa8c27bfdu, /* ldp x29, x30, [sp], #32 */
         0xd65f03c0u, /* ret */
     };
-    uint64_t taddr = (uintptr_t)tramp, paddr = (uintptr_t)sc_jp24_add_lc6000;
+    uint64_t taddr = (uintptr_t)tramp, paddr = (uintptr_t)sc_jp24_config;
     memcpy(&wrap_code[14], &taddr, 8);
     memcpy(&wrap_code[16], &paddr, 8);
     void *wrap = rx_code(wrap_code, sizeof wrap_code, page);

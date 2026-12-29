@@ -19,6 +19,7 @@ cases: eq       Output EQ: tones at 30 Hz, 866 Hz and 16 kHz through each band a
        players  Output Resampler, Line levels, PHONO curve, sampler output on both layers
        mic      Mic FX on each microphone
        sampler  a sample on a pad: output, volume, one-shot and loop
+       silentcue  the Censor button set to Silent Cue: no sound on Main and in the headphones until a hot cue, offered only where the unit has the button
 
 Additional cases, only when named:
        peaks    compare the source and Main over the same seconds (SFX_CARD_LAST=1 SFX_CARD_NAMES=1, SC_PEAKS_AUTO_GAIN=1 to enable Auto-Gain)
@@ -35,7 +36,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _head = open(os.path.join(HERE, "stem-fx-driver.py")).read()  # the probe, the sound card's recording, PASS and FAIL
-SC_CASES = ("probe", "layers", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "autotune", "moves", "px", "tails", "keylock", "players", "mic", "sampler")
+SC_CASES = ("silentcue", "probe", "layers", "eqboot", "pad", "localstreams", "peaks", "autogain", "speakers", "agknob", "headroom", "eq", "headphone", "clipper", "gain", "tglive", "colorfx", "autotune", "moves", "px", "tails", "keylock", "players", "mic", "sampler")
 _mine = [x for x in sys.argv[1:] if x in SC_CASES]
 sys.argv[1:] = [x for x in sys.argv[1:] if x not in SC_CASES]
 exec(compile(_head[:_head.index("if not until(lambda: seen[0], bool, 150, 1):")], "stem-fx-driver.py", "exec"), globals())
@@ -2404,6 +2405,93 @@ def phono_song(seconds, sr=48000):
 SONGS["sc-60"] = (60, lambda s: tones(((1000, 0.3),), s))
 SONGS["sc-48-10k"] = (88, lambda s: tones(((10000, 0.3),), s, 48000), 48000)
 SONGS["sc-phono"] = (110, lambda s: phono_song(s, 48000), 48000)
+
+
+# The Censor button of deck 1: channel and note in the official button files. PRIME GO, PRIME GO+ and the Mixstreams have none.
+CENSOR = {"JC11": (4, 1), "JC11S": (4, 1), "JP21": (4, 1), "JC16": (2, 1), "JP20": (2, 1), "JP24": (4, 11), "RMZ2": (4, 11),
+          "JP07": (0, 7), "JP08": (0, 7), "JP13": (0, 7), "JP14": (0, 7)}
+
+
+def case_silentcue():
+    """Silent Cue as the Censor button's second use: the deck goes on without a sound until a hot cue. Engine builds that part of a deck only where its own
+    mark hasSilentCue is set, and shows the choice by the same mark. A switch that lights up is no proof (#606): the recording is asked."""
+    mark, button, ph = bool(js("Config.device.hasSilentCue")), CENSOR.get(B), PHONES.get(B)
+    if not STOCK:
+        judge("Silent Cue: offered where the unit has the button", mark == bool(button), "offered" if mark else "hidden", "offered" if button else "hidden")
+    if not button:
+        return
+    pref, prop = "/Client/Preferences/Profile/Application/CensorBehavior", deck_path(1, "SilentCue")
+
+    def level():
+        x = record(0.7)
+        return [round(dbv(rms(pair(x, p))), 1) for p in ([0] if ph is None else [0, ph])]
+
+    def censor(down):
+        try:
+            urllib.request.urlopen("http://127.0.0.1:8098/note?ch=%d&note=%d&vel=%d" % (*button, 127 if down else 0), timeout=5).read()
+        except urllib.error.URLError:  # SC5000M and SC6000M have no panel in this bench: what their button file does with the note
+            tr(prop if tr(pref, field="state") and mark else deck_path(1, "Track/Bleep"), down, "state")
+        time.sleep(0.25)
+
+    def hot_cue():
+        for down in (True, False):
+            tr(deck_path(1, "Pads/Pad1/Action"), down, "state")
+            time.sleep(0.15)
+
+    def quiet(v, than):
+        return all(x < y - 60 for x, y in zip(v, than))
+
+    def told(v):
+        return ", ".join("%s %.1f dB" % (n, x) for n, x in zip(("Main", "headphones"), v))
+    was = tr(pref, field="state")
+    try:
+        tr(pref, True, "state")
+        load_song("sc-mid")
+        if ph is not None:
+            cue_on(1)
+        go_to(5)
+        hot_cue()  # sets it
+        play_deck(1)
+        go_to(30)
+        before, at = level(), position()
+        if min(before) < -70:
+            return row("Silent Cue", "no sound before the button: " + told(before), "a deck that is heard", "NA")
+        censor(True)
+        down = level()
+        censor(False)
+        up, on = level(), tr(prop, field="state")
+        moved = (position() - at) * seconds_long()
+        judge("Silent Cue: the deck is mute and plays on", bool(on) and quiet(down, before) and quiet(up, before) and moved > 1.4,
+              "%s; button down %s; let go %s; %.1f s further" % (told(before), told(down), told(up), moved), "more than 60 dB lower, the song goes on")
+        hot_cue()
+        back = level()
+        judge("Silent Cue: a hot cue brings the sound back", not tr(prop, field="state") and max(abs(x - y) for x, y in zip(back, before)) < 0.5 and position() * seconds_long() < 12,
+              "%s at %.1f s" % (told(back), position() * seconds_long()), "%s from 5 s on" % told(before))
+        # what else ends it, as the official SYSTEM ONE has it (told, not judged: the same words on every model)
+        censor(True), censor(False)
+        censor(True), censor(False)
+        row("Silent Cue: a second press", "%s, %s" % (told(level()), "still mute" if tr(prop, field="state") else "off"), "as on SYSTEM ONE", "INFO")
+        if not tr(prop, field="state"):
+            censor(True), censor(False)
+        play_deck(1, False)
+        play_deck(1)
+        row("Silent Cue: stop and start", "%s, %s" % (told(level()), "still mute" if tr(prop, field="state") else "off"), "as on SYSTEM ONE", "INFO")
+        load_song("sc-low")
+        play_deck(1)
+        row("Silent Cue: another song on the deck", "%s, %s" % (told(level()), "still mute" if tr(prop, field="state") else "off"), "as on SYSTEM ONE", "INFO")
+        tr(prop, False, "state")
+        tr(pref, False, "state")
+        go_to(20)
+        time.sleep(0.5)
+        censor(True)
+        first, bleep = position(), tr(deck_path(1, "Track/Bleep"), field="state")
+        time.sleep(0.5)
+        second = position()
+        censor(False)
+        judge("Censor is Censor again", bool(bleep) and second < first and not tr(prop, field="state"), "%.2f s in half a second" % ((second - first) * seconds_long()), "backwards while held")
+    finally:
+        tr(prop, False, "state")
+        tr(pref, bool(was), "state")
 
 
 def case_players():

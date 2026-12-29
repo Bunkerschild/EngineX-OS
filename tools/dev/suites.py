@@ -1179,6 +1179,9 @@ def local_run(options):
     runner = Runner({"head": tree}, work)
     caps = set(capabilities(tree))
     units = [u for u in choose(list(runner.units.values()), options)]
+    if options.only and not units:  # "0 units ... nothing new failed" read like a pass
+        print(f"nothing is called {options.only}; --list shows the names (go:pkg/webui, py, c:az04-hook)", file=sys.stderr)
+        return 2
     cannot = [u for u in units if not set(u["needs"]) <= caps]
     units = [u for u in units if set(u["needs"]) <= caps]
     if options.part:

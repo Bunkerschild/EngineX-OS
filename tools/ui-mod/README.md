@@ -108,6 +108,7 @@ alive on 4-core decks are never switched off.
 | `filesystems` | unknown/HFS+ filesystem support and getConfig `disableHfsPlus` |
 | `readonly-sticks` | read-only volumes are ejected and reported read-only as in stock |
 | `limiter-menu` | the stock Master Limiter menu stays where Engine hides it |
+| `silent-cue` | PRIME 4, 4+, 4 G2, PRIME 2, SC LIVE 2, SC LIVE 4 and the players: `Censor Button Behavior` disappears, the Censor button is a Censor button. Engine builds a deck's muting part where getConfig says `hasSilentCue`, which stock says for SYSTEM ONE alone |
 | `stems-eq` | #152 Stems Level EQ (5.4.0 builds) |
 | `sweep-fx` | #166 full Sweep FX collection on NH (Mixstream) consoles |
 | `zoom30` | #77 30 s waveform zoom-out |

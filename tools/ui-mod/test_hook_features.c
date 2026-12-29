@@ -288,8 +288,32 @@ static void test_config_lines(void) {
     for (unsigned i = 9; i <= 23; i++) assert(code[i] == nop);
     assert(code[24] == nop && code[25] == nop);    // no Bluetooth output site on this build
     for (unsigned i = 26; i <= 29; i++) assert(code[i] == nop); // Touch FX remains stock when sweep-fx is off
-    assert(code[30] == 0xe59f2004 && code[32] == 0xe59ff004); // displaced loads and return remain
+    assert(code[32] == 0xe59f2004 && code[34] == 0xe59ff004); // displaced loads and return remain
     use_conf(NULL);
+    // Silent Cue: Engine's own mark on the models with a Censor button, each with its own program, and nowhere else
+    char board[] = "/tmp/hf-silent-XXXXXX";
+    int fd = mkstemp(board);
+    assert(fd >= 0 && !close(fd));
+    const char *saved_board = product_code_path;
+    product_code_path = board;
+    static const struct { const char *code, *profile; int on; } cue[] = {
+        {"JC11", "5.4.0", 1}, {"JC16", "5.4.0", 1}, {"JP07", "5.4.0", 1}, {"JP08", "5.4.0", 1}, {"JP13", "5.4.0", 1}, {"JP14", "5.4.0", 1},
+        {"JC11S", "5.4.0-sclive4", 1}, {"JP20", "5.4.0-sclive4", 1}, {"JP21", "5.4.0-sclive4", 1},
+        {"JP11", "5.4.0", 0}, {"NH08", "5.4.0", 0}, {"JP11S", "5.4.0-sclive4", 0}, {"NH08S", "5.4.0-sclive4", 0}, {"NH10", "5.4.0-sclive4", 0}, // no such button
+        {"JP21", "5.4.0", 0}, {"JP07", "5.4.0-sclive4", 0}, {"JP07X", "5.4.0", 0}, {"jp07", "5.4.0", 0}, {"", "5.4.0", 0}};
+    for (size_t i = 0; i < sizeof cue / sizeof *cue; i++) {
+        for (unsigned b = 0; b < sizeof engine_builds / sizeof *engine_builds; b++)
+            if (!strcmp(engine_builds[b].name, cue[i].profile)) build = &engine_builds[b];
+        write_file(board, cue[i].code);
+        code = config_code(page);
+        assert(code[30] == (cue[i].on ? 0xe3a02001u : nop) && code[31] == (cue[i].on ? 0xe5c022b2u : nop)); // mov r2,#1; strb r2,[r0,#0x2b2]
+        use_conf("silent-cue");
+        code = config_code(page);
+        assert(code[30] == nop && code[31] == nop);
+        use_conf(NULL);
+    }
+    unlink(board);
+    product_code_path = saved_board;
     build = saved;
     puts("getConfig keeps Engine's values for switched-off features, the return path stays: PASS");
 }

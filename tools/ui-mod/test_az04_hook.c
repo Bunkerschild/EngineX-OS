@@ -1480,7 +1480,7 @@ static void test_jp24_lc6000_az04(const char *filename) {
     jp24_str_dtor = mock_jp24_str_dtor;
     mock_jp24_ctor_calls = mock_jp24_assign_calls = mock_jp24_dtor_calls = 0;
     memset(mock_jp24_assigned, 0, sizeof mock_jp24_assigned);
-    unsigned char fake_cfg[0x340] __attribute__((aligned(16)));
+    unsigned char fake_cfg[0x400] __attribute__((aligned(16)));
     memset(fake_cfg, 0, sizeof fake_cfg);
     void *entry_ptr = img + b->jp24_config_fn;
     void *ret_cfg = NULL;
@@ -1500,9 +1500,17 @@ static void test_jp24_lc6000_az04(const char *filename) {
     memcpy(&vbegin, fake_cfg + 0x2d0u, sizeof vbegin);
     memcpy(&vend, fake_cfg + 0x2d8u, sizeof vend);
     assert(vend - vbegin == 32u);
+    /* Silent Cue: the mark the deck's constructor asks for, and no other byte beside it. */
+    assert(fake_cfg[0x37d] == 0 && fake_cfg[0x37e] == 1 && fake_cfg[0x37f] == 0);
     /* Second call when already populated must be a no-op. */
     sc_jp24_add_lc6000(fake_cfg);
     assert(mock_jp24_ctor_calls == 1 && mock_jp24_assign_calls == 1 && mock_jp24_dtor_calls == 1);
+    fake_cfg[0x37e] = 0;
+    hf_runtime_off(HF_SILENT_CUE);
+    sc_jp24_config(fake_cfg);
+    assert(fake_cfg[0x37e] == 0);
+    hf_reload();
+    sc_jp24_config(NULL);
 
     munmap(img, img_len);
     printf("#356 AZ04 JP24 LC6000 config hook (%s): ELF prologues, GOT trampoline, sret wrapper live exec, JC20 populated: PASS\n", b->name);

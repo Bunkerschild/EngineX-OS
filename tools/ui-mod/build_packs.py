@@ -22526,16 +22526,9 @@ def edits(dev: bool):
     # Stock settings a board flag hides although Engine registers the property on every
     # board measured (JP07, JP11, JP13, JC11, NH08 in the #77 sandbox dump). Each gate
     # keeps its flag and adds the property check, so a board without it stays stock.
-    silent = '!!(Planck.getProperty("/Engine/Deck1/SilentCue") && Planck.getProperty("/Engine/Deck1/SilentCue").translator)'
     for rel, fixes in {
-        # Silent Cue: the Censor button mutes the deck instead of reversing it.
-        prefs + "Entries/CensorBehavior.qml": [
-            ("active: Config.device.hasSilentCue\n", f"active: Config.device.hasSilentCue || {silent}\n")],
-        "ControlSurfaceModules/ControlSurfaceModules/DeckAssignmentConfig.qml": [(
-            "readonly property bool censorIsSilentCue: Config.device.hasSilentCue &&\n",
-            'readonly property QObjProperty pSilentCueProbe: Planck.getProperty(activeDeckPath + "SilentCue")\n'
-            "    readonly property bool censorIsSilentCue: (Config.device.hasSilentCue ||\n"
-            "        !!(pSilentCueProbe && pSilentCueProbe.translator)) &&\n")],
+        # Silent Cue is not in this list any more: Engine has the property on every model, but builds the part that mutes the deck only where
+        # the flag is set, so the button did nothing on fifteen of them. The hook sets the flag (engine_ui_hook.c, silent_cue_board_for).
         # PRIME GO and Mixstream Pro have Engine's limiter (Config.audio.hasLimiter,
         # Off / 0-18 dB) but not its setting.
         prefs + "Entries/MasterLimiter.qml": [

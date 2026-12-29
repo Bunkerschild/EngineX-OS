@@ -74,7 +74,8 @@
     X(LEAN_MIX, "lean-mix") \
     X(PLAY_ALONG, "play-along") \
     X(FIELD_GUARD, "field-guard") \
-    X(LINK_READY, "link-ready")
+    X(LINK_READY, "link-ready") \
+    X(SILENT_CUE, "silent-cue")
 
 enum {
     HF_ALWAYS = 0,

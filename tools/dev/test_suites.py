@@ -109,6 +109,13 @@ class CoverageTest(unittest.TestCase):
         workflow = (REPO / ".github/workflows/tests-arm.yml").read_text(encoding="utf-8")
         self.assertIn('{print "=" $2}', workflow)
 
+    def test_a_choice_that_names_nothing_is_no_result_here_either(self):
+        """--local said "0 units ... nothing new failed" with exit code 0, which read like a pass: the names had been given without their kind."""
+        r = subprocess.run([sys.executable, str(REPO / "tools/dev/suites.py"), "--local", "--no-queue", "--no-base", "--only", "az04-hook"],
+                           capture_output=True, text=True, timeout=110)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("nothing is called az04-hook", r.stderr)
+
     def test_a_short_go_package_can_be_asked_for_by_name(self):
         chosen = suites.choose(self.units, mock.Mock(only="go:internal/redirect,sh:tests/test_rkb_switch"))
         self.assertEqual([(u["id"].split("#")[0], u.get("only")) for u in chosen],

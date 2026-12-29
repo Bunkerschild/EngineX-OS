@@ -21,12 +21,12 @@ RUN=${ENGINEX_RUN-}
 [ -n "${ENGINEX_RUN+x}" ] || ! command -v enginex-run > /dev/null || RUN='enginex-run sandbox --'
 rc=0
 # One Engine for a board, one more for each Output Resampler choice of a player (it is read as Engine starts). Track Gain has to be on at Engine start.
-ALL=${SFX_CASES:-headroom eq headphone clipper gain colorfx px tails keylock mic sampler}
-[ "${SC_SHORT:-0}" != 1 ] || ALL=${SFX_CASES:-headroom eq headphone gain colorfx px tails keylock mic sampler}
+ALL=${SFX_CASES:-headroom eq headphone clipper gain colorfx px tails keylock mic sampler silentcue}
+[ "${SC_SHORT:-0}" != 1 ] || ALL=${SFX_CASES:-headroom eq headphone gain colorfx px tails keylock mic sampler silentcue}
 one() { # board, tag, cases, settings, more variables
     local b=$1 tag=$2 cases=$3 settings=$4
     shift 4
-    env SFX_DRIVER="$HERE/sound-check-driver.py" SFX_NO_DRAW=1 SFX_SECONDS="${SFX_SECONDS:-1500}" SFX_TAG="$tag" SFX_CASES="$cases" SFX_SETTINGS="$settings" "$@" \
+    env SFX_DRIVER="$HERE/sound-check-driver.py" SFX_NO_DRAW=1 SFX_PANEL64=1 SFX_SECONDS="${SFX_SECONDS:-1500}" SFX_TAG="$tag" SFX_CASES="$cases" SFX_SETTINGS="$settings" "$@" \
         $RUN bash "$HERE/stem-fx-sandbox.sh" "$D/w" "$b" > "$D/w/$b$tag.log" 2>&1 || rc=1
     local o=$D/w/$b$tag
     # What this run measured takes the place of what an earlier run of the same cases wrote.

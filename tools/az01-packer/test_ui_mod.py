@@ -15959,6 +15959,34 @@ assert.ok(bottom <= uber.y - spacing + 1e-9, `portrait grid ends at ${bottom}, u
         subprocess.run(["node", "-e", script], check=True)
 
 
+class SilentCueTest(unittest.TestCase):
+    """The Censor button's second use. Engine has the property SilentCue on every model, but builds the part that mutes a deck only where its own mark
+    Config.device.hasSilentCue is set, and that is SYSTEM ONE. The choice was shown everywhere and did nothing on ten models with that button (#606)."""
+
+    @staticmethod
+    def marked():
+        hook = (REPO / "tools/ui-mod/engine_ui_hook.c").read_text()
+        body = hook.split("static int silent_cue_board_for(", 1)[1].split("\n}\n", 1)[0]
+        return set(re.findall(r'"((?:JC|JP|NH)\d+[A-Z]?)"', body))
+
+    def test_the_choice_goes_by_engines_own_mark(self):
+        """A property is no proof that a part exists: the page shows the choice where the deck was built with it, and nowhere else."""
+        packs = BUILD_PACKS.read_text()
+        self.assertNotIn('"Entries/CensorBehavior.qml"', packs)
+        self.assertNotIn("hasSilentCue ||", packs)
+        self.assertEqual(self.marked(), {"JC11", "JC16", "JP07", "JP08", "JP13", "JP14", "JC11S", "JP20", "JP21"})
+
+    @unittest.skipUnless((LAB / "systemone-stock/rootfs/usr/Engine/AssignmentFiles").is_dir(), "needs the official files of the firmware lab")
+    def test_every_model_with_a_censor_button_has_it(self):
+        """The list in the hook against the official button files: SYSTEM ONE has the mark from Engine, PRIME 4 G2 gets it in its own configuration."""
+        base = LAB / "systemone-stock/rootfs/usr/Engine/AssignmentFiles/PresetAssignmentFiles"
+        button = set()
+        for m in ("JC11", "JC11S", "JC16", "JP07", "JP08", "JP11", "JP11S", "JP13", "JP14", "JP20", "JP21", "JP24", "NH08", "NH08S", "NH10", "RMZ2"):
+            if re.search(r"^\s*Censor \{", (base / m / (m + "_Controller_Assignments.qml")).read_text(), re.M):
+                button.add(m)
+        self.assertEqual(button, self.marked() | {"JP24", "RMZ2"})
+
+
 class SettingsCopyExtrasTest(unittest.TestCase):
     """#205: "Copy settings from another deck" also takes saved views and MIDI mappings, one checkbox each in the
     summary before the copy, off until ticked and shown only when the source has some."""
