@@ -286,3 +286,22 @@ func TestBesideSaysWhoIsMaster(t *testing.T) {
 		t.Errorf("new master's own beats: %v %.2f BPM", ok, s.BPM)
 	}
 }
+
+// rekordbox on a computer takes MASTER with a number of its own, 17 and more, and says so in a mixer's status: SYNC on a deck of ours
+// follows it as it follows a player.
+func TestBesideAComputerThatIsMaster(t *testing.T) {
+	r := &exportRun{network: &net.IPNet{IP: net.IPv4(169, 254, 0, 0), Mask: net.CIDRMask(16, 32)}, player: 3, players: []byte{3}, yielded: true}
+	now, addr := time.Now(), net.IPv4(169, 254, 0, 40)
+	r.deck = ExportDeck{Playing: true, Master: true, BPM: 124, Beat: 1.5, At: now}
+	status := make([]byte, 0x38)
+	copy(status, magic)
+	copy(status[11:], "rekordbox")
+	status[10], status[0x21], status[0x27], status[0x36] = 0x29, 17, 0xe0, 0xff
+	for i := range 5 {
+		r.leadHeard(Device{Name: "rekordbox", Address: addr.String(), Number: 17, PacketType: 0x28, BeatInBar: byte(i%4) + 1, BPM: 128, LastSeen: now.Add(time.Duration(i-4) * 60 * time.Second / 128)})
+	}
+	r.heardLocked(addr, status)
+	if s, ok := (&Exporter{run: r}).Beside(now); !ok || s.Player != 17 || math.Abs(s.BPM-128) > 1e-9 {
+		t.Fatalf("beside rekordbox as MASTER: %v %+v", ok, s)
+	}
+}
