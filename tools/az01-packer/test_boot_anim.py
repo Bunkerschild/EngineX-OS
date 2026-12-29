@@ -513,6 +513,7 @@ class BootAnimationPlumbingTest(unittest.TestCase):
 
     def test_the_first_generation_image_has_the_start_film_and_no_other(self):
         # Both clips do not fit: the root file system fell to 13.6 MB, under its margin of 16. The two snippets of build-release.sh are run here as they are.
+        # The drawn start's field goes, too (row 1533): two of the three groups had 16 097 and 16 251 of 16 384 KiB left. No first-generation screen draws it.
         script = (REPO_ROOT / "tools/az01-packer/build-release.sh").read_text(encoding="utf-8")
         snippets = re.findall(r"\npython3 - \"\$WORK/packs\.tar\.gz\"[^\n]*<<'PY'[^\n]*\n(.*?)\nPY(?=\n)", script, re.S)
         self.assertEqual(len(snippets), 2)
@@ -523,6 +524,7 @@ class BootAnimationPlumbingTest(unittest.TestCase):
             with tarfile.open(packs, "w:gz") as tf:
                 for arc, src in (("packs/en/x.qml", art / "spec.json"), ("icons/splash/version.png", SPLASH_DIR / "version.png"), ("icons/splash/1280x800/spec.json", art / "spec.json"),
                                  ("icons/splash/1280x800/version_new.png", art / "version_new.png"), ("icons/splash/1280x800/intro.mp4", SPLASH_DIR / "clips/gen1-960x600.mp4"),
+                                 ("icons/splash/1280x800/field_canvas.jpg", art / "field_canvas.jpg"),
                                  ("icons/splash/800x1280/intro.mp4", art / "logo.png")):
                     tf.add(src, arc)
             run = lambda code, *args: subprocess.run([sys.executable, "-", str(packs), *map(str, args)], input=code.encode(), capture_output=True, cwd=REPO_ROOT)

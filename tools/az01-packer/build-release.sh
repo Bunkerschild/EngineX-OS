@@ -92,12 +92,13 @@ xz -T0 --check=crc32 --lzma2=preset=9e,dict=8MiB,lc=0,lp=2,pb=2 -c "$WORK/engine
 # Gen-1 models are all 1280x800 landscape; strip unused 800x1280 portrait splash/video
 # assets from Gen-1 ui-packs.tar.xz to preserve rootfs.ext2 headroom above GEN1_MIN_FREE_KIB.
 # Their film is the start film (enginex-start-film.service), which must be there before /data has the packs: it lies beside them,
-# and there is no room for the other clip as well.
+# and there is no room for the other clip as well. Nor for the largest picture of the start that Engine's screen draws by itself
+# (0.7 MB): the hook tells a first-generation screen either "the film runs" or "the still picture", never to draw (bootvid_hook.h).
 python3 - "$WORK/packs.tar.gz" <<'PY' | xz -T0 --check=crc32 --lzma2=preset=9e,dict=8MiB -c > "$STAGE/usr/share/enginex/ui-packs.tar.xz"
 import sys, tarfile
 src_path = sys.argv[1]
 drop_prefixes = ('icons/splash/800x1280', 'icons/splash/clips')
-drop_exact = {'packs/shared/Skins/Embedded/img/SplashScreen_portrait.png', 'icons/splash/1280x800/intro.mp4'}
+drop_exact = {'packs/shared/Skins/Embedded/img/SplashScreen_portrait.png', 'icons/splash/1280x800/intro.mp4', 'icons/splash/1280x800/field_canvas.jpg'}
 with tarfile.open(src_path, 'r:gz') as src, tarfile.open(fileobj=sys.stdout.buffer, mode='w|', format=tarfile.PAX_FORMAT) as dst:
     for m in src.getmembers():
         n = m.name.lstrip('./')
