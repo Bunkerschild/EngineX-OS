@@ -718,6 +718,8 @@ window.ENGINEX_INTRO = {
         "wait": { "s": "正在打开 Ko-fi…", "t": "正在開啟 Ko-fi…", "e": "Opening Ko-fi…" },
         "fine": { "s": "银行卡或 PayPal，由 Ko-fi 处理。", "t": "信用卡或 PayPal，由 Ko-fi 處理。", "e": "Card or PayPal, handled by Ko-fi." },
         "page": { "s": "没有显示？打开 Ko-fi 页面", "t": "沒有顯示？開啟 Ko-fi 頁面", "e": "Nothing there? Open Ko-fi's page" },
+        "check": { "s": "Ko-fi 正在做安全检查，表单暂时不能显示在这里。Ko-fi 的页面会单独打开，这个页面不会关闭。", "t": "Ko-fi 正在進行安全檢查，表單暫時不能顯示在這裡。Ko-fi 的頁面會另外開啟，這個頁面不會關閉。", "e": "Ko-fi is running a security check right now, so its form can't be shown in here. Ko-fi's page opens separately, and this one stays open." },
+        "window": { "s": "打开 Ko-fi", "t": "開啟 Ko-fi", "e": "Open Ko-fi" },
         "wechat": { "s": "用微信扫一扫，金额由你决定。", "t": "用微信掃一掃，金額由你決定。", "e": "Scan it with WeChat. You choose the amount." },
         "binance": { "s": "用币安 App 扫一扫，或者转到这个 ID。", "t": "用幣安 App 掃一掃，或者轉到這個 ID。", "e": "Scan it with the Binance app, or send to this ID." },
         "binance_open": { "s": "打开币安", "t": "開啟幣安", "e": "Open Binance" },
