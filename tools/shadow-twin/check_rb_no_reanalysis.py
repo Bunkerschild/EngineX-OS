@@ -465,7 +465,10 @@ class Cells:
             self.b.load("first", s, expect="instant" if s.anlz else "analysed")
         for s in specs:
             self.b.load("second", s)
-        self.b.load("other-deck", specs[0], deck=3)  # deck 2 of this player is a shadow lane
+        # A player's other local layer is deck 3. Deck 2 mirrors its peer.
+        # Keep the deck 3 check on four-deck consoles as well.
+        four_decks = twin.BOARD in ("JC11", "JC11S", "JP21", "JP24", "RMZ2")
+        self.b.load("other-deck", specs[0], deck=3 if twin.PLAYER or four_decks else 2)
 
     def core_again(self):
         specs = self.specs["RBCORE"]

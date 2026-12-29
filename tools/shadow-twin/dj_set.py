@@ -1676,7 +1676,30 @@ def only_copy_gap(dj: Dj, w: Watch) -> None:
         load_hold_ms=load_hold or None, ejected_lane_empty_after_s=emptied)
 
 
-ONLY = {"lock": only_lock, "stream-cue": only_stream_cue, "eject": only_eject, "late-load": only_late_load, "rush": only_rush, "stream-lane": only_stream_lane, "stream-other": only_stream_other, "mixed": only_mixed,
+def only_beats_sync(dj: Dj, w: Watch) -> None:
+    """Beat Sync after a loop-roll on deck 3, with a second SYNC cure after a long separation."""
+    first, second = STICK_A[0], STICK_A[1]
+    rows = []
+    for round_no in range(5):
+        dj.load(3, first, "STICKA", "browse")
+        dj.load(4, second, "STICKA", "browse")
+        dj.play(3)
+        dj.master(3)
+        time.sleep(1.0)
+        dj.do(3, "loop-roll", "var v=W.P('/Engine/Deck3/Pads/View'),i=v.entries.findIndex(function(x){return /^(loop ?)?roll/i.test(x)});if(i<0)return 'no roll';v.index=i;return W.press('/Engine/Deck3/Pads/Pad3/Action',1200)", watch=2.0)
+        dj.play(4)
+        dj.sync(4)
+        time.sleep(60.0)
+        before = U["B"].j("var a=root.scShadowDisplay&&root.scShadowDisplay[3],b=root.scShadowDisplay&&root.scShadowDisplay[4];return JSON.stringify({a:a?root.scShadowPosition(a,Date.now()):null,b:b?root.scShadowPosition(b,Date.now()):null})")
+        dj.sync(4)
+        t = time.time()
+        time.sleep(2.0)
+        after = U["B"].j("var a=root.scShadowDisplay&&root.scShadowDisplay[3],b=root.scShadowDisplay&&root.scShadowDisplay[4];return JSON.stringify({a:a?root.scShadowPosition(a,Date.now()):null,b:b?root.scShadowPosition(b,Date.now()):null})")
+        rows.append({"round": round_no, "before": before, "after": after, "cure_s": round(time.time()-t, 1)})
+    say("ONLY", name="beats-sync-apart", rounds=5, rows=rows, cure="second SYNC after 60 s")
+
+
+ONLY = {"beats-sync": only_beats_sync, "lock": only_lock, "stream-cue": only_stream_cue, "eject": only_eject, "late-load": only_late_load, "rush": only_rush, "stream-lane": only_stream_lane, "stream-other": only_stream_other, "mixed": only_mixed,
         "copy-gap": only_copy_gap}
 
 
