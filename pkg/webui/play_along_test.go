@@ -1229,3 +1229,27 @@ func TestAlongNewSongOwnsNameAndID(t *testing.T) {
 		t.Fatalf("replacement file was removed by old ownership: %v", err)
 	}
 }
+
+func TestAlongHasDeckOnlyWhileSongIsWanted(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		left bool
+		lost bool
+		want bool
+	}{
+		{"on a deck", false, false, true},
+		{"left every deck", true, false, false},
+		{"lost from every deck", false, true, false},
+		{"no deck name", false, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			x := &alongSong{names: []string{"/downloads/song.mp3"}, left: c.left, lost: c.lost}
+			if c.name == "no deck name" {
+				x.names = nil
+			}
+			if got := x.hasDeck(); got != c.want {
+				t.Fatalf("hasDeck() = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
