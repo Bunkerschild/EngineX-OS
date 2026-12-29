@@ -221,6 +221,27 @@ func TestImportFolderListOfTheNAS(t *testing.T) {
 	}
 }
 
+// A WebDAV server names its files by escaped addresses. They were decoded twice: "Mix%20A" was shown as a second "Mix A", so that an
+// import of the one took the songs of both, and "100% Hits" stood there as "100%25%20Hits" (#606).
+func TestImportFolderNamesOfAWebDAVServer(t *testing.T) {
+	s := New(Config{UIDir: t.TempDir(), MediaRoot: t.TempDir(), HTTP: http.DefaultClient}, nil)
+	folders := []string{"100% Hits", "Mix A", "Mix%20A", "Müller+Söhne"}
+	s.tidal.mu.Lock()
+	for i, folder := range folders {
+		href := (&url.URL{Path: "/Sets/" + folder + "/a.mp3"}).EscapedPath()
+		s.tidal.tracks[int64(100+i)] = trackRef{track: providers.Track{ID: href, Title: "a", Provider: webdavScope}, session: webdavScope}
+	}
+	s.tidal.mu.Unlock()
+	if code, v, body := askFolders(t, s, "source=nas&folder=Sets"); code != 200 || !slices.Equal(v.Folders, folders) {
+		t.Errorf("folders of the server: %d %s", code, body)
+	}
+	for _, folder := range folders {
+		if got := s.traktorNASRemotes("Sets/" + folder); len(got) != 1 || got[0].Name != "/Sets/"+folder+"/a.mp3" {
+			t.Errorf("import under %q: %+v", folder, got)
+		}
+	}
+}
+
 // Same sign-in as the import itself: a stranger on the network gets the same answer from both.
 func TestImportFolderListNeedsTheSameSignIn(t *testing.T) {
 	s, drive, _ := traktorServer(t)
