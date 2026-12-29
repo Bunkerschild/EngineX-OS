@@ -8697,6 +8697,11 @@ static uint64_t stems_test_ms = 1000; // the tests' own clock: a busy host does 
  * got there first or went somewhere else. Main thread only. rate: of the track, 0: not known. */
 static struct { int asked; int32_t place; } stems_next[LS_INDEX_DECKS]; // the main thread's
 static void ls_take_single(size_t page);
+static int32_t stems_track_place(const void *sas, int32_t raw, int back) {
+    double place;
+    return back && ls_turned(sas, raw, &place) && place >= INT32_MIN && place <= INT32_MAX ? (int32_t)place : raw;
+}
+
 static void stems_ask(unsigned i, void *sas, double rate, size_t page) {
     const struct ls_hook_deck *d = &ls_hook_decks[i];
     const unsigned seen = __atomic_load_n(&d->place_tick, __ATOMIC_ACQUIRE), ticks = __atomic_load_n(&sfx_ticks, __ATOMIC_RELAXED); // in this order: seen <= ticks
@@ -8704,8 +8709,9 @@ static void stems_ask(unsigned i, void *sas, double rate, size_t page) {
         ls_take_single(page); // it stands, or it runs without key lock and was never asked where it is: it is, from now on
         return;
     }
-    const int32_t second = rate >= 8000.0 && rate <= 200000.0 ? (int32_t)rate : 44100, place = __atomic_load_n(&d->place, __ATOMIC_RELAXED);
+    const int32_t second = rate >= 8000.0 && rate <= 200000.0 ? (int32_t)rate : 44100;
     const int back = ls_in_reverse(sas);
+    const int32_t place = stems_track_place(sas, __atomic_load_n(&d->place, __ATOMIC_RELAXED), back);
     const int64_t left = back ? (int64_t)place - stems_next[i].place : (int64_t)stems_next[i].place - place;
     if (stems_next[i].asked && left > 0 && left <= second) return; // on its way there
     stems_next[i].place = place + (back ? -second : second);
@@ -9179,7 +9185,9 @@ static void stems_ahead(void) {
         if (__atomic_load_n(&sfx_ticks, __ATOMIC_RELAXED) - __atomic_load_n(&d->place_tick, __ATOMIC_ACQUIRE) > SFX_STOOD_STILL) continue; // it stands
         const double rate = sfx_rate(sas);
         const int32_t second = rate >= 8000.0 && rate <= 200000.0 ? (int32_t)rate : 44100;
-        stems_keep(sas, __atomic_load_n(&d->place, __ATOMIC_RELAXED) + (ls_in_reverse(sas) ? -second : second), STEMS_COMING);
+        const int back = ls_in_reverse(sas);
+        const int32_t place = stems_track_place(sas, __atomic_load_n(&d->place, __ATOMIC_RELAXED), back);
+        stems_keep(sas, place + (back ? -second : second), STEMS_COMING);
     }
 }
 
@@ -19192,7 +19200,7 @@ A32_ONLY static void install_sqlite_hooks(uintptr_t base, size_t page) {
 #endif
 
 // A linked list's rows the screen thread asked for first are fetched on a thread of their own.
-static void rbb_ahead_begin(void) { start_thread(sc_rbb_ahead_run); }
+static int rbb_ahead_begin(void) { return start_thread_arg(sc_rbb_ahead_run, NULL); }
 
 // Engine's column reads of a rekordbox stick's list rows (rekordbox_browse.h).
 static void install_rekordbox_browse(uintptr_t base, size_t page) {
