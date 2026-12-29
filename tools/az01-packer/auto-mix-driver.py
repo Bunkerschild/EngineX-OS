@@ -1729,12 +1729,16 @@ def fader_move(frm, to):
 
 
 def fresh_decks():
-    """Empty, at their own tempo, SYNC dark. UnSync does nothing on an emptied deck; a change of the Sync Mode switches SYNC off on every deck."""
+    """Empty, at their own tempo, SYNC dark. A case that ends in the middle of a mix has taken it over, and SYNC is the DJ's then: it is put out while the
+    song is still on the deck, for UnSync does nothing on an emptied one."""
+    for d in DECKS:
+        tr("/Engine/Deck%d/Play" % d, False)
+    time.sleep(1.5)
+    for d in DECKS:
+        if deck(d)[3] != "Off":
+            js("(root.scPress('/Engine/Deck%d/UnSync'), 1)" % d)
+    time.sleep(1)
     quiet_decks()
-    was = js("root.scAmSyncPref.index")
-    for index in (0 if was else 1, was):
-        js("(root.scAmSyncPref.index = %d, 1)" % index)
-        time.sleep(0.6)
     if a.board in PITCH_FADER:  # the panel's fader stays where the last case left it, and a unit has one position
         fader_move(deck(2)[2], 0.5)
         time.sleep(0.5)
