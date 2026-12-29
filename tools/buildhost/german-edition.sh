@@ -21,7 +21,7 @@ report() {
 }
 
 echo 'Checking German UI, login, language selectors and Gen-2 packer'
-report go go test -buildvcs=false -count=1 -v -run '^Test(ConsoleIsFullyTranslated|ConsoleDeckLanguageSwitchesLive|DeckNoticesFollowTheDecksLanguage|EveryPhoneTextHasEveryLanguage|PhonePagesDefaultToEnglishAndSwitchLanguage|ConsoleLoginScriptShowsTheMessageForEachRefusal|OwnListNamesFollowTheLanguage|ViewLayouts)$' ./pkg/webui ./pkg/bridge
+report go go test -buildvcs=false -count=1 -v -run '^Test(ConsoleIsFullyTranslated|ConsoleDeckLanguageSwitchesLive|DeckNoticesFollowTheDecksLanguage|EveryPhoneTextHasEveryLanguage|PhonePagesDefaultToEnglishAndSwitchLanguage|ConsoleLoginScriptShowsTheMessageForEachRefusal|OwnListNamesFollowTheLanguage|SignInRowFollowsTheLanguage|ViewLayouts)$' ./pkg/webui ./pkg/bridge
 (cd "$packer" && report console python3 -m unittest -v test_german_console test_german_sandbox test_lang_switch_compare test_gen2_gate_tool.ImageTests)
 (cd tools/buildhost && report bundle python3 -m unittest -v test_jc11s)
 

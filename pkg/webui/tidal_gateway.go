@@ -116,7 +116,7 @@ func (g *tidalGateway) failedSearch(provider string, err error) any {
 // a switch because track IDs are global.
 // The deck shows these hints; they name its LAN address, which phones can reach (#218).
 func hintTitle(lang string) string {
-	return inLanguage(lang, "Sign in at ", "请登录：", "請登入：", "Inicia sesión en ") + lanHost() + ":8080", "Anmelden unter "
+	return inLanguage(lang, "Sign in at ", "请登录：", "請登入：", "Inicia sesión en ", "Anmelden unter ") + lanHost() + ":8080"
 }
 
 func hintText(lang string) string {
