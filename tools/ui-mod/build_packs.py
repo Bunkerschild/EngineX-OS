@@ -4110,6 +4110,7 @@ SERVICES_MAIN = """
 	// the beats is ahead of the place is the same all along a song of one tempo, so the newest pair of the last forty to eighty reads counts.
 	// raw: TrackPosition as it is read, at: the place that is meant, both in ms.
 	property var scBeatPairs: ({})
+	property var scMetadataSaves: ({}) // one Track Info request at a time per deck, also across closing and reopening the page
 	function scBeatAt(d, net, beat, bpm, raw, at, now) {
 		let c = scBeatPairs[d]
 		if (!c) c = scBeatPairs[d] = {net: "", bpm: 0, ahead: 0, next: 0, count: 0, agreed: 0, sure: false, raw: 0, now: 0, from: 0}
@@ -4369,6 +4370,9 @@ SERVICES_MAIN = """
 			const trackFrame = loaded ? Math.round(g.position.unnormalized || 0) : 0
 			o.deck = d; o.playing = playing; o.cue = cue; o.scratch = scratch; o.loading = loading; o.master = master; o.lead = master
 			o.bpm = bpm; o.currentBpm = currentBpm; o.beat = beat; o.positionMs = posMs; o.at = now
+			o.net = typeof scDeckClockTrackNet === "function" ? scDeckClockTrackNet(d, loaded, trackLen) : ""
+			const path = !loaded || typeof scDeckClockNetCache === "undefined" ? null : scDeckClockNetCache[d]
+			o.streamUri = path ? path.uri || "" : ""
 			// Engine moves TrackPosition in steps of up to 40 ms, and after one PLAY in twelve all of it lies 14 ms further behind the sound than after the
 			// others: a CDJ on the link got beats up to 19 ms late. The deck's waveform has a line of its own that keeps its distance to the sound
 			// within 2 ms (measured on three models), and that is where the deck is while it plays.
@@ -4376,14 +4380,12 @@ SERVICES_MAIN = """
 				const wave = scWaveformPositionOf(d), at = wave ? wave.currentPosition / sr * 1000 : NaN
 				if (Math.abs(at - posMs) <= 80 * Math.max(1, bpm > 0 ? currentBpm / bpm : 1)) {
 					o.positionMs = at
-					if (beat >= 0 && bpm > 0 && typeof scBeatAt === "function") o.beat = scBeatAt(d, trackLen, beat, bpm, posMs, at, now)
+					if (beat >= 0 && bpm > 0 && typeof scBeatAt === "function") o.beat = scBeatAt(d, o.streamUri || o.net, beat, bpm, posMs, at, now)
 				}
 			}
 			o.masterPress = typeof scMasterPresses === "function" ? scMasterPresses(d, g.request) : 0 // a CDJ on the link is asked for MASTER only when it was pressed here
 			o.syncTo = typeof scSyncTo === "function" ? scSyncTo(g.sync) : 0
-			o.net = typeof scDeckClockTrackNet === "function" ? scDeckClockTrackNet(d, loaded, trackLen) : ""
-			const path = !loaded || typeof scDeckClockNetCache === "undefined" ? null : scDeckClockNetCache[d]
-			o.streamUri = path ? path.uri || "" : ""
+
 			o.sampleRate = sr; o.totalFrames = trackLen; o.frame = trackFrame
 			// A deck that follows a CDJ is not moved out of its loop (#579). Where the loop lies is told for Stems that are made while the song plays:
 			// the pieces it begins with stay in memory from the moment it is set, or IN is pressed (#606).
@@ -8586,6 +8588,7 @@ SERVICES_MAIN = """
 	// icons as the Source list and the login dialogs); only a deck with no record (a track already loaded when the UI started) falls back to
 	// the selected service.
 	property var scDeckService: ({})
+	property var scFxStemSwap: ({}) // deck -> acceptance time of a ready local copy
 	property var scLoadSeq: ({}) // deck -> its load counter: only the answer to the deck's latest load counts
 	function scNoteService(deck, id) {
 		const all = Object.assign({}, scDeckService)
@@ -12954,13 +12957,16 @@ SERVICES_MAIN = """
             }
             property bool scFxHandEnabledInLoad: false
             onScFxLoadingChanged: if (scFxReady && scFxLoading) {
-                scFxHandEnabledInLoad = false
+                const at = root.scFxStemSwap ? root.scFxStemSwap[deckIdx] : 0
+                if (at) delete root.scFxStemSwap[deckIdx]
+                scFxHandEnabledInLoad = !!(at && Date.now() - at < 15000)
                 root.scFxMarkTrackLoad()
             }
             // The previous song can still report Loaded when the DJ enables FX during this load.
             onScFxDeckActiveChanged: if (scFxReady && scFxLoading && scFxDeckActive) scFxHandEnabledInLoad = true
             onScFxLoadedChanged: if (scFxReady && scFxLoaded) {
                 root.scFxMarkTrackLoad()
+                if (root.scFxStemSwap) delete root.scFxStemSwap[deckIdx]
                 if (!scFxHandEnabledInLoad) root.scClearLoadedFx(deckIdx)
                 scFxHandEnabledInLoad = false
             }
@@ -13019,10 +13025,15 @@ SERVICES_MAIN = """
 		return "#enginex-load=" + n
 	}
 	function scLoadPlays(deck) { const t = root.scTr("/Engine/Deck" + deck + "/PlayState"); return !!(t && t.state) }
+	function scLoadTrackIdentity(deck) {
+		const p = "/Engine/Deck" + deck + "/Track/", uri = root.scTr(p + "TrackUri"), net = root.scTr(p + "TrackNetworkPath")
+		return String(uri && uri.string || net && net.string || "")
+	}
 	// A button that names a deck. A deck that played when it was pressed, with the lock off, is loaded as LOAD does it; one that was started since
 	// keeps its song, and shows the hint of the official software where that shows it. told(): the page's own words, if it is still there.
-	function scLoadMarkTap(deck, played, told) {
-		return scLoadMark(deck, () => !scLoadPlays(deck) || (played && root.scRemoteLock() !== true), () => {
+	function scLoadMarkTap(deck, played, told, playingTrack) {
+		const sameSong = () => !playingTrack || !scLoadTrackIdentity(deck) || scLoadTrackIdentity(deck) === playingTrack
+		return scLoadMark(deck, () => !scLoadPlays(deck) || (played && sameSong() && root.scRemoteLock() !== true), () => {
 			root.scLoadHint(deck)
 			try { told() } catch (err) {}
 		})
@@ -13094,7 +13105,14 @@ SERVICES_MAIN = """
 			const info = JSON.parse(x.responseText)
 			if (info.ready === false) return
 			Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck%1".arg(deck)).translator.url = "file://" + encodeURI(info.path).replace(/#/g, "%23").replace(/\\?/g, "%3F")
-				+ (root.scLoadMark ? root.scLoadMark(deck, () => !root.scLoadPlays(deck), () => {}) : "")
+				+ (root.scLoadMark ? root.scLoadMark(deck, () => {
+					if (root.scLoadPlays(deck)) return false
+					const now = Planck.getProperty("/Engine/Deck%1/Track/TrackUri".arg(deck))
+					if (!now || !now.translator || now.translator.string !== uri) return false
+					// The import is landing now, not when the copy was queued.
+					if (root.scFxStemSwap) root.scFxStemSwap[deck] = Date.now()
+					return true
+				}, () => {}) : "")
 		}
 		x.send()
 	}
@@ -13111,7 +13129,14 @@ SERVICES_MAIN = """
 			if (info.ready !== true || !info.path) return
 			console.warn("EngineX stems step=official-swap deck=" + deck)
 			Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck%1".arg(deck)).translator.url = "file://" + encodeURI(info.path).replace(/#/g, "%23").replace(/\\?/g, "%3F")
-				+ (root.scLoadMark ? root.scLoadMark(deck, () => !root.scLoadPlays(deck), () => {}) : "")
+				+ (root.scLoadMark ? root.scLoadMark(deck, () => {
+					if (root.scLoadPlays(deck)) return false
+					const now = Planck.getProperty("/Engine/Deck%1/Track/TrackUri".arg(deck))
+					if (!now || !now.translator || now.translator.string !== uri) return false
+					// The import is landing now, not when the copy was queued.
+					if (root.scFxStemSwap) root.scFxStemSwap[deck] = Date.now()
+					return true
+				}, () => {}) : "")
 		}
 		x.send()
 	}
@@ -19332,11 +19357,11 @@ OFFLINE_LIBRARY_OVERLAY = r"""
         scOfflineToastTimer.restart()
     }
 
-    function scOfflineDispatchDeckLoad(deck, trackPath, wasPlaying) {
+    function scOfflineDispatchDeckLoad(deck, trackPath, wasPlaying, playingTrack) {
         if (!trackPath || !deck) return
         const prop = Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck%1".arg(deck))
         if (!prop || !prop.translator) return
-        const mark = typeof root !== "undefined" && root && root.scLoadMarkTap ? root.scLoadMarkTap(deck, wasPlaying, scOfflineShowHint) : ""
+        const mark = typeof root !== "undefined" && root && root.scLoadMarkTap ? root.scLoadMarkTap(deck, !!wasPlaying, scOfflineShowHint, playingTrack) : ""
         prop.translator.url = "file://" + String(trackPath).split("/").map(encodeURIComponent).join("/") + mark
         const msg = (typeof root !== "undefined" && root && root.scT)
             ? root.scT("Loaded to Deck %1").arg(deck)
@@ -19363,18 +19388,22 @@ OFFLINE_LIBRARY_OVERLAY = r"""
     // Engine's "Lock Playing Deck" guards LoadToDeck, not the import this page loads with, so it is asked here, with the stock hint
     // (#536). The song is made ready between the tap and the load, and imported after it: a deck started meanwhile keeps the one it
     // plays (here, and in scLoadMarkTap).
-    function scOfflineMayLoad(deck, wasPlaying) {
+    function scOfflineMayLoad(deck, wasPlaying, playingTrack) {
         const p = Planck.getProperty("/Client/Preferences/Profile/Application/LockPlayingDeck")
         const locked = !!(p && p.translator) && p.translator.string === "On"
-        if (deck && (!scOfflinePlaying(deck) || (wasPlaying && !locked))) return true
+        const nowTrack = typeof root !== "undefined" && root && root.scLoadTrackIdentity ? root.scLoadTrackIdentity(deck) : ""
+        const sameSong = !playingTrack || !nowTrack || nowTrack === playingTrack
+        if (deck && (!scOfflinePlaying(deck) || (wasPlaying && !locked && sameSong))) return true
         scOfflineShowHint()
         return false
     }
 
     function scOfflineLoadToDeck(deck, track) {
         const trackPath = (track && typeof track === "object") ? (track.path || "") : String(track || "")
-        if (!trackPath || !scOfflineActive || !scOfflineMayLoad(deck, true)) return
+        if (!trackPath || !scOfflineActive) return
         const wasPlaying = scOfflinePlaying(deck)
+        const playingTrack = wasPlaying && typeof root !== "undefined" && root.scLoadTrackIdentity ? root.scLoadTrackIdentity(deck) : ""
+        if (!scOfflineMayLoad(deck, wasPlaying, playingTrack)) return
         const serviceId = (track && typeof track === "object")
             ? (track.service || scOfflineSelectedService || "")
             : (scOfflineSelectedService || "")
@@ -19398,13 +19427,13 @@ OFFLINE_LIBRARY_OVERLAY = r"""
                     if (data && data.path) loadPath = String(data.path)
                 } catch (e) {}
             }
-            if (scOfflineMayLoad(deck, wasPlaying)) scOfflineDispatchDeckLoad(deck, loadPath, wasPlaying)
+            if (scOfflineMayLoad(deck, wasPlaying, playingTrack)) scOfflineDispatchDeckLoad(deck, loadPath, wasPlaying, playingTrack)
         }
         try {
             x.send(JSON.stringify({ service: serviceId, id: trackId, path: trackPath }))
         } catch (e) {
             if (scOfflinePrepareXhr === x) scOfflinePrepareXhr = null
-            scOfflineDispatchDeckLoad(deck, trackPath, wasPlaying)
+            scOfflineDispatchDeckLoad(deck, trackPath, wasPlaying, playingTrack)
         }
     }
 
@@ -27152,7 +27181,7 @@ def edits(dev: bool):
     // A streamed track's Stems are those of its copy, which only stream-sync knows: scStemsStream is the shown row's uri once it has said that
     // this song has Stems (root.scStreamedCopy), and is asked while the screen is open.
     property var scStemsTrack: null
-    onCurrentModelIndexChanged: scStemsTrack = scStemsTrackAt(currentModelIndex)
+    onCurrentModelIndexChanged: { scStemsTrack = scStemsTrackAt(currentModelIndex) }
     Connections {
         target: trackInfo.visible ? trackInfo.collectionModel : null
         function onDataChanged() { trackInfo.scStemsTrack = trackInfo.scStemsTrackAt(trackInfo.currentModelIndex) }
@@ -27165,11 +27194,26 @@ def edits(dev: bool):
     // answer: the library row with the Stems. scStemsCopy is the same for a streamed song (scStemsStreamAsk).
     property var scStemsCopy: null
     property var scStemsHeld: null
+    property var scStemsPin: null
     readonly property string scStemsFile: visible ? scStemsFileAt(currentModelIndex) : ""
     onScStemsFileChanged: { scStemsHeld = null; scStemsFileAsk() }
     readonly property string scStemsMade: {
-        const again = [scStemsTrack, scStemsStream, scStemsCopy, scStemsHeld, root.scStemSrcVer, root.scStemSrc, root.scStemMade] // read again with each of them
+        const again = [scStemsTrack, scStemsStream, scStemsCopy, scStemsHeld, scStemsPin, root.scStemSrcVer, root.scStemSrc, root.scStemMade] // read again with each of them
         return visible ? root.scStemSrcWords(scStemsTagAt(currentModelIndex)) : ""
+    }
+    Timer { id: scStemsPinSoon; interval: 100; onTriggered: scStemsPinAsk() }
+    function scStemsPinAsk() {
+        scStemsPin = null
+        if (!visible || !showTrackInfoFromList || showTrackInfoFromDeck || !collectionModel || !currentModelIndex) return
+        if (Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive) return
+        if (currentCollectionController && currentCollectionController.isCurrentCollectionFileSystem) return
+        const role = AbstractCollectionModel
+        if (collectionModel.data(currentModelIndex, role.IsStreamingTrack) || collectionModel.data(currentModelIndex, role.ProviderName)) return
+        const track = collectionModel.data(currentModelIndex, role.TrackId)
+        if (!(track > 9007199254740991)) return
+        const exact = root.scExactId(currentCollectionController, currentModelIndex.row, track)
+        const pin = exact ? root.scReParse(exact) : null
+        scStemsPin = pin ? {uuid: pin.uuid, tid: pin.tid} : null
     }
     Timer {
         id: scStemsFileSoon
@@ -27178,15 +27222,13 @@ def edits(dev: bool):
     }
     Connections {
         target: trackInfo
-        function onCurrentModelIndexChanged() { trackInfo.scStemsStream = ""; scStemsStreamSoon.start() }
+        function onCurrentModelIndexChanged() { trackInfo.scStemsStream = ""; trackInfo.scStemsPin = null; if (trackInfo.visible) { scStemsStreamSoon.start(); scStemsPinSoon.restart() } else { scStemsPinSoon.stop() } }
+        function onCollectionModelChanged() { trackInfo.scStemsPin = null; if (trackInfo.visible) scStemsPinSoon.restart(); else scStemsPinSoon.stop() }
+        function onVisibleChanged() { trackInfo.scStemsStream = ""; trackInfo.scStemsPin = null; if (trackInfo.visible) { scStemsStreamSoon.start(); scStemsPinSoon.restart() } else { scStemsPinSoon.stop() } }
     }
     Connections {
         target: trackInfo.visible ? trackInfo.collectionModel : null
-        function onDataChanged() { scStemsStreamSoon.start() }
-    }
-    Connections {
-        target: trackInfo
-        function onVisibleChanged() { trackInfo.scStemsStream = ""; scStemsStreamSoon.start() }
+        function onDataChanged() { scStemsStreamSoon.start(); trackInfo.scStemsPin = null; scStemsPinSoon.restart() }
     }
     Connections {
         target: trackInfo.visible ? root : null
@@ -27249,7 +27291,11 @@ def edits(dev: bool):
 
     function scStemsTagAt(index) {
         if (scStemsFile !== "") return scStemsHeld ? root.scStemSrcOf(scStemsHeld.uuid, scStemsHeld.trackId) : ""
-        if (scStemsTrack !== null) return root.scStemSrcTag(scStemsTrack)
+        if (scStemsTrack !== null) {
+            if (scStemsTrack <= 9007199254740991) return root.scStemSrcTag(scStemsTrack)
+            if (!index) return ""
+            return scStemsPin ? root.scStemSrcOf(scStemsPin.uuid, scStemsPin.tid) : ""
+        }
         if (scStemsStream !== "") return scStemsCopy ? root.scStemSrcOf(scStemsCopy.uuid, scStemsCopy.trackId) : ""
         // Stems that a computer has made since the drive came in: the row itself knows nothing of them yet (#548).
         if (!root.scStemMade || !showTrackInfoFromList || showTrackInfoFromDeck || !collectionModel || !index) return ""
@@ -27257,7 +27303,12 @@ def edits(dev: bool):
         const role = AbstractCollectionModel
         if (collectionModel.data(index, role.IsStreamingTrack) || collectionModel.data(index, role.ProviderName)) return ""
         const track = collectionModel.data(index, role.TrackId)
-        return track > 0 && root.scStemByComputer(track) ? root.scStemSrcTag(track) : ""
+        if (!(track > 0)) return ""
+        if (track > 9007199254740991) {
+            const lib = scStemsPin ? root.scStemMade[scStemsPin.uuid] : null
+            return lib && lib[String(scStemsPin.tid)] === true ? root.scStemSrcOf(scStemsPin.uuid, scStemsPin.tid) : ""
+        }
+        return root.scStemByComputer(track) ? root.scStemSrcTag(track) : ""
     }
 
     function scStemsTrackAt(index) {
@@ -27279,8 +27330,14 @@ def edits(dev: bool):
         return Number(prop.translator.value || prop.translator.unnormalized || 0) || 0
     }
 
+    function scMetadataIsPending() {
+        const s = root.scMetadataSaves && root.scMetadataSaves[trackData.deckIndex]
+        return !!(s && Date.now() - s.at < 10000)
+    }
+
     function scOpenMetadata(field, value) {
-        if (!scMetadataEditable) return
+        const s = root.scMetadataSaves && root.scMetadataSaves[trackData.deckIndex]
+        if (!scMetadataEditable || (s && Date.now() - s.at < 10000)) return
         scEditField = field
         scMetadataDialogTitle = root.scT("Edit %1").arg(root.scT(field))
         scMetadataDialogLabel = root.scT(field)
@@ -27290,11 +27347,12 @@ def edits(dev: bool):
         root.openDialogComponent(scMetadataDialog)
     }
 
-    function scWriteStockMetadata(field, value) {
+    function scWriteStockMetadata(field, value, expected) {
         if (!scMetadataEditable) return false
         try {
             const prop = Planck.getProperty(`/Engine/Deck${trackData.deckIndex}/Track/${field}`)
             if (!prop || !prop.translator) return false
+            if (expected !== undefined && prop.translator.string !== expected) return false
             prop.translator.string = String(value)
             return true
         } catch (e) {
@@ -27310,8 +27368,8 @@ def edits(dev: bool):
     }
 
     // An edit goes into a library when Engine has let go of it: at the Eject, for the unit's own storage at the next start.
-    function scWaitingText() {
-        return root.scT(scMetadataDrive() === "az01-internal" ? "Saved at the next start" : "Saved to the drive at Eject")
+    function scWaitingText(drive) {
+        return root.scT((drive || scMetadataDrive()) === "az01-internal" ? "Saved at the next start" : "Saved to the drive at Eject")
     }
 
     // Which song the deck holds; "" when the song has no identity of its own.
@@ -27324,6 +27382,7 @@ def edits(dev: bool):
     }
 
     function scCommitMetadata(field, value) {
+        if (scMetadataIsPending()) return
         // The deck can load the next song while the keyboard is open, or before the reply arrives.
         const track = scEditMetadataTrack
         const sameTrack = () => track !== "" && scMetadataTrack() === track
@@ -27339,34 +27398,50 @@ def edits(dev: bool):
         scComment = next.comment
         scLabel = next.label
         const req = new XMLHttpRequest()
-        req.onreadystatechange = function() {
-            if (req.readyState !== 4 || !sameTrack()) return
-            if (req.status !== 200) { // kept nowhere: the deck has its old words again, too
-                if (stockWrite) scWriteStockMetadata(field, previous[field.toLowerCase()])
+        const d = trackData.deckIndex
+        const pending = Object.assign({}, root.scMetadataSaves || {})
+        pending[d] = {req: req, at: Date.now()}
+        root.scMetadataSaves = pending
+        const finish = reply => {
+            const cur = root.scMetadataSaves && root.scMetadataSaves[d]
+            if (!cur || cur.req !== req) return
+            const left = Object.assign({}, root.scMetadataSaves)
+            delete left[d]
+            root.scMetadataSaves = left
+            if (!sameTrack()) return
+            if (!reply) { // kept nowhere: restore only the stock value this request still owns
+                if (stockWrite) scWriteStockMetadata(field, previous[field.toLowerCase()], String(value))
                 scGenre = previous.genre
                 scComment = previous.comment
                 scLabel = previous.label
                 scMetadataStatus = root.scT("Metadata edit was not saved")
                 return
             }
-            const reply = JSON.parse(req.responseText)
             scGenre = String(reply.genre || "")
             scComment = String(reply.comment || "")
             scLabel = String(reply.label || "")
-            scMetadataStatus = reply.pending ? scWaitingText() : ""
+            scMetadataStatus = reply.pending ? scWaitingText(reply.drive) : ""
         }
-        req.open("POST", "http://127.0.0.1:8080/v1/enginex/track-metadata")
-        req.setRequestHeader("Content-Type", "application/json")
-        req.send(JSON.stringify({
-            drive: scMetadataDrive(),
-            trackId: scTranslatorNumber(scDeckTrackId),
-            trackUri: scTranslatorString(scDeckTrackUri),
-            trackNetworkPath: scTranslatorString(scDeckTrackNetworkPath),
-            stockEdit: stockWrite,
-            genre: next.genre,
-            comment: next.comment,
-            label: next.label
-        }))
+        req.onreadystatechange = function() {
+            if (req.readyState !== 4) return
+            let reply = null
+            try { if (req.status === 200) reply = JSON.parse(req.responseText) } catch (e) {}
+            finish(reply)
+        }
+        try {
+            req.open("POST", "http://127.0.0.1:8080/v1/enginex/track-metadata")
+            req.setRequestHeader("Content-Type", "application/json")
+            req.send(JSON.stringify({
+                drive: scMetadataDrive(),
+                trackId: scTranslatorNumber(scDeckTrackId),
+                trackUri: scTranslatorString(scDeckTrackUri),
+                trackNetworkPath: scTranslatorString(scDeckTrackNetworkPath),
+                stockEdit: stockWrite,
+                genre: next.genre,
+                comment: next.comment,
+                label: next.label
+            }))
+        } catch (e) { finish(null) }
     }
 
     readonly property Component scMetadataDialog: TextInputDialog {

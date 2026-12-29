@@ -160,7 +160,7 @@ func (q *trackGainQueue) scanPause(ctx context.Context, t *resourceguard.Throttl
 		}
 		if q.busy != nil && time.Since(last) >= q.holdPoll {
 			// Not preempted by a load's job: the walk only reads the library and stats files.
-			if ok, _ := q.waitIdle("", true, false); !ok {
+			if ok, _ := q.waitIdle(nil, "", false); !ok {
 				return false
 			}
 			last = time.Now()

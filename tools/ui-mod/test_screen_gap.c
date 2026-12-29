@@ -78,6 +78,12 @@ static void rules(void) {
     assert(!sc_screen_stands(&s, now + 70000000u));
     uint64_t v[2];
     assert(sc_screen_times("123456789 42 7\n", v) && v[0] == 123456789u && v[1] == 42u && !sc_screen_times("", v) && !sc_screen_times("x 1", v));
+    struct sc_screen future = {.shown = 2000000000u, .run = SC_SCREEN_RUNS};
+    sc_screen_shown(&future, 1000000000u);
+    assert(future.gap.number == 0u);
+    struct sc_screen_gap unknown = {.from = 1u, .to = 1000000000u, .asked = 0u};
+    future.last = unknown.to;
+    assert(sc_screen_judge(&future, &unknown, unknown.to + SC_SCREEN_AFTER + 1u, -1) == SC_SCREEN_NOTHING);
 }
 
 /* Then the hook, its watcher and real threads. */
