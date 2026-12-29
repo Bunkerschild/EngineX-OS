@@ -294,6 +294,45 @@ func TestUnreadableValuesComeBackFromTheVerifiedCopy(t *testing.T) {
 	}
 }
 
+func TestUnreadableCueDoesNotResurrectFromOlderSnapshotWhenCleared(t *testing.T) {
+	mount, path := checkedLibrary(t, 5)
+	value := func() []byte {
+		db := openPlain(t, path)
+		defer db.Close()
+		var b []byte
+		if err := db.QueryRow(`SELECT quickCues FROM PerformanceData WHERE trackId=2`).Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	r := insert(t, mount)
+	old := value()
+	PublishMountSnapshot(t.Context(), mount, &r)
+	db := openPlain(t, path)
+	mustExec(t, db, `UPDATE PerformanceData SET quickCues=NULL WHERE trackId=2`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r = insert(t, mount)
+	PublishMountSnapshot(t.Context(), mount, &r)
+	manifest, ok, err := loadSnapshotManifest(mount)
+	if err != nil || !ok || manifest.Current == nil || manifest.Previous == nil {
+		t.Fatalf("need current and previous snapshots: %+v", manifest)
+	}
+	db = openPlain(t, path)
+	mustExec(t, db, `UPDATE PerformanceData SET quickCues=? WHERE trackId=2`, []byte{0, 0, 0, 9, 1})
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r = insert(t, mount)
+	if r.ValuesRestored != 0 {
+		t.Fatalf("restored %d values from an older cleared snapshot", r.ValuesRestored)
+	}
+	if got := value(); bytes.Equal(got, old) {
+		t.Fatal("the deleted cues were resurrected from the older snapshot")
+	}
+}
+
 // The mount hook writes the note itself, in C (tools/edisksd-hook: note_ejected_library; its test has the same words for the same
 // library): starting a program between Engine's release and the unmount takes a unit about as long as Engine may need to open the
 // library again.
