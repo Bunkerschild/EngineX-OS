@@ -137,7 +137,7 @@ No connection	无连接	沒有連線	Sin conexión	Keine Verbindung
 No network connection was detected.	未检测到网络连接。	未偵測到網路連線。	No se detectó ninguna conexión de red.	Keine Netzwerkverbindung erkannt.
 Not Enough Disk Space	磁盘空间不足	磁碟空間不足	Espacio insuficiente en disco	Zu wenig Speicherplatz
 Nudge Sensitivity	微调灵敏度	微調靈敏度	Sensibilidad de nudge	Nudge-Empfindlichkeit
-Ok	确定	確定	Aceptar	OK
+Ok	确定	確定	Aceptar	In Ordnung
 On Air Mode	On Air 模式	On Air 模式	Modo On Air	On-Air-Modus
 Open	打开	開啟	Abrir	Öffnen
 Other	其他	其他	Otros	Sonstige
@@ -693,7 +693,7 @@ Paired Player: this player's active layer and the other player's active deck, on
 Paired Player needs 4-Deck Role Auto, 1+3, 2+4, 1 or 2	双碟机配对需要四轨角色为自动、1+3、2+4、1 或 2	雙碟機配對需要四軌角色為自動、1+3、2+4、1 或 2	Reproductor emparejado necesita Rol de 4 decks en Automático, 1+3, 2+4, 1 o 2	Gekoppelter Player erfordert 4-Deck-Rolle Auto, 1+3, 2+4, 1 oder 2
 No paired player	未连接配对碟机	未連接配對碟機	Sin reproductor emparejado	Kein Player gekoppelt
 Linked View	联机视图	聯機視圖	Vista vinculada	Verknüpfte Ansicht
-Single / Dual layer: Shift + Layer, or Layout > PERFORMANCE LAYOUT > Deck Layout	单层 / 双层：Shift + Layer，或 布局 > 演出布局 > 碟机排列	單層 / 雙層：Shift + Layer，或 版面 > 演出配置 > 碟機排列	Simple / Doble: Shift + Layer, o Disposición > DISPOSICIÓN DE ACTUACIÓN > Disposición de decks	Ein / zwei Layer: Shift + Layer oder Layout > PERFORMANCE-LAYOUT > Decklayout
+Single / Dual layer: Shift + Layer, or Layout > PERFORMANCE LAYOUT > Deck Layout	单层 / 双层：Shift + Layer，或 布局 > 演出布局 > 碟机排列	單層 / 雙層：Shift + Layer，或 版面 > 演出配置 > 碟機排列	Simple / Doble: Shift + Layer, o Disposición > DISPOSICIÓN DE ACTUACIÓN > Disposición de decks	Einzeln / Dual: Shift + Layer oder Layout > PERFORMANCE-LAYOUT > Decklayout
 Stock	原厂	原廠	Original	Original
 Linked player	联机碟机	聯機碟機	Reproductor vinculado	Verknüpfter Player
 Line In: a linked player is shown on a channel while its input is Line or AUX; nothing is loaded and no deck is taken	线路输入：通道输入为 Line 或 AUX 时，该通道显示联机的碟机；不载入任何曲目，也不占用碟机	線路輸入：通道輸入為 Line 或 AUX 時，該通道顯示聯機的碟機；不載入任何曲目，也不佔用碟機	Entrada de línea: un reproductor vinculado se muestra en un canal mientras su entrada es Line o AUX; no se carga nada ni se ocupa ningún deck	Line In: Verknüpften Player auf Line- oder AUX-Kanal anzeigen, ohne Track zu laden oder Deck zu belegen

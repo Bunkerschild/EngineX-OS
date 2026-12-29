@@ -335,7 +335,7 @@ class RemoteHintSourceTest(unittest.TestCase):
         self.assertEqual(entries.count("visible: root.scRemoteLoad"), 3)
         i18n = (SOURCE.parent / "i18n.tsv").read_text(encoding="utf-8")
         for text in ("Transition Hints", "Hint Duration", "Until dismissed", "Hint Text Size", "Small", "Medium", "Large", "Extra Large"):
-            self.assertRegex(i18n, r"(?m)^" + text + r"\t[^\t\n]+\t[^\t\n]+\t[^\t\n]+$")
+            self.assertRegex(i18n, r"(?m)^" + text + r"(?:\t[^\t\n]+){4}$")
 
     def test_remote_poll_rests_at_one_second(self):
         # Waveform hitches: the poll is the largest recurring GUI-thread job. At rest it

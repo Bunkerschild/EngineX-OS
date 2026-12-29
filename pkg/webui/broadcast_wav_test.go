@@ -212,7 +212,7 @@ func TestConsoleBroadcastCardOffersIcecastWAVAndShoutcastAAC(t *testing.T) {
 		if !strings.Contains(page, `data-i18n="`+key+`"`) && !strings.Contains(page, "t('"+key+"'") && !strings.Contains(page, "'"+key+"'") {
 			t.Errorf("%s is not shown on the card", key)
 		}
-		m := regexp.MustCompile(key + `:\[('(?:[^'\\]|\\.)*'),('(?:[^'\\]|\\.)*'),('(?:[^'\\]|\\.)*'),('(?:[^'\\]|\\.)*')\]`).FindStringSubmatch(page)
+		m := regexp.MustCompile(key + `:\[('(?:[^'\\]|\\.)*'),('(?:[^'\\]|\\.)*'),('(?:[^'\\]|\\.)*'),('(?:[^'\\]|\\.)*'),('(?:[^'\\]|\\.)*')\]`).FindStringSubmatch(page)
 		if m == nil {
 			t.Fatalf("%s is not in all languages", key)
 		}
