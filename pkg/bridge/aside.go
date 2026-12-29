@@ -91,10 +91,15 @@ func setAsideDamaged(ctx context.Context, mount string) error {
 	if st, err := os.Lstat(db); err != nil || !st.Mode().IsRegular() {
 		return fmt.Errorf("%s is not an ordinary file (%v)", db, err)
 	}
+	commit, uuid, exists, err := liveIdentityRO(ctx, db)
+	if err != nil || !exists || uuid == "" || commit <= 0 {
+		return errors.New("the library's own identity cannot be read")
+	}
 	made := false
 	for _, name := range []string{rbstate.SnapshotName, rbstate.SnapshotName + ".next", rbstate.SwapName} {
-		if h, err := rbstate.ReadHeaderFile(filepath.Join(dir, name)); err == nil && h.LibraryUUID != "" {
+		if h, err := rbstate.ReadHeaderFile(filepath.Join(dir, name)); err == nil && h.LibraryUUID == uuid && h.Commit == commit {
 			made = true
+			break
 		}
 	}
 	if !made {
