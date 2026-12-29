@@ -487,6 +487,49 @@ func TestLiveSchedulerLoopToldByTheDeck(t *testing.T) {
 	}
 }
 
+func TestLiveSchedulerSlideLeavesReadyPieces(t *testing.T) {
+	p := newLiveDeckPlay(t, 4, nil)
+	p.play(32000)
+	p.s.mu.Lock()
+	p.s.opts.DebounceWindow = time.Second
+	p.s.mu.Unlock()
+	before := p.s.Coverage(1)
+	for _, frame := range []int64{127000, 128001} {
+		if err := p.s.OnSeekOrSlide(1, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after := p.s.Coverage(1); after.Generation == before.Generation {
+		t.Fatalf("generation %d outlived %v", before.Generation, before.ReadyRanges)
+	}
+}
+
+func TestLiveSchedulerManualLoopAtZero(t *testing.T) {
+	p := newLiveDeckPlay(t, 4, nil)
+	p.play(400)
+	p.s.OnLoop(1, FrameRange{EndFrame: -1}) // IN at zero, OUT is still to come
+	p.play(16 * 8000)
+	if n := p.missing(0, 400); n != 0 {
+		t.Errorf("%d frames missing at IN", n)
+	}
+	p.s.OnLoop(1, FrameRange{EndFrame: 16 * 8000})
+	if n := p.jump(0); n != 0 {
+		t.Errorf("first turn missing %d frames", n)
+	}
+}
+
+func TestLiveSchedulerCueWithoutALoop(t *testing.T) {
+	p := newLiveDeckPlay(t, 4, nil)
+	p.jump(30 * 32000)
+	p.s.OnLoop(1, FrameRange{}) // deck reports no active loop
+	p.jump(2 * 32000)
+	p.play(6*32000 + 1600)
+	before := p.s.Coverage(1).Generation
+	if n := p.jump(5*32000 + 17600); n != 0 || p.s.Coverage(1).Generation != before {
+		t.Fatalf("beat jump lost %d frames, generation %d became %d", n, before, p.s.Coverage(1).Generation)
+	}
+}
+
 // IN is pressed, and OUT sixteen beats later: the first turn, too, finds its piece.
 func TestLiveSchedulerLoopSetByHand(t *testing.T) {
 	const in, out = 133245, 133245 + 16*3784

@@ -99,6 +99,7 @@ const (
 	loopSeen loopState = iota // found out from the deck's jumps
 	loopOpen                  // IN is pressed, OUT is still to come
 	loopSet
+	loopOff // the deck explicitly reports no loop
 )
 
 type liveDeck struct {
@@ -442,7 +443,7 @@ func (t *liveTrack) wanted() (pieces []int, made int) {
 // moved notes where the deck is. A step back is the start of a loop nobody has told us of; half a second past the end the deck has left it.
 func (t *liveTrack) moved(frame int64, back bool) {
 	switch {
-	case t.set == loopSet:
+	case t.set == loopSet || t.set == loopOff:
 	case t.set == loopOpen:
 		t.loop.EndFrame = max(frame, t.loop.StartFrame) + 1
 	case back:
@@ -455,7 +456,7 @@ func (t *liveTrack) moved(frame int64, back bool) {
 
 // OnLoop notes the loop that is set on a deck, in the song's frames, as soon as it is set: its first pieces are still there then. At the end of a
 // longer one they were gone, and the whole song played until they were made again (#606). Without an end IN is pressed and OUT still to come, the
-// zero FrameRange takes the loop away. False: that deck has no song here yet.
+// zero FrameRange takes the loop away. EndFrame -1 means IN at frame zero. False: that deck has no song here yet.
 func (s *LiveScheduler) OnLoop(deck int, loop FrameRange) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -466,10 +467,10 @@ func (s *LiveScheduler) OnLoop(deck int, loop FrameRange) bool {
 	switch {
 	case loop.EndFrame > loop.StartFrame && loop.StartFrame >= 0:
 		t.set, t.loop = loopSet, FrameRange{loop.StartFrame, min(loop.EndFrame, t.total)}
-	case loop.StartFrame > 0:
+	case loop.StartFrame > 0 || loop.StartFrame == 0 && loop.EndFrame == -1:
 		t.set, t.loop = loopOpen, FrameRange{loop.StartFrame, max(t.at, loop.StartFrame) + 1}
 	default:
-		t.set, t.loop = loopSeen, FrameRange{}
+		t.set, t.loop = loopOff, FrameRange{}
 	}
 	s.signal()
 	return true
@@ -532,7 +533,7 @@ func (s *LiveScheduler) seek(deck int, frame int64, debounce bool) error {
 	}
 	// Invalidate at the first touch, not at the end of the debounce: the
 	// audio hook must not keep using the previous generation while sliding.
-	if !debounce || !t.due.After(now) {
+	if !debounce || !t.due.After(now) || atomic.LoadUint32(&t.ring.header.Active) != 0 {
 		d.generation++
 	}
 	// We hear of a jump up to a tenth of a second after it, one time later than the next. The pieces begin a bit before that place: the next press
