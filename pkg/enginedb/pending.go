@@ -538,7 +538,7 @@ func (r *pendingRun) plan(p Pending) []pendingOp {
 				if permanentStatError(err) {
 					return pendingDropped, nil, nil
 				}
-				return 0, nil, err
+				return pendingKept, nil, err
 			}
 			// OR IGNORE: Engine may have added a row for the new path meanwhile (Track's path is
 			// unique). That move is dropped; an error would hold back the whole queue for good.
@@ -712,6 +712,7 @@ func (r *pendingRun) portion(db *sql.DB, end int) error {
 	defer tx.Rollback()
 	records := map[string]TraktorRecord{}
 	var applied, kept []pendingOp
+	var keptWhy, keptDetail string
 	i := r.at
 	for ; i < end; i++ {
 		if i > r.at && (time.Since(start) > pendingPortion || !r.room()) {
@@ -721,6 +722,13 @@ func (r *pendingRun) portion(db *sql.DB, end int) error {
 			return err
 		}
 		out, rec, err := r.ops[i].apply(r.ctx, tx)
+		if out == pendingKept {
+			kept = append(kept, r.ops[i])
+			if err != nil && keptWhy == "" {
+				keptWhy, keptDetail = PendingFailed, err.Error()
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -748,7 +756,11 @@ func (r *pendingRun) portion(db *sql.DB, end int) error {
 		o.put(&r.res.Done)
 	}
 	if len(kept) > 0 {
-		r.keep(PendingNoTrack, "", kept)
+		why := PendingNoTrack
+		if keptWhy != "" {
+			why = keptWhy
+		}
+		r.keep(why, keptDetail, kept)
 	}
 	if err := updateTraktorRecord(r.root, records); err != nil {
 		log.Printf("enginedb: Traktor import record: %v", err)
@@ -863,6 +875,10 @@ func SetQuickCue(ctx context.Context, q sqlExecQuerier, trackID int64, index int
 	if err != nil || len(raw) < 8 || binary.BigEndian.Uint64(raw) != 8 {
 		return invalidQuickCue("no hot cue data")
 	}
+	var rate float64
+	if posMS != nil {
+		rate = quickCueRateFromBlob(trackData)
+	}
 	out := append([]byte(nil), raw[:8]...)
 	off := 8
 	for i := 0; i < 8; i++ {
@@ -881,7 +897,7 @@ func SetQuickCue(ctx context.Context, q sqlExecQuerier, trackID int64, index int
 		out = append(out, lbl...)
 		if posMS != nil {
 			var b [8]byte
-			binary.BigEndian.PutUint64(b[:], math.Float64bits(*posMS*quickCueRateFromBlob(trackData)/1000))
+			binary.BigEndian.PutUint64(b[:], math.Float64bits(*posMS*rate/1000))
 			pos = b[:]
 		}
 		out = append(out, pos...)
