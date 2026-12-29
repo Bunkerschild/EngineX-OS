@@ -62,8 +62,19 @@ def hand_over(n, side):
     return masters()
 
 
+def patient(side, code, tries=4):
+    """An answer that a busy host is late with is asked for again: nothing here does harm twice."""
+    for left in range(tries - 1, -1, -1):
+        try:
+            return U[side].js(code)
+        except TimeoutError:
+            if not left:
+                raise
+            print("         %s was late with an answer" % side, flush=True)
+
+
 def tempo(n, side):
-    return round(float(U[side].js("return String(W.P('/Engine/Deck%d/CurrentBPM').unnormalized)" % D.at(n))), 2)
+    return round(float(patient(side, "return String(W.P('/Engine/Deck%d/CurrentBPM').unnormalized)" % D.at(n))), 2)
 
 
 def logs():
@@ -89,8 +100,8 @@ def written_off(since):
 def playing():
     """Both decks run on: a song near its end goes back to its start."""
     for n, s in ((1, "A"), (2, "B")):
-        U[s].js("var p='/Engine/Deck%d/';if((W.P(p+'Track/PlayPosition').value||0)>0.6)W.P(p+'Track/SetSongPosition').value=0.05;"
-                "if(!W.P(p+'PlayState').state)W.P(p+'Play').state=true;return 'x'" % D.at(n))
+        patient(s, "var p='/Engine/Deck%d/';if((W.P(p+'Track/PlayPosition').value||0)>0.6)W.P(p+'Track/SetSongPosition').value=0.05;"
+                   "if(!W.P(p+'PlayState').state)W.P(p+'Play').state=true;return 'x'" % D.at(n))
 
 
 def look():
