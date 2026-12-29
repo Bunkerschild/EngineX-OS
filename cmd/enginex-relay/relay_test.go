@@ -1131,3 +1131,73 @@ func TestUnknownSessionPollsDoNotConsumeNewSessionQuota(t *testing.T) {
 		t.Fatalf("stale polls exhausted new-session quota for phone QR open: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestDeckConsoleURLKeepsOnlyHTTPAndHTTPSWithHost(t *testing.T) {
+	ds := newDeckStore("")
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"http", "http://192.168.1.50:8080", "http://192.168.1.50:8080"},
+		{"https", "https://deck.local/console", "https://deck.local/console"},
+		{"javascript", "javascript:alert(1)", ""},
+		{"data", "data:text/html,hi", ""},
+		{"ftp", "ftp://192.168.1.50", ""},
+		{"no-host-http", "http://", ""},
+		{"no-host-https", "https:///path", ""},
+		{"relative", "/relative", ""},
+		{"port-only", "http://:8080", ""},
+		{"scheme-relative", "//deck.local", ""},
+		{"explicit-invalid-does-not-fallback-to-lanip", "javascript:alert(1)", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := deckInfo{ID: tc.name, Model: "SC5000", ConsoleURL: tc.raw}
+			if tc.name == "explicit-invalid-does-not-fallback-to-lanip" {
+				in.LANIP = "192.168.1.52"
+			}
+			got := ds.upsert(in)
+			if got.ConsoleURL != tc.want || got.view(time.Now()).ConsoleURL != tc.want {
+				t.Fatalf("raw=%q got=%q view=%q want=%q", tc.raw, got.ConsoleURL, got.view(time.Now()).ConsoleURL, tc.want)
+			}
+		})
+	}
+	got := ds.upsert(deckInfo{ID: "derived", LANIP: "192.168.1.51"})
+	if got.ConsoleURL != "http://192.168.1.51:8080" {
+		t.Fatalf("derived console URL=%q", got.ConsoleURL)
+	}
+
+	s := newTestServer(t)
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"valid-http", "https://deck.local:8443", "https://deck.local:8443"},
+		{"invalid-scheme", "javascript:void(0)", ""},
+	} {
+		body, _ := json.Marshal(map[string]string{"id": tc.name, "consoleUrl": tc.raw})
+		r := httptest.NewRequest("POST", "/api/relay/deck", strings.NewReader(string(body)))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.handleDeckPost(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("POST deck handler %s: %d %s", tc.name, w.Code, w.Body.String())
+		}
+		var got struct {
+			Deck deckView `json:"deck"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Deck.ConsoleURL != tc.want {
+			t.Fatalf("POST deck handler %s got %q want %q", tc.name, got.Deck.ConsoleURL, tc.want)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "decks.json")
+	b, _ := json.Marshal([]deckInfo{{ID: "persisted", ConsoleURL: "javascript:alert(1)"}})
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded := newDeckStore(path).listView(time.Now())
+	if len(loaded) != 1 || loaded[0].ConsoleURL != "" {
+		t.Fatalf("persisted invalid console URL was exposed: %+v", loaded)
+	}
+}
