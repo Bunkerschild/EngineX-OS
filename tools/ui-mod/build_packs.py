@@ -27729,7 +27729,21 @@ def live_template(en, baked, rows):
     return f'(Math.scI18n ? Math.scI18n.pick({{{alts}}}) : `{baked}`)'
 
 
-def translate(text, table, skip, live=False, keyed=frozenset(), rows=None, prefer=None):
+# Only the two compact search controls clip "Abbrechen". Other Cancel actions keep their full text.
+SEARCH_CANCEL_PAGES = {
+    "Skins/Embedded/Views/StatusBar/Buttons/CancelSearchButton.qml",
+    "Skins/UIKit/Compounds/Library/SearchScreen.qml",
+}
+
+
+def search_cancel(lang, rows):
+    choices = {code: "Abbr." if code == "de" else spelling_of(rows, "Cancel", code) for code in LANGUAGES}
+    values = json.dumps(choices, ensure_ascii=False)
+    fallback = json.dumps(choices[lang], ensure_ascii=False)
+    return f"(Math.scI18n ? Math.scI18n.pick({values}) : {fallback})"
+
+
+def translate(text, table, skip, live=False, keyed=frozenset(), rows=None, prefer=None, search_lang=None):
     """keyed: rows whose baked spelling is ambiguous (keyed_rows); rows: i18n.tsv, for live template literals; prefer: collects
     {baked spelling: English row} of the ambiguous values that must stay baked (a ListElement) for the pack's scPrefer."""
     # ListElement values must be constants, so lines inside such a block keep static text.
@@ -27745,6 +27759,8 @@ def translate(text, table, skip, live=False, keyed=frozenset(), rows=None, prefe
         s, q = (m.group(1), '"') if m.group(1) is not None else (m.group(2), "`")
         if s not in table or s in skip:
             return m.group(0)
+        if search_lang and live and not static and s == "Cancel" and re.match(r"^\s*labelText\s*:", line):
+            return search_cancel(search_lang, rows)
         if live and not static and "${" not in s:
             return live_literal(table[s], s if s in keyed else None)
         if live and not static and q == "`" and rows is not None and s in rows:
@@ -28023,7 +28039,8 @@ def main():
         # a literal baked in the pack's language would stay in it until Engine restarts.
         for f, rel in translated_qml(a.qrc):
             source = files.get(rel) or f.read_text(encoding="utf-8", errors="strict")
-            changed = translate(source, table, skip, live=True, keyed=keyed[lang], rows=rows, prefer=prefer)
+            changed = translate(source, table, skip, live=True, keyed=keyed[lang], rows=rows, prefer=prefer,
+                                search_lang=lang if rel in SEARCH_CANCEL_PAGES else None)
             if changed != source:
                 files[rel] = changed
         for rel, text in files.items():
