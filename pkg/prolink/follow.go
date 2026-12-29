@@ -109,7 +109,7 @@ func (r *exportRun) leadHeard(d Device) {
 	switch {
 	case d.PacketType == 0x0b && l != nil:
 		l.pitched(d.LastSeen, d.Pitch)
-	case d.PacketType == 0x28 && d.BeatInBar != 0:
+	case d.PacketType == 0x28 && d.BeatInBar != 0 && d.BPM*(1+d.Pitch/100) > 0: // it does not know every song's tempo: without one there is nothing to follow
 		if l == nil {
 			l = &leadLine{peer: peer}
 			if r.leads == nil {

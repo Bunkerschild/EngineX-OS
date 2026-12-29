@@ -1,6 +1,7 @@
 package prolink
 
 import (
+	"encoding/binary"
 	"math"
 	"math/rand"
 	"net"
@@ -303,5 +304,40 @@ func TestBesideAComputerThatIsMaster(t *testing.T) {
 	r.heardLocked(addr, status)
 	if s, ok := (&Exporter{run: r}).Beside(now); !ok || s.Player != 17 || math.Abs(s.BPM-128) > 1e-9 {
 		t.Fatalf("beside rekordbox as MASTER: %v %+v", ok, s)
+	}
+}
+
+// A CDJ that is MASTER says its beats also for a song whose tempo it does not know. That is no tempo of 0 for our deck, which came to a stop:
+// it keeps its own until the CDJ says one, and then goes on with that when a later beat has none.
+func TestBesideAMasterWithoutATempo(t *testing.T) {
+	for name, c := range map[string]struct {
+		bpm   uint16
+		pitch uint32
+	}{"none": {0, 0x100000}, "not known": {0xffff, 0x100000}, "fader at -100 %": {12800, 0}} {
+		r := &exportRun{player: 3, players: []byte{3}, yielded: true}
+		e, now, ip := &Exporter{run: r}, time.Now(), net.IPv4(169, 254, 1, 1)
+		r.deck = ExportDeck{Playing: true, Master: true, BPM: 124, Beat: 1.5, At: now}
+		r.heardLocked(ip, peerStatus(1, "CDJ-3000", 0xe4, 0, 0xff, 1))
+		beat := func(bpm uint16, pitch uint32) {
+			b := (&exportRun{name: "CDJ-3000", player: 1, players: []byte{1}}).beatPacketOf(1, ExportDeck{BPM: 128}, 0, [6]float64{}, 0)
+			binary.BigEndian.PutUint16(b[0x5a:], bpm)
+			binary.BigEndian.PutUint32(b[0x54:], pitch)
+			d, err := ParsePacket(b, 50001, ip)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.LastSeen = now
+			r.leadHeard(d)
+		}
+		beat(c.bpm, c.pitch)
+		if s, ok := e.Beside(now); ok {
+			pitch, _ := new(Follower).Step(now, s, true, false)
+			t.Errorf("tempo %s: our deck is sent to %.0f %%", name, pitch)
+		}
+		beat(12800, 0x100000)
+		beat(c.bpm, c.pitch) // and a later one of that kind changes nothing
+		if s, ok := e.Beside(now); !ok || s.BPM != 128 {
+			t.Errorf("128, then tempo %s: %v %.2f", name, ok, s.BPM)
+		}
 	}
 }
