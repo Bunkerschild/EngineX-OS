@@ -128,6 +128,9 @@ func cueFillEngine(t *testing.T, mount string, id int64, cues, loops []byte) {
 	}
 }
 
+// cueFillEdits dates the deck's edits apart: write-back tells one from the last by Track.lastEditTime, in seconds.
+var cueFillEdits int64 = 1800000000
+
 // cueFillPad is the DJ on pad (0 is A): a hot cue at ms, or, with ms < 0, the pad cleared.
 func cueFillPad(t *testing.T, mount string, id int64, pad int, ms float64) {
 	t.Helper()
@@ -154,7 +157,8 @@ func cueFillPad(t *testing.T, mount string, id int64, pad int, ms float64) {
 	db := openStickDB(t, mount)
 	defer db.Close()
 	if _, err = db.Exec(`UPDATE PerformanceData SET quickCues=? WHERE trackId=?`, cues, id); err == nil {
-		_, err = db.Exec(`UPDATE Track SET lastEditTime=lastEditTime+10 WHERE id=?`, id)
+		cueFillEdits += 10
+		_, err = db.Exec(`UPDATE Track SET lastEditTime=? WHERE id=?`, cueFillEdits, id)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +177,8 @@ func cueText(c rekordbox.Cue) string {
 	return fmt.Sprintf("%s%d;", name, c.TimeMS)
 }
 
-// cueFillFiles checks both cue files of the bare track, which never get a grid.
+// cueFillFiles checks both cue files of the bare track, which never get a grid. want is the .EXT; the .DAT has
+// pads A to C alone.
 func cueFillFiles(t *testing.T, mount, when, want string) {
 	t.Helper()
 	for _, ext := range []string{"DAT", "EXT"} {
@@ -182,7 +187,10 @@ func cueFillFiles(t *testing.T, mount, when, want string) {
 			list = append(list, cueText(c))
 		}
 		slices.Sort(list)
-		got := strings.Join(list, "")
+		got, want := strings.Join(list, ""), want
+		if ext == "DAT" {
+			want = strings.ReplaceAll(want, "D900;", "")
+		}
 		if got != want {
 			t.Errorf("%s: .%s has %q, want %q", when, ext, got, want)
 		}
@@ -298,4 +306,31 @@ func TestNoCuesAreGivenFromFilesThatCannotBeRead(t *testing.T) {
 	if row := readPerfRow(t, mount, id); row.cues != nil {
 		t.Fatal("the row changed")
 	}
+}
+
+// The same through the next insert: nothing of the old cues goes into the new export's files.
+func TestTheInsertOfANewExportWritesNoneOfTheOldCuesBack(t *testing.T) {
+	mount, id := cueFillStick(t)
+	cueFillLoad(t, mount, id)
+	cueFillPasses(t, mount)
+	cueFillExport(t, mount, []rekordbox.Cue{{HotCue: 1, TimeMS: 700, Name: "A"}})
+	later := time.Now().Add(2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(mount, "PIONEER/rekordbox/export.pdb"), later, later); err != nil {
+		t.Fatal(err)
+	}
+	files := pioneerFiles(t, mount)
+	mountNow(t, mount, MountOptions{OnDemand: true})
+	cueFillPasses(t, mount)
+	if changed := changedPioneerFiles(t, mount, files); len(changed) != 0 {
+		t.Fatalf("a new export inserted and nothing touched, but changed: %v", changed)
+	}
+	// The row is its stub again (the insert found it as the last load left it), and the next load gives the new cues.
+	if row := readPerfRow(t, mount, id); row.cues != nil || row.loops != nil || row.beats != nil {
+		t.Fatalf("the row after the insert of the new export: %d bytes of cues, %d of grid", len(row.cues), len(row.beats))
+	}
+	cueFillLoad(t, mount, id)
+	cueFillPasses(t, mount)
+	cueFillPad(t, mount, id, 2, 2000)
+	cueFillPasses(t, mount)
+	cueFillFiles(t, mount, "a pad C after loading the new export", "A700;C2000;")
 }
