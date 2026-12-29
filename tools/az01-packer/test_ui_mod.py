@@ -5543,6 +5543,17 @@ says([[1, 1000, 'Remote final', '#ffff00']]);
 assert.equal(own[1].n, 'Remote final'); assert.equal(own[1].c, '#0000ff');
 """)
 
+    def test_a_cue_the_other_player_sets_comes_with_its_name_and_colour(self):
+        # Engine gives a new cue a name and a colour of its own at once: they are no change that somebody has made here.
+        self.js(self.OWN_DECK.replace("own[i] = {p: v, n: '', c: '#ffffff'}", "own[i] = {p: v, n: 'Cue ' + i, c: '#ffcc00'}") + r"""
+cue(1, 1000); says([[1, 1000]]);
+says([[1, 1000], [4, 4000, 'Drop', '#FF0000']]);
+assert.equal(at_(), '1:1000 4:4000'); assert.equal(own[4].n, 'Drop'); assert.equal(own[4].c, '#FF0000');
+own[4].c = '#ff0000'; // Engine says a colour in small letters
+says([[1, 1000], [4, 4000, 'Drop 2', '#00FFAA']]);
+assert.equal(own[4].n, 'Drop 2'); assert.equal(own[4].c, '#00FFAA');
+""")
+
     def test_a_copy_still_takes_the_other_players_cues_as_they_are(self):
         self.js(self.OWN_DECK + r"""
 cue(1, 1000); cue(3, 3000);

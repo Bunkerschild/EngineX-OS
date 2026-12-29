@@ -6733,9 +6733,10 @@ SERVICES_MAIN = """
 				if (other(mine, o ? o.p : -1)) continue // set, moved or taken off here meanwhile
 				t(q + "SetPosition").value = w.p
 			}
-			const name = t(q + "Name"), color = t(q + "Color"), oldName = o ? o.n : "", oldColor = o ? o.c : ""
-			if (w.n !== oldName && name.string === oldName && name.string !== w.n) name.string = w.n
-			if (/^#[0-9a-f]{6,8}$/i.test(w.c) && w.c !== oldColor && String(color.color) === oldColor && String(color.color) !== w.c) color.color = w.c
+			// Its name and its colour each by itself: what was changed here since the last list stays, also when the other player has changed the other one.
+			const name = t(q + "Name"), color = t(q + "Color"), same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase()
+			if (name.string !== w.n && (!o || w.n !== o.n && name.string === o.n)) name.string = w.n
+			if (/^#[0-9a-f]{6,8}$/i.test(w.c) && !same(color.color, w.c) && (!o || !same(w.c, o.c) && same(color.color, o.c))) color.color = w.c
 		}
 		if (pos < 0 || seen.pos < 0 || !other(pos, seen.pos)) return
 		const cue = t("CuePosition")
@@ -11704,7 +11705,7 @@ SERVICES_MAIN = """
 		}
 		for (let slot = 0; slot < 32; slot++) {
 			const uid = String(slot * 281474976710656 + tid), pin = scReParse(uid)
-			if (pin && pin.tid === tid && pin.uuid === uuid && (!wantedRoot || pin.root === wantedRoot)) return {uid: uid, pin: pin}
+			if (pin && pin.tid === tid && pin.uuid === uuid && (!wantedRoot || String(pin.root || "").normalize("NFC") === wantedRoot)) return {uid: uid, pin: pin}
 		}
 		return file ? scHighRowId(uuid, tid, file) : null
 	}
