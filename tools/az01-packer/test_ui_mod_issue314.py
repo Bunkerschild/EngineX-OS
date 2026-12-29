@@ -175,6 +175,40 @@ scOpenMetadata('Comment', 'old'); assert.equal(opened, 0, 'pending edit was open
 now += 10001; scOpenMetadata('Comment', 'old'); assert.equal(opened, 1, 'expired edit stayed blocked');
 """, text=True)
 
+    def test_unanswered_metadata_request_expires_and_late_reply_is_ignored(self):
+        rel = "Skins/Embedded/Items/TrackInfo.qml"
+        code = next(new for _, new in bp.edits(False)[rel] if "function scOpenMetadata(" in new)
+        fns = code[code.index("    function scTranslatorString"):code.index("    readonly property Component scMetadataDialog")]
+        subprocess.run(["node", "-"], check=True, input=fns + r"""
+const assert = require('node:assert/strict');
+String.prototype.arg = function(v) { return this.replace('%1', v); };
+let now = 100000, opened = 0, requests = [];
+const Date = {now: () => now};
+const live = {translator: {string: 'old'}};
+const root = {scT: x => x, scMetadataSaves: {}, openDialogComponent() { opened++; }};
+const trackData = {infoFromDeck: true, deckIndex: 1};
+const scMetadataEditable = true, scMetadataDialog = {};
+const scDeckTrackId = {translator: {value: 42}}, scDeckTrackUri = {translator: {string: 'file:///media/A/first.wav'}};
+const scDeckTrackNetworkPath = {translator: {string: ''}};
+let scEditField = '', scEditMetadataTrack = '', scMetadataStatus = '', scMetadataDialogOpen = false;
+let scMetadataDialogTitle = '', scMetadataDialogLabel = '', scMetadataDialogText = '';
+let scGenre = 'House', scComment = 'old', scLabel = 'L';
+const Planck = {getProperty: name => name.endsWith('/Comment') ? live : null};
+class XMLHttpRequest {
+    open() {} setRequestHeader() {} send() { requests.push(this); }
+    finish(status, reply) { this.status = status; this.responseText = JSON.stringify(reply || {}); this.readyState = 4; this.onreadystatechange(); }
+}
+scOpenMetadata('Comment', 'old'); scCommitMetadata('Comment', 'hung');
+const req1 = requests[0]; assert.equal(opened, 1);
+now += 5000; scOpenMetadata('Comment', 'old'); scCommitMetadata('Comment', 'blocked');
+assert.equal(opened, 1); assert.equal(requests.length, 1, 'edit was allowed before ten seconds');
+now += 5001; scOpenMetadata('Comment', 'old'); scCommitMetadata('Comment', 'fresh');
+const req2 = requests[1]; assert.ok(req2 && req2 !== req1, 'expired request did not allow a new edit');
+req1.finish(409); assert.equal(scComment, 'fresh'); assert.equal(live.translator.string, 'fresh'); assert.equal(root.scMetadataSaves[1].req, req2);
+req2.finish(200, {genre: 'House', comment: 'fresh', label: 'L'});
+assert.equal(scComment, 'fresh'); assert.equal(root.scMetadataSaves[1], undefined);
+""", text=True)
+
     def test_track_details_patch_uses_stock_text_dialog_and_deck_writeback(self):
         rel = "Skins/Embedded/Items/TrackInfo.qml"
         bases = [(name, LAB / sub / "qrc") for name, sub in (
