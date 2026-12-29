@@ -27188,7 +27188,7 @@ def edits(dev: bool):
     // A streamed track's Stems are those of its copy, which only stream-sync knows: scStemsStream is the shown row's uri once it has said that
     // this song has Stems (root.scStreamedCopy), and is asked while the screen is open.
     property var scStemsTrack: null
-    onCurrentModelIndexChanged: { scStemsTrack = scStemsTrackAt(currentModelIndex); scStemsPin = null; scStemsPinSoon.restart() }
+    onCurrentModelIndexChanged: { scStemsTrack = scStemsTrackAt(currentModelIndex) }
     Connections {
         target: trackInfo.visible ? trackInfo.collectionModel : null
         function onDataChanged() { trackInfo.scStemsTrack = trackInfo.scStemsTrackAt(trackInfo.currentModelIndex) }
@@ -27212,7 +27212,11 @@ def edits(dev: bool):
     function scStemsPinAsk() {
         scStemsPin = null
         if (!visible || !showTrackInfoFromList || showTrackInfoFromDeck || !collectionModel || !currentModelIndex) return
-        const track = collectionModel.data(currentModelIndex, AbstractCollectionModel.TrackId)
+        if (Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive) return
+        if (currentCollectionController && currentCollectionController.isCurrentCollectionFileSystem) return
+        const role = AbstractCollectionModel
+        if (collectionModel.data(currentModelIndex, role.IsStreamingTrack) || collectionModel.data(currentModelIndex, role.ProviderName)) return
+        const track = collectionModel.data(currentModelIndex, role.TrackId)
         if (!(track > 9007199254740991)) return
         const exact = root.scExactId(currentCollectionController, currentModelIndex.row, track)
         const pin = exact ? root.scReParse(exact) : null
@@ -27225,15 +27229,13 @@ def edits(dev: bool):
     }
     Connections {
         target: trackInfo
-        function onCurrentModelIndexChanged() { trackInfo.scStemsStream = ""; scStemsStreamSoon.start() }
+        function onCurrentModelIndexChanged() { trackInfo.scStemsStream = ""; trackInfo.scStemsPin = null; if (trackInfo.visible) { scStemsStreamSoon.start(); scStemsPinSoon.restart() } else { scStemsPinSoon.stop() } }
+        function onCollectionModelChanged() { trackInfo.scStemsPin = null; if (trackInfo.visible) scStemsPinSoon.restart(); else scStemsPinSoon.stop() }
+        function onVisibleChanged() { trackInfo.scStemsStream = ""; trackInfo.scStemsPin = null; if (trackInfo.visible) { scStemsStreamSoon.start(); scStemsPinSoon.restart() } else { scStemsPinSoon.stop() } }
     }
     Connections {
         target: trackInfo.visible ? trackInfo.collectionModel : null
-        function onDataChanged() { scStemsStreamSoon.start() }
-    }
-    Connections {
-        target: trackInfo
-        function onVisibleChanged() { trackInfo.scStemsStream = ""; scStemsStreamSoon.start() }
+        function onDataChanged() { scStemsStreamSoon.start(); trackInfo.scStemsPin = null; scStemsPinSoon.restart() }
     }
     Connections {
         target: trackInfo.visible ? root : null
