@@ -107,7 +107,8 @@ LOG IN	登录	登入	INICIAR SESIÓN
 LOG OUT	退出登录	登出	CERRAR SESIÓN
 Label	厂牌	廠牌	Sello
 Metadata edit was not saved	元数据修改未保存	中繼資料修改未儲存	No se guardó la edición de metadatos
-Queued until the drive is inserted	已排队，插入磁盘后写入	已排隊，插入磁碟後寫入	En cola hasta insertar la unidad
+Saved to the drive at Eject	弹出磁盘时写入	退出磁碟時寫入	Se guarda en la unidad al expulsarla
+Saved at the next start	下次启动时写入	下次啟動時寫入	Se guarda en el próximo inicio
 Large	大	大	Grande
 Legal	法律信息	法律資訊	Legal
 Lighting	灯光	燈光	Iluminación

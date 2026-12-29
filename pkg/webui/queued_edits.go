@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -13,8 +14,8 @@ import (
 	"github.com/Cd1s/EngineX-OS/pkg/enginedb"
 )
 
-// The library edits that wait for a drive's next insertion (enginedb/pending.go), for the Library
-// page (#505): how many of which kind, why the last insertion left them, and a way to throw them away.
+// The library edits that wait until Engine has let go of a drive (enginedb/pending.go). They are written at the Eject, and what is left
+// at the drive's next insertion. For the Library page (#505): how many of which kind, why they were left, and a way to throw them away.
 
 // queueUnreadable is the page's reason for a queue file that is damaged. Nothing in it can be applied.
 const queueUnreadable = "unreadable"
@@ -130,4 +131,34 @@ func (s *Server) queueDiscard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fail(w, http.StatusNotFound, errors.New("drive not found"))
+}
+
+// saveQueuedTime is how long an Eject waits for the edits that go into the library. The mount hook waits a little longer (SAVE_EDITS_MS).
+const saveQueuedTime = 3 * time.Second
+
+// saveQueued answers POST /v1/enginex/library/save-queued?drive=<name>, which the mount hook asks for at an Eject, between Engine's
+// release of the library and the unmount (tools/edisksd-hook: save_waiting_edits). A genre typed on the unit used to wait for the next
+// insertion into a unit, and Engine DJ on a computer showed the old one until then (#606). 200: what was written and what is left;
+// 400: nothing could be written, for a library that Engine still has open too: the hook is asked again with its next try.
+func (s *Server) saveQueued(w http.ResponseWriter, r *http.Request) {
+	if !writeBackFromDeck(r) {
+		fail(w, http.StatusForbidden, errors.New("only the unit itself may ask for this"))
+		return
+	}
+	root, err := validateDrive(s.mediaRoot(), r.URL.Query().Get("drive"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), saveQueuedTime)
+	defer cancel()
+	res, err := enginedb.ApplyPendingEdits(ctx, root)
+	if left := res.Left.Total(); left > 0 && !errors.Is(err, enginedb.ErrLibraryInUse) {
+		_ = enginedb.NotePending(r.Context(), root, res.Why, res.Detail) // the page says why they still wait
+	}
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	respond(w, map[string]any{"saved": res.Applied, "left": res.Left.Total(), "why": res.Why})
 }

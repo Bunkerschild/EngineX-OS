@@ -4113,7 +4113,6 @@ static int unmount_view(struct libmnt_context *ctx,struct owned_view *v,int (*re
 #ifndef WRITEBACK_TIMEOUT_MS
 #define WRITEBACK_TIMEOUT_MS 12000
 #endif
-#define NOTE_EJECTED_MS 2000
 // The Eject's cue write-back runs only when the deck has an edit to write. After a pass that left
 // the stick in sync with Engine's library, stream-sync's watcher writes
 // /run/enginex/rb-cues-in-sync-<hash of the mount> (pkg/bridge cueInSyncLine): the m.db commit
@@ -4185,10 +4184,10 @@ static int wait_fd(int fd,short events,int64_t deadline) {
         if(r<0&&errno!=EINTR)return -1;
     }
 }
-static int writeback_via_gateway(const char *target,int64_t deadline) {
+static int ask_gateway(const char *request,const char *what,const char *target,int64_t deadline) {
     const char *name=volume(target);int port=WRITEBACK_GATEWAY_PORT;
     if(!name||port<=0||port>65535)return 0;
-    char req[3*NAME_MAX+256];size_t len=(size_t)snprintf(req,sizeof req,"POST /v1/enginex/rekordbox/writeback?final=1&drive=");
+    char req[3*NAME_MAX+256];size_t len=(size_t)snprintf(req,sizeof req,"POST /v1/enginex/%s?final=1&drive=",request);
     for(const unsigned char *c=(const unsigned char *)name;*c;c++) {
         if(len+4>=sizeof req)return 0;
         if((*c>='A'&&*c<='Z')||(*c>='a'&&*c<='z')||(*c>='0'&&*c<='9')||*c=='-'||*c=='.'||*c=='_'||*c=='~')req[len++]=(char)*c;
@@ -4215,7 +4214,7 @@ static int writeback_via_gateway(const char *target,int64_t deadline) {
     taken=1;
     char resp[2048];size_t got=0;
     while(got<sizeof resp-1) {
-        if(wait_fd(fd,POLLIN,deadline)){note("cue write-back did not finish on",target,ETIMEDOUT);goto out;}
+        if(wait_fd(fd,POLLIN,deadline)){fprintf(stderr,"edisksd-hook: %s did not finish on %s: %s\n",what,target,strerror(ETIMEDOUT));goto out;}
         ssize_t r=recv(fd,resp+got,sizeof resp-1-got,0);
         if(r>0){got+=(size_t)r;continue;}
         if(r<0&&(errno==EAGAIN||errno==EINTR))continue;
@@ -4226,9 +4225,9 @@ static int writeback_via_gateway(const char *target,int64_t deadline) {
     if(sscanf(resp,"HTTP/1.%*d %d",&code)!=1)code=0;
     char *body=strstr(resp,"\r\n\r\n");body=body?body+4:resp+got;
     body[strcspn(body,"\r\n")]=0;
-    if(code==200)fprintf(stderr,"edisksd-hook: cue write-back on %s: %s\n",target,body);
-    else if(code==400)fprintf(stderr,"edisksd-hook: cue write-back failed on %s: %s\n",target,body);
-    else taken=0; // not stream-sync's pass (an earlier build, or another server): rb-bridge runs it
+    if(code==200)fprintf(stderr,"edisksd-hook: %s on %s: %s\n",what,target,body);
+    else if(code==400)fprintf(stderr,"edisksd-hook: %s failed on %s: %s\n",what,target,body);
+    else taken=0; // not stream-sync's answer (an earlier build, or another server)
 out:
     close(fd);return taken;
 }
@@ -4242,19 +4241,56 @@ static void writeback_cues_on_eject(const char *target) {
     if(path_join(state,sizeof state,target,"Engine Library/Database2/.rb-bridge-snapshot")||safe_path(state,0))return;
     if(!has_export(target)||cues_in_sync(target))return;
     int64_t deadline=now_ms()+WRITEBACK_TIMEOUT_MS;
-    if(writeback_via_gateway(target,deadline))return;
+    if(ask_gateway("rekordbox/writeback","cue write-back",target,deadline))return; // otherwise rb-bridge runs it
     const char *rb=RB_BRIDGE_PATH();
     char *const a[]={(char *)rb,"--mount-path",(char *)target,"--writeback-cues","--on-eject",NULL};
     if(run(a,deadline))note("cue write-back failed on",target,errno);
 }
+// Edits that wait for Engine to let go of the library (a genre typed on the unit, a cue's name from the Web Console:
+// pkg/enginedb/pending.go) go into it before the drive leaves: what reads it next may be Engine DJ on a computer. Only a drive that has
+// some takes this time, and the write-back to rekordbox behind it takes them along. Those edits are all made through stream-sync, so
+// it is there to be asked; what it cannot write goes in at the next insertion, as on a drive that is pulled.
+#ifndef SAVE_EDITS_MS
+#define SAVE_EDITS_MS 4000 // a little more than pkg/webui's saveQueuedTime
+#endif
+static void save_waiting_edits(const char *target) {
+    char queue[PATH_MAX];struct stat st;struct statvfs v;
+    if(path_join(queue,sizeof queue,target,"Engine Library/Database2/enginex-pending.json")||safe_path(queue,0))return;
+    if(lstat(queue,&st)||!S_ISREG(st.st_mode)||statvfs(target,&v)||(v.f_flag&ST_RDONLY))return;
+    if(!ask_gateway("library/save-queued","waiting edits",target,now_ms()+SAVE_EDITS_MS))note("waiting edits stay for the next insertion of",target,0);
+}
 // A drive that was compared at its insertion is noted as it is now, after the last write of Engine and ours: the next insertion then
-// does not compare its indexes again (pkg/dbhealer/indexes.go). A drive that is pulled gets no note. note: 0 takes it back.
+// does not compare its indexes again (pkg/dbhealer/indexes.go: NoteEjected writes the same words). A drive that is pulled gets no note.
+// Written here and not by a program: starting one takes a unit about as long as Engine may need to open the library again (cues_in_sync).
+// The unmount that follows brings it to the drive.
+#define NOTE_SIZE 512
+#define NOTE_IN_USE "EngineX in use 1\n"
+#define NOTE_EJECTED "EngineX verified 1\nm.db %u %lld %lld\n"
 static void note_ejected_library(const char *target) {
-    char record[PATH_MAX];struct stat st;
+    char record[PATH_MAX],dir[PATH_MAX],db[PATH_MAX],said[NOTE_SIZE];unsigned char hdr[100];struct stat st;
     if(path_join(record,sizeof record,target,".enginex-backup/verified")||safe_path(record,0))return;
-    if(lstat(record,&st)||!S_ISREG(st.st_mode))return;
-    char *const a[]={(char *)GUARDIAN_PATH,"--note-ejected",(char *)target,NULL};
-    if(run(a,now_ms()+NOTE_EJECTED_MS))note("could not note the ejected library on",target,errno);
+    int fd=open(record,O_RDWR|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(fd<0)return;
+    if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_size!=NOTE_SIZE||pread(fd,said,sizeof said,0)!=(ssize_t)sizeof said||
+       memcmp(said,NOTE_IN_USE,sizeof NOTE_IN_USE-1))goto out; // no insertion compared it
+    if(path_join(dir,sizeof dir,target,"Engine Library/Database2")||path_join(db,sizeof db,dir,"m.db")||safe_path(db,0)||
+       !sidecar_idle(dir,"m.db-journal"))goto out;
+    int lib=open(db,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+    if(lib<0)goto out;
+    int whole=!fstat(lib,&st)&&S_ISREG(st.st_mode)&&pread(lib,hdr,sizeof hdr,0)==(ssize_t)sizeof hdr&&!memcmp(hdr,"SQLite format 3",16);
+    close(lib);
+    if(!whole)goto out;
+    memset(said,0,sizeof said);
+    snprintf(said,sizeof said,NOTE_EJECTED,(unsigned)hfs_be32(hdr+24),(long long)st.st_size,(long long)st.st_mtime);
+    if(pwrite(fd,said,sizeof said,0)!=(ssize_t)sizeof said)note("could not note the ejected library on",target,errno);
+out:
+    close(fd);
+}
+// What is written to a drive between Engine's release and the unmount, in this order.
+static void last_writes(const char *target) {
+    save_waiting_edits(target);
+    writeback_cues_on_eject(target);
+    note_ejected_library(target);
 }
 // The Eject was refused: the drive stays and Engine goes on writing into it, so what was noted for the Eject does not hold.
 static void library_in_use_again(const char *target) {
@@ -4263,7 +4299,7 @@ static void library_in_use_again(const char *target) {
     if(lstat(record,&st)||!S_ISREG(st.st_mode))return;
     int fd=open(record,O_WRONLY|O_NOFOLLOW|O_CLOEXEC);
     if(fd<0)return;
-    char mark[512]="EngineX in use 1\n"; // pkg/dbhealer/indexes.go
+    char mark[NOTE_SIZE]=NOTE_IN_USE;
     if(write(fd,mark,sizeof mark)==(ssize_t)sizeof mark)(void)fsync(fd);
     close(fd);
 }
@@ -4394,8 +4430,7 @@ static int unmount_dispatch_inner(struct libmnt_context *ctx,int (*real)(struct 
         int gone=hfs_gen2_source_pulled(&gen2_rec)||!hfs_gen2_pid_alive((pid_t)gen2_rec.pid,gen2_rec.pid_starttime);
         if(gone)*pulled=1;
         if(eager&&!target_err&&!gone) {
-            writeback_cues_on_eject(target);
-            note_ejected_library(target);
+            last_writes(target);
         }
         in_hook=1;
         int rc=hfs_gen2_unmount(ctx,&gen2_rec,real);
@@ -4406,7 +4441,7 @@ static int unmount_dispatch_inner(struct libmnt_context *ctx,int (*real)(struct 
     if(!v) {
         if(HFS_RW_MOUNTED(target)) {
             if(HFS_DEV_PRESENT(target,mnt_context_get_source(ctx))) {
-                if(eager){writeback_cues_on_eject(target);note_ejected_library(target);}
+                if(eager)last_writes(target);
                 int fd=open(target,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
                 if(fd>=0){syncfs(fd);close(fd);}
                 int (*set_lazy)(struct libmnt_context *,int)=REAL_MNT_CONTEXT_ENABLE_LAZY();
@@ -4420,8 +4455,7 @@ static int unmount_dispatch_inner(struct libmnt_context *ctx,int (*real)(struct 
                 note("device gone, keeping lazy unmount for rw HFS+ volume",target,0);
             }
         } else if(eager) {
-            writeback_cues_on_eject(target);
-            note_ejected_library(target);
+            last_writes(target);
             int err=flush_fat_eject(target);
             if(err) {
                 note("cannot flush FAT volume before eject",target,err);

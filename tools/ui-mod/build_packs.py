@@ -27194,6 +27194,11 @@ def edits(dev: bool):
         return match ? match[1] : ""
     }
 
+    // An edit goes into a library when Engine has let go of it: at the Eject, for the unit's own storage at the next start.
+    function scWaitingText() {
+        return root.scT(scMetadataDrive() === "az01-internal" ? "Saved at the next start" : "Saved to the drive at Eject")
+    }
+
     // Which song the deck holds; "" when the song has no identity of its own.
     function scMetadataTrack() {
         const id = scTranslatorNumber(scDeckTrackId)
@@ -27221,20 +27226,19 @@ def edits(dev: bool):
         const req = new XMLHttpRequest()
         req.onreadystatechange = function() {
             if (req.readyState !== 4 || !sameTrack()) return
-            if (req.status !== 200) {
-                if (!stockWrite) {
-                    scGenre = previous.genre
-                    scComment = previous.comment
-                    scLabel = previous.label
-                }
-                scMetadataStatus = stockWrite ? root.scT("Queued until the drive is inserted") : root.scT("Metadata edit was not saved")
+            if (req.status !== 200) { // kept nowhere: the deck has its old words again, too
+                if (stockWrite) scWriteStockMetadata(field, previous[field.toLowerCase()])
+                scGenre = previous.genre
+                scComment = previous.comment
+                scLabel = previous.label
+                scMetadataStatus = root.scT("Metadata edit was not saved")
                 return
             }
             const reply = JSON.parse(req.responseText)
             scGenre = String(reply.genre || "")
             scComment = String(reply.comment || "")
             scLabel = String(reply.label || "")
-            scMetadataStatus = reply.pending ? root.scT("Queued until the drive is inserted") : ""
+            scMetadataStatus = reply.pending ? scWaitingText() : ""
         }
         req.open("POST", "http://127.0.0.1:8080/v1/enginex/track-metadata")
         req.setRequestHeader("Content-Type", "application/json")
@@ -27384,7 +27388,7 @@ def edits(dev: bool):
             const updated = scHotCueNames ? scHotCueNames.slice() : previous.slice()
             updated[index] = savedLabel
             scHotCueNames = updated
-            scHotCueStatus = (!stockWrite && pending) ? root.scT("Queued until the drive is inserted") : ""
+            scHotCueStatus = (!stockWrite && pending) ? scWaitingText() : ""
         }
         req.open("POST", "http://127.0.0.1:8080/v1/enginex/hotcues")
         req.setRequestHeader("Content-Type", "application/json")

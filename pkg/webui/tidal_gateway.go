@@ -759,6 +759,7 @@ func newTidalGateway(s *Server) *tidalGateway {
 	g.mux.HandleFunc("DELETE /v1/enginex/mounts/{id}", s.handleMounts)
 	g.mux.HandleFunc("POST /v1/enginex/sampler/loop-to-pad", s.handleSamplerLoopToPad)
 	g.mux.HandleFunc("POST /v1/enginex/rekordbox/writeback", s.handleRekordboxWriteback)
+	g.mux.HandleFunc("POST /v1/enginex/library/save-queued", s.saveQueued)
 	g.mux.HandleFunc("GET /v1/enginex/traktor", s.handleTraktorSettings)
 	g.mux.HandleFunc("POST /v1/enginex/traktor", s.handleTraktorSettings)
 	g.mux.HandleFunc("POST /v1/enginex/traktor/import", s.handleTraktorImport)

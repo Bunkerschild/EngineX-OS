@@ -293,3 +293,43 @@ func TestUnreadableValuesComeBackFromTheVerifiedCopy(t *testing.T) {
 		t.Errorf("a readable value was replaced by the copy's")
 	}
 }
+
+// The mount hook writes the note itself, in C (tools/edisksd-hook: note_ejected_library; its test has the same words for the same
+// library): starting a program between Engine's release and the unmount takes a unit about as long as Engine may need to open the
+// library again.
+func TestTheMountHookWritesTheSameNote(t *testing.T) {
+	mount := t.TempDir()
+	path := filepath.Join(mount, "Engine Library", "Database2", "m.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	library := make([]byte, 4096)
+	copy(library, "SQLite format 3\x00")
+	library[26], library[27] = 1, 41
+	if err := os.WriteFile(path, library, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, time.Time{}, time.Unix(1764468000, 999000000)); err != nil {
+		t.Fatal(err)
+	}
+	writeNote(mount, inUseHead)
+	eject(mount)
+	if got, want := readVerified(mount), "EngineX verified 1\nm.db 297 4096 1764468000\n"; got != want {
+		t.Fatalf("the note is %q, the hook's %q", got, want)
+	}
+	source, err := os.ReadFile(filepath.Join("..", "..", "tools", "edisksd-hook", "edisksd_hook.c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		`#define NOTE_SIZE 512`, `#define NOTE_IN_USE "EngineX in use 1\n"`, `#define NOTE_EJECTED "EngineX verified 1\nm.db %u %lld %lld\n"`,
+		`".enginex-backup/verified"`,
+	} {
+		if !bytes.Contains(source, []byte(line)) {
+			t.Errorf("the hook has no %s", line)
+		}
+	}
+	if noteSize != 512 || inUseHead != "EngineX in use 1\n" || verifiedFile != ".enginex-backup/verified" {
+		t.Errorf("the words here are others: %d %q %q", noteSize, inUseHead, verifiedFile)
+	}
+}

@@ -96,6 +96,42 @@ assert.equal(live.translator.string, 'second');
 assert.equal(scMetadataStatus, 'Metadata edit was not saved');
 """, text=True)
 
+    def test_the_page_says_what_really_happens_to_an_edit(self):
+        # #606: "Queued until the drive is inserted" with the drive in, and the same words for an edit that was refused and kept nowhere.
+        rel = "Skins/Embedded/Items/TrackInfo.qml"
+        code = next(new for _, new in bp.edits(False)[rel] if "function scOpenMetadata(" in new)
+        fns = code[code.index("    function scTranslatorString"):code.index("    readonly property Component scMetadataDialog")]
+        subprocess.run(["node", "-"], check=True, input=fns + r"""
+const assert = require('node:assert/strict');
+String.prototype.arg = function(v) { return this.replace(/%\d/, v); };
+const root = {scT: x => x, openDialogComponent() {}}, scMetadataDialog = {};
+const trackData = {infoFromDeck: true, deckIndex: 1}, scMetadataEditable = true;
+const scDeckTrackId = {translator: {value: 42}}, scDeckTrackUri = {translator: {string: 'file:///media/A/first.wav'}};
+const scDeckTrackNetworkPath = {translator: {string: ''}}, live = {translator: {string: 'old'}};
+const Planck = {getProperty: () => live};
+let scEditField = '', scEditMetadataTrack = '', scMetadataStatus = '', scMetadataDialogOpen = false;
+let scMetadataDialogTitle = '', scMetadataDialogLabel = '', scMetadataDialogText = '';
+let scGenre = 'House', scComment = 'old', scLabel = 'L', request = null;
+class XMLHttpRequest {
+    open() {} setRequestHeader() {} send() { request = this; }
+    finish(status, reply) { this.status = status; this.responseText = JSON.stringify(reply || {}); this.readyState = 4; this.onreadystatechange(); }
+}
+const edit = text => { scOpenMetadata('Comment', scComment); scCommitMetadata(scEditField, text); };
+edit('one'); request.finish(200, {genre: 'House', comment: 'one', label: 'L', pending: true});
+assert.deepEqual([scComment, scMetadataStatus], ['one', 'Saved to the drive at Eject']);
+edit('two'); request.finish(200, {genre: 'House', comment: 'two', label: 'L'});
+assert.deepEqual([scComment, scMetadataStatus], ['two', '']);
+for (const status of [400, 403, 409, 500, 0]) {
+    edit('lost');
+    assert.equal(live.translator.string, 'lost');
+    request.finish(status, {error: 'x'});
+    assert.deepEqual([scGenre, scComment, scLabel, live.translator.string, scMetadataStatus], ['House', 'two', 'L', 'two', 'Metadata edit was not saved'], String(status));
+}
+scDeckTrackUri.translator.string = 'file:///media/az01-internal/Music/own.wav';
+edit('three'); request.finish(200, {genre: 'House', comment: 'three', label: 'L', pending: true});
+assert.equal(scMetadataStatus, 'Saved at the next start');
+""", text=True)
+
     def test_track_details_patch_uses_stock_text_dialog_and_deck_writeback(self):
         rel = "Skins/Embedded/Items/TrackInfo.qml"
         bases = [(name, LAB / sub / "qrc") for name, sub in (

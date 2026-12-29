@@ -95,7 +95,8 @@ func writeNote(mount, content string) {
 }
 
 // NoteEjected writes the record at a proper Eject, after the last write to the drive. Only for a drive that was marked in use: a
-// library that nothing has compared gets none.
+// library that nothing has compared gets none. On a unit the mount hook does this itself, without starting a program (tools/edisksd-hook:
+// note_ejected_library); this is for whatever ejects a drive without the hook, the gates and the tests.
 func NoteEjected(mount string) {
 	if !strings.HasPrefix(readVerified(mount), inUseHead) {
 		return
