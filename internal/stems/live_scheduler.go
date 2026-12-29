@@ -428,15 +428,23 @@ func (s *LiveScheduler) seek(deck int, frame int64, debounce bool) error {
 	if t == nil || frame < 0 || frame >= t.total {
 		return errors.New("invalid live seek")
 	}
-	// Invalidate at the first touch, not at the end of the debounce: the
-	// audio hook must not keep using the previous generation while sliding.
 	var due time.Time
 	now := time.Now()
-	if !debounce || !t.due.After(now) {
-		d.generation++
-	}
 	if debounce {
 		due = now.Add(s.opts.DebounceWindow)
+	}
+	// The piece of that place is in memory: a loop begins again, a beat jump, a cue close by, a hand on the platter. Pieces lie by the
+	// song's own frames, so all of them still count. Thrown away, the whole song played at every pass of a loop until its first piece was
+	// made again, with the parts the DJ had taken out (#606).
+	if i := t.index(frame); t.ring.contains(i) {
+		t.play, t.due = i, due
+		s.signal()
+		return nil
+	}
+	// Invalidate at the first touch, not at the end of the debounce: the
+	// audio hook must not keep using the previous generation while sliding.
+	if !debounce || !t.due.After(now) {
+		d.generation++
 	}
 	s.reset(d, frame, 2, due)
 	s.writeDeckIndex(deck)

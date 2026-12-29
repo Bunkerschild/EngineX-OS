@@ -248,6 +248,79 @@ func TestLiveSchedulerLookaheadBackgroundAndEviction(t *testing.T) {
 	}
 }
 
+// #606: a loop of four beats played the whole song for a moment at every pass, with the bass the DJ had taken out.
+func TestLiveSchedulerLoopKeepsItsPieces(t *testing.T) {
+	const core = 32000
+	calls := make(chan LiveSegmentRequest, 64)
+	o := schedulerOpts(t, 4*core, func(ctx context.Context, q LiveSegmentRequest) (*http.Response, error) {
+		calls <- q
+		return schedulerResponse(q)
+	})
+	s := NewLiveScheduler(o)
+	defer s.Close()
+	if err := s.OnTrackLoad(1, TrackLoadSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	whole := schedulerWait(t, s, func(c DeckLiveCoverage) bool { return c.Progress == 1 })
+	for range 4 {
+		schedulerTake(t, calls)
+	}
+	same := func(what string) {
+		t.Helper()
+		c := s.Coverage(1)
+		if !c.Active || c.Generation != whole.Generation || !slices.Equal(c.ReadyRanges, whole.ReadyRanges) {
+			t.Fatalf("%s: %+v, before %+v", what, c, whole)
+		}
+	}
+	for pass := 0; pass < 3; pass++ { // a loop over the joint of two pieces, as the deck's place comes in
+		s.OnPlayheadAdvance(1, core+9000)
+		if err := s.OnSeekOrSlide(1, core-6000); err != nil {
+			t.Fatal(err)
+		}
+		same("a pass of the loop")
+	}
+	if err := s.OnSeek(1, 3*core+5); err != nil { // a cue in a piece that is there
+		t.Fatal(err)
+	}
+	same("a cue close by")
+	if err := s.OnSeekOrSlide(1, 3*core+4); err != nil { // a deck that stands, one frame back
+		t.Fatal(err)
+	}
+	same("one frame back")
+	select {
+	case q := <-calls:
+		t.Fatalf("a piece that was there is made again: %+v", q)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// A place without its piece is a new beginning as before: a new partition from there on, and no piece of the old one.
+func TestLiveSchedulerJumpAwayBeginsAnew(t *testing.T) {
+	const core = 32000
+	o := schedulerOpts(t, 40*core, func(ctx context.Context, q LiveSegmentRequest) (*http.Response, error) {
+		if q.StartFrame >= 4*core && q.StartFrame%core == 0 { // from the first place on: four pieces, and no more
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return schedulerResponse(q)
+	})
+	s := NewLiveScheduler(o)
+	defer s.Close()
+	if err := s.OnTrackLoad(1, TrackLoadSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	before := schedulerWait(t, s, func(c DeckLiveCoverage) bool { return len(c.ReadyRanges) == 4 })
+	if err := s.OnSeek(1, 30*core+77); err != nil {
+		t.Fatal(err)
+	}
+	c := schedulerWait(t, s, func(c DeckLiveCoverage) bool {
+		return slices.Contains(c.ReadyRanges, FrameRange{30*core + 77, 31*core + 77})
+	})
+	if c.Generation == before.Generation || slices.Contains(c.ReadyRanges, FrameRange{0, core}) {
+		t.Fatalf("after the jump %+v, before %+v", c, before)
+	}
+}
+
 func TestLiveSchedulerOfflineAndStaleEcho(t *testing.T) {
 	for _, mode := range []string{"local", "offline", "badEcho", "transportLoss", "trailingByte", "readerFailure"} {
 		t.Run(mode, func(t *testing.T) {
