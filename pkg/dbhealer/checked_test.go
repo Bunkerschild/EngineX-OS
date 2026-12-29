@@ -214,6 +214,52 @@ func TestAVeryLargeLibraryComesInTurns(t *testing.T) {
 	}
 }
 
+func TestCoverlessSlowLibraryAdvancesScanCursor(t *testing.T) {
+	coverless := func(t *testing.T, songs int) string {
+		t.Helper()
+		mount, path := checkedLibrary(t, songs)
+		db, err := OpenContext(context.Background(), path, false)
+		check(t, err)
+		mustExec(t, db, `UPDATE Track SET albumArtId=NULL`)
+		mustExec(t, db, `DELETE FROM AlbumArt WHERE id>1`)
+		check(t, db.Close())
+		return mount
+	}
+	defer func(a time.Duration) { songsShare = a }(songsShare)
+	songsShare = 1 // reproduce a page consuming the song budget, without relying on disk speed
+	t.Run("resume", func(t *testing.T) {
+		mount := coverless(t, 600)
+		for i, want := range []int64{250, 500, 0} {
+			r := insert(t, mount)
+			mem := readChecked(mount, "test-library-uuid")
+			t.Logf("insertion %d: songs left=%v, cursor=%d, known entries=%d", i+1, r.SongsLeft, mem.from, len(mem.known))
+			if mem.from != want || i < 2 && !r.SongsLeft {
+				t.Errorf("insertion %d: cursor=%d, songs left=%v; want cursor=%d", i+1, mem.from, r.SongsLeft, want)
+			}
+			if i == 2 && len(mem.known) != 600 {
+				t.Errorf("completed round knows %d songs, want 600", len(mem.known))
+			}
+		}
+	})
+	t.Run("small", func(t *testing.T) {
+		mount := coverless(t, 20)
+		insert(t, mount)
+		absent := func() {
+			t.Helper()
+			if _, err := os.Stat(checkedPath(mount)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a complete small scan should not keep a cache: %v", err)
+			}
+		}
+		absent()
+		readChecked(mount, "test-library-uuid").save(false, false)
+		if mem := readChecked(mount, "test-library-uuid"); !mem.behind {
+			t.Error("the deferred step was not recorded for a small library")
+		}
+		insert(t, mount)
+		absent()
+	})
+}
+
 // The steps over the songs and the covers have a share of an insertion's time. What they do not get to is left to the next one,
 // which begins where they ended, and the upkeep behind them runs. Before, the whole time went to them, at every insertion, for nothing.
 func TestSongsAndCoversGoOnAtTheNextInsertion(t *testing.T) {

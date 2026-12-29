@@ -134,9 +134,11 @@ func (c *checked) save(ended, whole bool) {
 	if slices.Equal(all, c.known) && c.from == c.was && c.behind == was {
 		return // as nearly always: nothing is written to the drive
 	}
-	if len(all) < checkedLeast {
-		if len(c.known) > 0 {
+	// A small cache can be skipped, but it must still carry unfinished scan progress.
+	if len(all) < checkedLeast && c.from == 0 && !c.behind {
+		if len(c.known) > 0 || c.was != 0 || was {
 			_ = os.Remove(checkedPath(c.root))
+			c.known, c.fine, c.was = nil, nil, 0
 		}
 		return
 	}
