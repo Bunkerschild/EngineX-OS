@@ -128,7 +128,42 @@ func TestASongThatWasAnalysedAfterItWasPlayedIsAnalysedInTheHistory(t *testing.T
 	}
 }
 
-// The history in the unit's own memory has no mount: the same step, before Engine starts. Engine keeps a streamed song that is played without a drive in
+func TestHealInternalHistorySkipsUnsupportedSchemaVersion(t *testing.T) {
+	root, hm := stockHistoryMount(t)
+	dir := filepath.Dir(hm)
+	m := filepath.Join(dir, "m.db")
+	mdb, err := sql.Open("sqlite", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mdb.SetMaxOpenConns(1)
+	mustExec(t, mdb, `INSERT INTO Track(id,uri,path,length,isAnalyzed,bpmAnalyzed,key,lastEditTime,originTrackId,originDatabaseUuid) VALUES(110,'in-its-memory.mp3','in-its-memory.mp3',60,1,127.5,23,5,110,'test-library')`)
+	mustExec(t, mdb, `UPDATE PerformanceData SET trackData=?,overviewWaveFormData=?,beatData=? WHERE trackId=110`, rawTrack(441000), append([]byte("overview "), rawTrack(441000)...), []byte("a grid"))
+	if err := mdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hdb, err := sql.Open("sqlite", hm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdb.SetMaxOpenConns(1)
+	mustExec(t, hdb, `INSERT INTO Track(id,uri,path,length,isAnalyzed,bpmAnalyzed,key,lastEditTime,originTrackId,originDatabaseUuid) VALUES(203,'in-its-memory.mp3','in-its-memory.mp3',60,0,NULL,-1,5,110,'test-library')`)
+	mustExec(t, hdb, `UPDATE PerformanceData SET trackData=?,overviewWaveFormData=?,beatData=? WHERE trackId=203`, rawTrack(0), []byte("old overview"), []byte("old grid"))
+	mustExec(t, hdb, `UPDATE Information SET schemaVersionMajor=99`)
+	if err := hdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	n, err := HealInternalHistory(t.Context(), root)
+	if err == nil || n != 0 {
+		t.Fatalf("unsupported history schema was updated: n=%d err=%v", n, err)
+	}
+	s := songOf(t, hm, 203)
+	if s.analysed != 0 || s.bpm.Valid {
+		t.Fatalf("history row changed: %+v", s)
+	}
+}
+
+// The history in the unit's own memory has no mount: the same step, before Engine starts. Engine keeps a streamed song that is played from a drive in
 // stm.db, and its row in the history names itself as its origin (rows of the real Engine 5.4.0). A damaged history is not written, and none is no fault.
 func TestTheInternalHistoryGetsItsAnalysisToo(t *testing.T) {
 	root, hm := stockHistoryMount(t)
@@ -238,6 +273,60 @@ func TestAHistoryIsNotPutAsideForItsLibrary(t *testing.T) {
 		if err := db.QueryRow("SELECT count(*) FROM Track WHERE id=200 AND isAnalyzed=0").Scan(&n); err != nil || n != 1 {
 			t.Errorf("the history: %d, %v", n, err)
 		}
+	}
+}
+
+func TestMountHealDoesNotCopyPlaceholderOverviewIntoHistory(t *testing.T) {
+	root, hm := stockHistoryMount(t)
+	dir := filepath.Dir(hm)
+	points := func(have int) []byte {
+		raw := make([]byte, 24+3*(have+1))
+		binary.BigEndian.PutUint64(raw, uint64(have))
+		binary.BigEndian.PutUint64(raw[8:], 1024)
+		putBEFloat(raw[16:], 6459.96)
+		return EncodeQCompress(raw)
+	}
+	mdb, err := sql.Open("sqlite", filepath.Join(dir, "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, mdb, `INSERT INTO Track(id,uri,path,length,isAnalyzed,bpmAnalyzed,key,lastEditTime,originTrackId,originDatabaseUuid) VALUES(110,'placeholder.mp3','placeholder.mp3',60,0,120,4,5,110,'test-library')`)
+	mustExec(t, mdb, `UPDATE PerformanceData SET trackData=?,overviewWaveFormData=?,beatData=? WHERE trackId=110`, []byte{1, 2, 3, 4, 5}, points(568), []byte{3, 4, 5, 6, 7})
+	if err := mdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hdb, err := sql.Open("sqlite", hm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, hdb, `INSERT OR IGNORE INTO Historylist(id,title,startTime,timezone,isDeleted) VALUES(1,'An evening',1700000000,'UTC',0)`)
+	mustExec(t, hdb, `INSERT INTO Track(id,uri,path,length,isAnalyzed,bpmAnalyzed,key,lastEditTime,originTrackId,originDatabaseUuid) VALUES(203,'placeholder.mp3','placeholder.mp3',60,0,NULL,-1,5,110,'test-library')`)
+	mustExec(t, hdb, `INSERT INTO HistorylistEntity(listId,trackId,startTime) VALUES(1,203,1700000203)`)
+	mustExec(t, hdb, `UPDATE PerformanceData SET trackData=?,overviewWaveFormData=?,beatData=? WHERE trackId=203`, []byte{1}, []byte{2}, []byte{3})
+	if err := hdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := HealMountDataOnlyContext(t.Context(), root, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := songOf(t, hm, 203); got.analysed != 0 || got.bpm.Valid {
+		t.Fatalf("placeholder overview was copied into History: %+v", got)
+	}
+	mdb, err = sql.Open("sqlite", filepath.Join(dir, "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, mdb, `UPDATE Track SET isAnalyzed=1,bpmAnalyzed=127.5 WHERE id=110`)
+	mustExec(t, mdb, `UPDATE PerformanceData SET overviewWaveFormData=? WHERE trackId=110`, points(1024))
+	if err := mdb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := HealMountDataOnlyContext(t.Context(), root, 0); err != nil {
+		t.Fatal(err)
+	}
+	got := songOf(t, hm, 203)
+	if got.analysed != 1 || !got.bpm.Valid || got.bpm.Float64 != 127.5 {
+		t.Fatalf("real analysis did not reach History: %+v", got)
 	}
 }
 
