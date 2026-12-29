@@ -1109,6 +1109,21 @@ for (const line of [1, 2]) for (const [from, to] of [[1, 2], [2, 1]]) for (const
 }
 """)
 
+    def test_a_song_the_dj_loads_in_the_last_moment_is_not_brought_in(self):
+        # Between the deck's setting-up and the start nobody looked at what lies on it: PLAY was pressed on the DJ's own song, while it was still loading.
+        self.sim(self.LIST + """
+const mine = () => song(50, 118, 200000)
+for (const loadMs of [300, 3000]) for (const at of [0, 400, 1100]) {
+  const u = make({decks: 2, list, others: [mine()]}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "armed"); u.run(at); const n = u.log.length
+  u.load(2, Object.assign(mine(), {loadMs}), false); u.run(loadMs + 700); const what = loadMs + " ms, " + at + " ms into it"
+  assert.deepEqual(u.log.slice(n).map(e => e[1]).filter(e => e.startsWith("play")), [], what); assert.equal(u.deck[2].plays, false, what)
+  assert.equal(u.deck[2].song.id, 50, what); assert.deepEqual([u.deck[1].gain, u.deck[2].gain], [1, 1], what); assert.equal(u.deck[1].plays, true, what)
+}
+// taken off in that moment: Continue, as ever, and the deck is not left silent
+const u = make({decks: 2, list}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "armed"); u.run(400); u.deck[2].song = null; u.run(400)
+assert.equal(u.root.scAm.phase, "wait"); assert.equal(u.deck[2].gain, 1); assert.deepEqual(u.said("play"), [])
+""")
+
     def test_a_hand_on_the_pitch_fader_right_after_a_mix_keeps_its_tempo(self):
         # The way back began a second after the mix and noted the tempo only then: what the DJ had set meanwhile was where it began, and it went back.
         self.sim("""
