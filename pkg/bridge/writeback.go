@@ -882,7 +882,8 @@ type dbCandidate struct {
 	cuesOwed             bool  // its cues and grid are left alone, both ways (cues_owed.go)
 	starsEdit            bool  // the DJ gave the song another number of stars, stars (stars.go)
 	stars                int
-	starsAlone           bool // nothing but the stars is compared: the row is in sync otherwise
+	starsAlone           bool     // nothing but the stars is compared: the row is in sync otherwise
+	cueFill              *cueFill // a load gave the row cues and loops without a grid (cue_fill.go)
 }
 
 type trackChange struct {
@@ -1491,7 +1492,7 @@ func needsCueRead(row dbCandidate) bool {
 	if row.track.Synced != nil && len(row.now.digest) > 0 && bytes.Equal(row.track.Synced, row.now.digest) {
 		return false
 	}
-	if row.track.CuesKept {
+	if row.track.CuesKept && row.cueFill == nil {
 		return hasDeckCues(row) // the DJ worked on a row that never had rekordbox's cues: theirs are added (addOnly)
 	}
 	if len(row.filledCues) > 0 {
@@ -1879,6 +1880,7 @@ func readCandidates(ctx context.Context, db *sql.DB, dbDir string, snap *rbstate
 	}
 
 	owed := cuesOwedOn(dbDir, snap.LibraryUUID)
+	cueStates := cueStatesOn(dbDir, snap.LibraryUUID)
 	for start := 0; start < len(reads); start += candidateIDChunk {
 		if err := ctx.Err(); err != nil {
 			return out, err
@@ -1918,6 +1920,10 @@ func readCandidates(ctx context.Context, db *sql.DB, dbDir string, snap *rbstate
 			// Engine stored the row without rekordbox's cues: what is missing was never there, so nothing is deleted from
 			// rekordbox's files. The next insert puts the row right (cues_owed.go). Its tags go out as ever.
 			c.cuesOwed = owed[id] || c.track.CuesOwed && !c.track.CuesKept
+			if states := cueStates[id]; len(states) > 0 {
+				// The note says more than a mark: its row goes by it alone.
+				c.cueFill, c.cuesOwed = &cueFill{dir: dbDir, uuid: snap.LibraryUUID, states: states}, false
+			}
 			// A hook journal is local to a deck. Without it or a durable
 			// Written/Built, a filled row on another deck could still be
 			// using Rules 7 positions. Do not even settle the cursor on an
@@ -2211,13 +2217,13 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 		var parsedDeck enginedb.DeckCues
 		var parsedDeckOK bool
 		anlzDiff, oneDiff := false, false
-		hasExplicitCueBase := len(row.track.Written) > 0 || len(row.filledCues) > 0 || len(row.filledWritten) > 0 || len(row.filledWrittenNoMain) > 0 || row.track.Perf == rbstate.PerfDeck
+		hasExplicitCueBase := len(row.track.Written) > 0 || len(row.filledCues) > 0 || len(row.filledWritten) > 0 || len(row.filledWrittenNoMain) > 0 || row.track.Perf == rbstate.PerfDeck || row.cueFill != nil
 		needsCue := needsCueRead(row) && !cueStateMatchesSynced(row, change.refs) && (hasExplicitCueBase || !syncedWasUnknownCues(row, change.refs))
 		needsGrid := needsGridRead(row)
 		// Engine stored the row without some of rekordbox's cues (it analysed the track itself, or the mark for it is on
 		// another deck). Noted as it is, the row would also become the baseline for the next edit.
 		owed := row.cuesOwed
-		if !owed && len(row.trackData) > 0 && (len(row.quickCues) > 0 || len(row.loops) > 0) && !row.track.CuesKept && (needsCueRead(row) || !hasExplicitCueBase) {
+		if !owed && row.cueFill == nil && len(row.trackData) > 0 && (len(row.quickCues) > 0 || len(row.loops) > 0) && !row.track.CuesKept && (needsCueRead(row) || !hasExplicitCueBase) {
 			missing, err := planner.missingCues(ctx, primary.AnalysisPath, oneOrig, row)
 			if ctx.Err() != nil {
 				return nil, matched, ctx.Err()
@@ -2232,7 +2238,7 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 		if owed {
 			merge, needsCue, needsGrid = addDeckCues, hasDeckCues(row), false
 			rows[i].now = noted{edit: row.now.edit, cuesOwed: true, metaDigest: row.metaDigest}
-		} else if row.track.CuesKept {
+		} else if row.track.CuesKept && row.cueFill == nil {
 			merge, needsCue = addDeckCues, needsCueRead(row)
 		}
 		// If the expected OneLibrary is unreadable, it might be a legacy
@@ -2260,7 +2266,7 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 						placeInsertCues(&deck, row, offset)
 					}
 					var anlzExists [3]bool
-					hasANLZCues := false
+					hasANLZCues, unread := false, false
 					if base, baseOK := anlzBase(primary.AnalysisPath); baseOK {
 						for i, ext := range anlzExts {
 							if cues, ok := readANLZVariantCues(resolver, base, ext, i == 2); ok {
@@ -2269,11 +2275,15 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 								if len(cues) > 0 {
 									hasANLZCues = true
 								}
-							} else if _, there := resolveANLZVariant(resolver, base, ext); there && i < 2 && (owed || row.track.CuesKept) {
-								deck.QuickCuesUnknown, deck.LoopsUnknown = true, true // what rekordbox has in it is not known: nothing is added beside it
+							} else if _, there := resolveANLZVariant(resolver, base, ext); there && i < 2 {
+								unread = true
+								if owed || row.track.CuesKept {
+									deck.QuickCuesUnknown, deck.LoopsUnknown = true, true // what rekordbox has in it is not known: nothing is added beside it
+								}
 							}
 						}
-						if missingCueSibling(base, row.track.Built.ANLZ, anlzExists) {
+						// A row filled with cues alone is compared with both files or not at all (cue_fill.go).
+						if missingCueSibling(base, row.track.Built.ANLZ, anlzExists) || unread && row.cueFill != nil {
 							// Defer the row, not the whole volume. Keep prior pending
 							// receipts until the edit can actually be compared.
 							matched[row.key] = false
@@ -2281,6 +2291,21 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 								delete(pendingOut[0], row.key)
 							}
 							continue
+						}
+					}
+					agreed := false // the files still have the cues the load gave the row (cue_fill.go)
+					if row.cueFill != nil {
+						theirs := &rekordbox.Analysis{}
+						theirs.Merge(&rekordbox.Analysis{Cues: anlzOrig[0]})
+						theirs.Merge(&rekordbox.Analysis{Cues: anlzOrig[1]})
+						var err error
+						if agreed, err = row.cueFill.merge(row, &deck, theirs.Cues, offset); err != nil {
+							log.Printf("rb-bridge: the cues of %s cannot be compared: %v", row.track.Rel, err)
+							matched[row.key] = false
+							continue
+						}
+						if !agreed {
+							merge = addDeckCues
 						}
 					}
 					cuesMatchedLegacy := false
@@ -2347,6 +2372,15 @@ func planChanges(ctx context.Context, resolver *compat.Resolver, libs map[rbstat
 							if oneChanged && (anlzDiff || !hasANLZCues || (!takeOver && len(oneOrig) > 0 && !cuesValuesMatchIgnoringMinimalMissing(oneOrig, oneMerged))) {
 								oneDiff = true
 								change.oneCues = oneMerged
+							}
+						}
+						if (anlzDiff || oneDiff) && agreed {
+							// Noted before the files get it: after a power cut they stand as one of the noted states.
+							s := cueState{UUID: row.cueFill.uuid, ID: row.engineID, Cues: row.quickCues, Loops: row.loops, Active: row.activeLoops}
+							if err := noteCueState(row.cueFill.dir, s); err != nil {
+								log.Printf("rb-bridge: the cues of %s are not written this time: %v", row.track.Rel, err)
+								matched[row.key] = false
+								continue
 							}
 						}
 						if anlzDiff || oneDiff {

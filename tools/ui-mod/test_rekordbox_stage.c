@@ -621,6 +621,39 @@ int main(int argc, char **argv) {
     long long t1 = track(db, "../Contents/Artist/Track One.MP3", 1, 1);
     assert(!strcmp(text(db, ROW, t1), INSERTED));
 
+    // #606: the answer for a song rekordbox has no beat grid for gives its row the cues and loops alone, and only a
+    // row the insert gave none: no mark (Engine would move them), no analysis, so Engine still analyses the track.
+    {
+        unsigned char b[128];
+        const char *why = NULL;
+        sqlite3 *bare = stick("GRIDLESS", "lib-g", "lib-g");
+        const long long empty = track(bare, "../Contents/bare.mp3", 1, 0), marked = track(bare, "../Contents/one.mp3", 1, 1);
+        size_t bn = rbxa1(b, "", "", "", "QC", "LP", 0);
+        assert(sc_rbs_cues_only(b, bn));
+        // Row by row over the whole library: the fill changes the cues, loops and active loops of its one row, nothing else
+        // but that track's lastEditTime, which the schema's own trigger stamps on every write of a row.
+#define LIBRARY "SELECT group_concat(line, ';') FROM (SELECT trackId||':'||quote(trackData)||quote(overviewWaveFormData)||quote(beatData)||quote(quickCues)||quote(loops)||quote(activeOnLoadLoops)||quote(thirdPartySourceId) AS line FROM PerformanceData WHERE trackId != %1$lld " \
+                "UNION ALL SELECT id||':'||quote(path)||quote(isAnalyzed)||quote(bpmAnalyzed)||quote(iif(id = %1$lld, 0, lastEditTime))||quote(pdbImportKey) FROM Track ORDER BY 1)"
+        char before[4096];
+        snprintf(before, sizeof before, "%s", text(bare, LIBRARY, empty));
+        for (int i = 0; i < 2; i++) {
+            const long long id = i ? marked : empty;
+            char *sql = sc_rbs_fill_sql(b, bn, id, 3, "lib-g", &why);
+            int filled = 0;
+            assert(sql && !sc_rbs_exec_write(&engine, bare, sql, &filled) && filled == !i);
+            free(sql);
+        }
+        assert(!strcmp(text(bare, LIBRARY, empty), before));
+#undef LIBRARY
+        assert(!strcmp(text(bare, ROW, empty), "///5143/4C50/3/n/0"));
+        assert(!strcmp(text(bare, ROW, marked), INSERTED));
+        bn = rbxa1(b, "TD", "OV", "BT", "QC", "LP", 0); // an analysis cut short is still refused
+        assert(!sc_rbs_cues_only(b, bn) && !sc_rbs_fill_sql(b, bn, empty, 3, "lib-g", &why) && !strcmp(why, "not complete"));
+        bn = rbxa1(b, "", "", "", "", "", 0); // nothing in it
+        assert(!sc_rbs_fill_sql(b, bn, empty, 3, "lib-g", &why));
+        sqlite3_close(bare);
+    }
+
     // Not a drive: the caller leaves Engine's own library and any other database alone.
     sqlite3 *internal;
     char other[128];

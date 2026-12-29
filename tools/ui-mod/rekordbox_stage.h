@@ -860,11 +860,19 @@ static int sc_rbs_changes(void *arg, int n, char **v, char **names) {
     return 0;
 }
 
+// b is the answer for a song rekordbox has no beat grid for: cues and loops, and no analysis.
+static int sc_rbs_cues_only(const unsigned char *b, size_t n) {
+    static const unsigned char none[5 + 3 * 4] = {'R', 'B', 'X', 'A', '1'};
+    return n > sizeof none && !memcmp(b, none, sizeof none) && !b[n - 1];
+}
+
 // The fill: the staged blobs of b (an RBXA1 file: magic, five little-endian uint32 lengths each
 // followed by its bytes, one Complete byte) into the row of track, activeOnLoadLoops active, the
 // import mark cleared, and the Track analysed; only while the row is as the insert left it and the
 // library is uuid's. It ends with "SELECT changes()": 1 when the row was filled. NULL when b is
-// not a whole, complete file with trackData and beatData (why says what is wrong).
+// not a whole, complete file with trackData and beatData (why says what is wrong). The answer of
+// sc_rbs_cues_only gives the row its cues and loops alone, and only a row the insert gave none: Engine
+// analyses the track itself and keeps them.
 static char *sc_rbs_fill_sql(const unsigned char *b, size_t n, long long track, long long active, const char *uuid, const char **why) {
     static const char *const columns[] = {"trackData", "overviewWaveFormData", "beatData", "quickCues", "loops"};
     size_t at = 5, len[5], start[5], total = 1088 + strlen(uuid);
@@ -880,17 +888,18 @@ static char *sc_rbs_fill_sql(const unsigned char *b, size_t n, long long track, 
         total += strlen(columns[i]) + 9 + 2 * len[i];
     }
     if (n - at != 1 || b[at] > 1) return NULL;
+    const int cues_only = sc_rbs_cues_only(b, n) && (len[3] || len[4]);
     *why = "not complete";
-    if (!b[at]) return NULL;
+    if (!cues_only && !b[at]) return NULL;
     *why = "no grid or track data";
-    if (!len[0] || !len[2]) return NULL;
+    if (!cues_only && (!len[0] || !len[2])) return NULL;
     char *sql = malloc(total), *p = sql;
     if (!sql) {
         *why = "out of memory";
         return NULL;
     }
     p += sprintf(p, "SAVEPOINT sc_rbs; UPDATE PerformanceData SET ");
-    for (int i = 0; i < 5; i++) {
+    for (int i = cues_only ? 3 : 0; i < 5; i++) {
         p += sprintf(p, "%s = ", columns[i]);
         if (!len[i]) {
             p += sprintf(p, "NULL, ");
@@ -900,9 +909,15 @@ static char *sc_rbs_fill_sql(const unsigned char *b, size_t n, long long track, 
         for (size_t k = 0; k < len[i]; k++) p += sprintf(p, "%02x", b[start[i] + k]);
         p += sprintf(p, "', ");
     }
-    sprintf(p, "activeOnLoadLoops = %lld, thirdPartySourceId = NULL WHERE trackId = %lld AND %s AND %s AND (SELECT uuid FROM Information) = '%s'; "
-               "UPDATE Track SET isAnalyzed = 1 WHERE id = %lld AND changes() > 0; SELECT changes(); RELEASE sc_rbs",
-            active, track, SC_RBS_UNTOUCHED(""), SC_RBS_INSERT_CUES(""), uuid, track);
+    if (cues_only) {
+        sprintf(p, "activeOnLoadLoops = %lld WHERE trackId = %lld AND %s AND thirdPartySourceId IS NULL AND quickCues IS NULL AND loops IS NULL "
+                   "AND (SELECT uuid FROM Information) = '%s'; SELECT changes(); RELEASE sc_rbs",
+                active, track, SC_RBS_UNTOUCHED(""), uuid);
+    } else {
+        sprintf(p, "activeOnLoadLoops = %lld, thirdPartySourceId = NULL WHERE trackId = %lld AND %s AND %s AND (SELECT uuid FROM Information) = '%s'; "
+                   "UPDATE Track SET isAnalyzed = 1 WHERE id = %lld AND changes() > 0; SELECT changes(); RELEASE sc_rbs",
+                active, track, SC_RBS_UNTOUCHED(""), SC_RBS_INSERT_CUES(""), uuid, track);
+    }
     *why = NULL;
     return sql;
 }
@@ -2020,6 +2035,7 @@ static const char *sc_rbs_fill(const struct sc_rbx_sqlite *q, void *db, const ch
     }
     const char *bad = NULL;
     char *update = sc_rbs_fill_sql(b, size, track, l->active, uuid, &bad);
+    const int cues_only = sc_rbs_cues_only(b, size);
     free(b);
     if (!update) {
         snprintf(result, sizeof result, "skipped (%s file %s)", use_ondemand ? "ondemand" : "staged", bad);
@@ -2042,15 +2058,18 @@ static const char *sc_rbs_fill(const struct sc_rbx_sqlite *q, void *db, const ch
         why = "skipped (row changed)";
         goto done;
     }
-    if (is_net)
+    // The journal is of rows with rekordbox's analysis; a fill of cues alone is noted on the drive by stream-sync.
+    if (cues_only) {
+    } else if (is_net)
         sc_rbs_ondemand_notify_filled(main, uuid, r);
     else
         sc_rbs_journal(uuid, track, l);
     inflight_filled = 1;
     inflight_track = track;
     clock_gettime(CLOCK_MONOTONIC, &t1);
-    snprintf(result, sizeof result, "%s (%.1f ms)",
+    snprintf(result, sizeof result, "%s%s (%.1f ms)",
              is_net ? "filled link on-demand" : (use_ondemand ? "filled on-demand" : "filled"),
+             cues_only ? ", cues and loops alone" : "",
              (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) / 1e6);
     why = result;
 done:

@@ -1292,13 +1292,15 @@ func (s *Server) handlePeerRekordboxOnDemand(w http.ResponseWriter, r *http.Requ
 	// Never forward caller-supplied BPM/Key/Length: resolveOnDemandIdentityWithImportKey
 	// keys and builds strictly from this owner's own m.db Track row.
 	asked := time.Now()
-	res, err := s.buildOnDemandCachedWithImportKey(ctx, bridge.OnDemandRequest{
+	track := bridge.OnDemandRequest{
 		Mount:      mount,
 		UUID:       libUUID,
 		EnginePath: req.Path,
 		EngineID:   req.ID,
 		EngineKey:  -1,
-	}, true, req.ImportKey)
+	}
+	res, err := s.buildOnDemandCachedWithImportKey(ctx, track, true, req.ImportKey)
+	res, err = forTheRow(track, res, err)
 	if took := time.Since(asked); took > rbLinkAnswerBudgetDefault {
 		log.Printf("stream-sync: rekordbox's data of a track for a linked player took %d ms (the drive is slow)", took.Milliseconds())
 	}
