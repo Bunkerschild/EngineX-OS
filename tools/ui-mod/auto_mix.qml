@@ -165,7 +165,7 @@
 		scAm.glide = null; scAm.ways = {}
 		if (scAm.hush) { scAmPlay(scAm.hush.deck, false); scAmFull([scAm.hush.deck]); scAm.hush = null }
 		for (const d in scAmWide) scAmWide[d].due = true
-		scAmQuick = Object.keys(scAmOwed).length > 0 || Object.keys(scAmWide).length > 0
+		scAmQuick = Object.keys(scAmOwed).length > 0 || Object.keys(scAmWide).length > 0 || scAmLent()
 	}
 	function scAmProp(d, name) { return root.scTr("/Engine/Deck" + d + "/" + name) || scShadowEmptyObject }
 
@@ -397,6 +397,18 @@
 		if (s && mine && Math.abs(s.value - mine.now) < 0.0005) { scAmOwnTempo(d); s.value = mine.was }
 		delete scAmPitch[d]; delete scAm.ways[d]
 	}
+	// A transition that has come to nothing: the deck that waited has the tempo it had before, or PLAY would start its song at the other one's. Not
+	// while SYNC is still on it, and never once it plays: that would be heard.
+	function scAmPitchDue() {
+		for (const d in scAmPitch) {
+			const p = scAmPitch[d]
+			if (!p.due) continue
+			const b = scAmLook(Number(d))
+			if (b.plays || scDvsOn[d] || scAmNow - p.due > 3000) delete p.due
+			else if (!b.loading && b.sync === "Off") scAmPitchBack(Number(d))
+		}
+	}
+	function scAmLent() { return Object.keys(scAmPitch).some(d => scAmPitch[d].due) }
 	function scAmSyncBack() {
 		if (scAmSyncWas < 0) return
 		for (let i = 1; i <= 4; i++) scAmOwnTempo(i)
@@ -466,7 +478,7 @@
 		if (pass) return
 		if (scAmWhyShown && (now - scAmWhyAt >= 12000 || (scAmWhyDeck && !scAmWhyClosed(scAmWhyDeck)))) scAmWhyShown = false
 		scAmFullAsk()
-		if (!scAutoMixOn) { scAmRangesBack(); scAmQuick = Object.keys(scAmOwed).length > 0 || Object.keys(scAmWide).length > 0; return } // switched off: only that
+		if (!scAutoMixOn) { scAmPitchDue(); scAmRangesBack(); scAmQuick = Object.keys(scAmOwed).length > 0 || Object.keys(scAmWide).length > 0 || scAmLent(); return } // switched off: only that
 		if (scDvsOn[scAm.out] || scDvsOn[scAm.into]) scAmSteered()
 		const looks = [null, null, null, null, null]
 		for (let d = 1; d <= 4; d++) if (scAmUsable(d) || d === scAm.out || d === scAm.into) looks[d] = scAmLook(d)
@@ -474,6 +486,7 @@
 		scAmKeepBook(looks, now)
 		scAmWaysLeft(looks, now)
 		if (scAm.glide) scAmGlide(looks, now)
+		scAmPitchDue()
 		scAmRangesBack()
 		if (scAm.phase === "wait") scAmWait(looks, now)
 		else {
@@ -485,7 +498,7 @@
 			else if (scAm.phase === "mix") scAmMix(a, b, now)
 			else if (scAm.phase === "close") scAmClose(a, b, now)
 		}
-		scAmQuick = !!scAm.glide || Object.keys(scAmWide).length > 0 || ["load", "armed", "mix", "close"].indexOf(scAm.phase) >= 0 || (scAm.phase === "ready" && scAm.soon)
+		scAmQuick = !!scAm.glide || Object.keys(scAmWide).length > 0 || scAmLent() || ["load", "armed", "mix", "close"].indexOf(scAm.phase) >= 0 || (scAm.phase === "ready" && scAm.soon)
 	}
 
 	// One song plays by itself. Load the next one when its end comes near.
@@ -566,8 +579,13 @@
 	function scAmBack(why) { // nothing has been heard yet
 		if (scAm.phase === "armed" || scAm.phase === "load") scAmFull([scAm.into])
 		if (scAm.unsync) {
-			const speed = root.scTr("/Engine/Deck" + scAm.into + "/Speed")
-			if (speed && scAmPitch[scAm.into]) scAmPitch[scAm.into].now = speed.value // put back when the deck is used again: SYNC is still on now
+			const speed = root.scTr("/Engine/Deck" + scAm.into + "/Speed"), mine = scAmPitch[scAm.into]
+			if (speed && mine) {
+				// Still what SYNC has put there, or no look has seen that yet: the DJ's own tempo goes back as soon as SYNC is off (scAmPitchDue).
+				// Else when the deck is used again.
+				if (!(mine.now >= 0) || Math.abs(speed.value - mine.now) < 0.0005) mine.due = scAmNow
+				mine.now = speed.value
+			}
 			scAmUnSync(scAm.into)
 		}
 		if (scAm.relight) scPress("/Engine/Deck" + scAm.into + "/Sync") // as the DJ has left it
@@ -703,7 +721,9 @@
 			return
 		}
 		if (scAm.inTime) {
-			const held = b.sync === "BeatOrBarSync"
+			const held = b.sync === "BeatOrBarSync", mine = scAmPitch[scAm.into], speed = root.scTr("/Engine/Deck" + scAm.into + "/Speed")
+			// What SYNC has put there, also when it follows the other one's tempo. A tempo beside the other one's is not SYNC's.
+			if (held && scAm.unsync && mine && speed && Math.abs(b.bpm - a.bpm) < 0.05) mine.now = speed.value
 			// The deck has not taken it: two songs beside each other are no transition in time.
 			if (!held && now - scAm.at > 1000 && scAm.looks > 10) { scAm.inTime = false; scAm.unfit = "not-taken"; scAmSyncBack(); if (scAm.unsync) { scAm.unsync = false; scAmUnSync(scAm.into) } }
 		}

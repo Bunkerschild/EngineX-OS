@@ -1059,6 +1059,29 @@ assert.equal(u.deck[2].speed, 0.7)
 const v = make({decks: 2, list}); v.root.scAutoMixReturnBars = 2; v.begin(1, 0); v.until(s => s.root.scAm.glide); v.run(8000); assert.equal(v.deck[2].speed, 0.5)
 """)
 
+    def test_a_mix_that_is_broken_off_leaves_the_waiting_deck_at_its_own_tempo(self):
+        # Paused just before the mix: SYNC was taken off, and the song that waited started by hand at the other one's 100 BPM, the range still at 50 %.
+        self.sim(self.FAR + """
+const armed = (range, after, more, opts) => { const u = go(range, more, opts); u.until(s => s.root.scAm.phase === "armed" && s.deck[2].sync === "BeatOrBarSync"); u.run(after); return u }
+const own = (u, speed, what) => { u.run(2500); assert.equal(u.root.scAm.phase, "wait", what); assert.ok(!u.deck[2].plays, what)
+  assert.equal(u.deck[2].sync, "Off", what); assert.equal(u.deck[2].speed, speed, what); assert.equal(u.deck[2].range, 8, what) }
+const by_hand = (u, speed, what) => { u.deck[2].plays = true; u.run(500); assert.ok(Math.abs(u.bpm(2) - 126 * (1 + (speed - 0.5) * 0.16)) < 1e-6, what + ": " + u.bpm(2)) }
+for (const after of [0, 100, 600]) {
+  let u = armed(50, after); u.deck[1].plays = false; own(u, 0.5, "paused " + after + " ms after SYNC"); by_hand(u, 0.5, "PLAY")
+  u = armed(50, after); u.root.scAutoMixOn = false; u.root.scAmSwitched(); own(u, 0.5, "switched off " + after + " ms after SYNC")
+  assert.equal(u.deck[2].song, null) // ours is taken off again
+}
+// the unit's Sync Mode on Tempo, and a pitch of the DJ's own on the deck that waited
+let u = armed(50, 100, null, {syncMode: 2}); u.deck[1].plays = false; own(u, 0.5, "Sync Mode Tempo")
+u = armed(50, 100, x => { x.deck[2].speed = x.deck[2].hand = 0.5625 }); u.deck[1].plays = false; own(u, 0.5625, "their own +1 %"); by_hand(u, 0.5625, "their own +1 %")
+// their hand on that pitch fader, on our next song: theirs
+u = armed(50, 300); u.deck[2].speed = u.deck[2].hand = 0.4; u.run(100); u.deck[1].plays = false; u.run(2500); assert.equal(u.deck[2].speed, 0.4)
+// SYNC follows the other deck's pitch fader meanwhile: still SYNC's, and the deck's own tempo comes back
+u = armed(50, 100); u.deck[2].speed = u.deck[2].hand = 0.5 + (101 / 126 - 1); u.deck[1].speed = u.deck[1].hand = 0.5 + 1 / 16; u.run(200); u.deck[1].plays = false; own(u, 0.5, "it followed")
+// it plays already: no jump in what is heard
+u = armed(50, 100); const at = u.bpm(2); u.deck[2].plays = true; u.run(2500); assert.equal(u.root.scAm.phase, "wait"); assert.ok(Math.abs(u.bpm(2) - at) < 1e-6)
+""")
+
     def test_the_three_choices_and_the_official_switch(self):
         self.sim("""
 const u = make({list: []}), r = u.root, calls = () => u.log.splice(0).map(l => l[1])
