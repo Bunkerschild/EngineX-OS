@@ -4501,6 +4501,7 @@ static int tg_applied_stale_gone;                  /* the applied file of an ear
 static int tg_status_fd = -1;                      /* the applied-gain file for the deck badge; poll thread only */
 static struct sc_tg_applied tg_status[SC_TG_CHANNELS]; /* what the file holds (seq: the last even one written) */
 static uint32_t tg_player_target_bits[SC_TG_CHANNELS] = {0x3f800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u};
+static int tg_gave;                                /* a channel has a gain of Track Gain's, which may be some time after the setting */
 static struct sc_tg_player_smoother tg_player_smooth[2];
 
 /* Called by the stub right after Engine built a TrimControl for mixer channel mcc+mcc_index. */
@@ -4594,7 +4595,7 @@ static void track_gain_poll(void) {
         tg_applied_stale_gone = 1;
         unlink(SC_TG_APPLIED_PATH);
     }
-    int level = __atomic_load_n(&tg_level, __ATOMIC_RELAXED);
+    int level = __atomic_load_n(&tg_level, __ATOMIC_RELAXED), gave = 0;
     const uint64_t epoch = __atomic_load_n(&tg_epoch_ns, __ATOMIC_RELAXED);
     if (level != SC_TG_OFF) track_gain_map_feed();
     for (unsigned ch = 0; ch < SC_TG_CHANNELS; ch++) {
@@ -4613,7 +4614,10 @@ static void track_gain_poll(void) {
         /* A gain applies only to the track loaded now in this Engine process: a record posted before the process
          * started (the file outlives it) counts as "no record" until stream-sync posts again. */
         int usable = have && sc_tg_fresh(&r, epoch);
-        if (usable && sc_tg_gain_db(&r, level, tg.ceiling_db, &db)) want = sc_tg_db_to_lin(db);
+        if (usable && sc_tg_gain_db(&r, level, tg.ceiling_db, &db)) {
+            want = sc_tg_db_to_lin(db);
+            gave = 1;
+        }
         if (tg.player_mode) {
             uint32_t bits;
             memcpy(&bits, &want, sizeof bits);
@@ -4624,6 +4628,7 @@ static void track_gain_poll(void) {
         sc_tg_applied_make(ch, usable ? &r : NULL, level, tg.ceiling_db, &ap);
         if (level == SC_TG_OFF || have || !tg_feed) track_gain_publish(ch, &ap); /* a torn read keeps the last record */
     }
+    __atomic_store_n(&tg_gave, gave, __ATOMIC_RELEASE);
 }
 
 /* How often the poll thread must wake to follow loads: 0 while the feature has nothing to do. */
@@ -7700,15 +7705,15 @@ static uint32_t hook_master_output(void *host, void *context, int in_channels, c
             float *r = ch + 1 < out_channels ? out[ch + 1] : NULL;
             struct sc_gain *g = &master_gain[ch / 2];
             // Its switch in the middle of a song: up to 9 dB would come or go from one sample to the next. Switched on it begins at unity and rises as
-            // for any quiet song; switched off (Track Gain switched on, too) it goes back as for a louder one. Not across a mixer's hand-over, which has
-            // its own silence.
+            // for any quiet song; switched off it goes back as for a louder one. So it does when Track Gain is switched on, until that one has a gain for a
+            // song: from then on at Track Gain's pace. Not across a mixer's hand-over, which has its own silence.
             if (gain && !gain_heard[ch / 2] && !gain_handed) g->gain = 0.0f;
             const int boosted = gain_heard[ch / 2] = gain || (gain_heard[ch / 2] && !handed && g->gain > 1.0f);
             if (boosted) {
                 const uint32_t full = __atomic_load_n(&gain_full_bits[ch / 2], __ATOMIC_RELAXED);
                 memcpy(&g->full, &full, sizeof full);
                 g->full *= knob_open[ch / 2];
-                g->leaving = !gain;
+                g->leaving = gain ? 0 : tg_active && __atomic_load_n(&tg_gave, __ATOMIC_ACQUIRE) ? 2 : 1;
                 sc_gain_set_rate(g, rate);
                 sc_gain_planar(g, out[ch], r, (unsigned)frames);
             }
