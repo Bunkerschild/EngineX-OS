@@ -12781,7 +12781,7 @@ SERVICES_MAIN = """
 		f.warned = true
 		// The accept is the last step before Engine deletes: the decks are looked at once more, right here.
 		let busy = "unknown"
-		try { busy = scReOccupancy(f.uid) } catch (e) {}
+		try { busy = scReOccupancy(f.uid, scReFlowPin && scReFlowPin.stream) } catch (e) {}
 		if (busy !== "") {
 			q.continueStemsFileRemoval(false)
 			scReTimeout.stop()
