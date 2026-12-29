@@ -43,15 +43,15 @@ type stemsVerdict struct {
 	err   error
 }
 
-// stemsPairKey names a pair as it is now: the copy by its path, size and time, and of the prepared row what a comparison reads (the length
-// Engine counted and the size of the file), and whether a file of that size is at hand. Not the row's edit time: Engine writes the row at
-// every load.
-func stemsPairKey(source perfRow, copyPath string, atHand bool) string {
-	size, at := int64(0), int64(0)
-	if st, err := os.Stat(copyPath); err == nil {
-		size, at = st.Size(), st.ModTime().UnixNano()
+// Changing either recording invalidates the comparison, including a refusal.
+func stemsPairKey(source perfRow, copyPath string, files ...string) string {
+	key := fmt.Sprintf("%x:%d", sha1.Sum(source.track), source.bytes.Int64)
+	for _, path := range append([]string{copyPath}, files...) {
+		if st, err := os.Stat(path); err == nil {
+			key += fmt.Sprintf("\x00%s\x00%d:%d", path, st.Size(), st.ModTime().UnixNano())
+		}
 	}
-	return fmt.Sprintf("%s\x00%d\x00%d\x00%x\x00%d\x00%v", copyPath, size, at, sha1.Sum(source.track), source.bytes.Int64, atHand)
+	return key
 }
 
 // close waits for a comparison in progress, which s.closed has ended. Under the lock first: whoever was about to start one has either

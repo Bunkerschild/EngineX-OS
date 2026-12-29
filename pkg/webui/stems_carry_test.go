@@ -695,3 +695,152 @@ func TestStemsCarryWaitsForTheScreen(t *testing.T) {
 	row, _ := d.read(t)
 	d.wants(t, row, -1105)
 }
+
+func TestStemsCarryKeepsTheOriginalWork(t *testing.T) {
+	for _, change := range []string{"new library", "new row", "blank copy", "rollback", "different cue and grid", "loop switch"} {
+		t.Run(change, func(t *testing.T) {
+			d := newCarryDeck(t, carrySong(carryLen))
+			blank := func(cue, grid float64) {
+				d.exec(t, d.own, "UPDATE PerformanceData SET trackData=?, beatData=?, quickCues=?, loops=? WHERE trackId=1",
+					carryTrackData(t, carryLen), carryBeats(t, carryLen, grid), carryCues(t, nil, cue, cue > 0), carryLoops(nil))
+				d.exec(t, d.own, "UPDATE Track SET isAnalyzed=1 WHERE id=1")
+			}
+			was := d.row(t, true)
+			switch change {
+			case "rollback":
+				blank(0, 0)
+				d.carry()
+				d.exec(t, d.own, "BEGIN")
+				d.fill(t, d.own, stemsCarryKey(d.copyPath), "uuid-own", 1)
+				d.exec(t, d.own, "ROLLBACK")
+			case "different cue and grid", "loop switch":
+				blank(99999, 500)
+				d.loadCopy(t)
+				d.djSets(t, false, 1, 40000)
+			default:
+				d.loadCopy(t)
+				d.carry()
+				blank(0, 0)
+				if change == "new library" {
+					d.exec(t, d.own, "UPDATE Information SET uuid='uuid-new'")
+				}
+				if change == "new row" {
+					path := d.row(t, false).path
+					d.exec(t, d.own, "DELETE FROM Track WHERE id=1")
+					d.exec(t, d.own, "INSERT INTO Track(id, path, filename, isAnalyzed) VALUES(8, ?, ?, 1)", path, filepath.Base(path))
+					d.exec(t, d.own, "UPDATE PerformanceData SET trackData=?, beatData=?, quickCues=?, loops=? WHERE trackId=8",
+						carryTrackData(t, carryLen), carryBeats(t, carryLen, 0), carryCues(t, nil, 0, false), carryLoops(nil))
+				}
+				d.carry()
+			}
+			d.s.carryBack(d.copyPath)
+			if change == "loop switch" {
+				d.exec(t, d.prepared, "UPDATE PerformanceData SET activeOnLoadLoops=1 WHERE trackId=4")
+			}
+			got := d.loadStream(t)
+			if change == "loop switch" && got.activeLoops.Float64 != 1 {
+				t.Errorf("active loops %v, want 1", got.activeLoops)
+			}
+			hot, cue, loops, grid := prepared(t, got)
+			want, start, saved, beat := prepared(t, was)
+			if change == "different cue and grid" || change == "loop switch" {
+				want[1] = 40000
+			}
+			if !reflect.DeepEqual(hot, want) || !reflect.DeepEqual(loops, saved) || cue != start || grid != beat {
+				t.Fatalf("got pads %v loops %v cue %v grid %v, want %v %v %v %v", hot, loops, cue, grid, want, saved, start, beat)
+			}
+		})
+	}
+}
+
+func TestStemsCarryRechecksTheReplacedStream(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen)[1105:])
+	other := carrySong(carryLen)
+	slices.Reverse(other)
+	carryWAV(t, d.stream, other)
+	d.carry()
+	if d.statements() != "" {
+		t.Fatal("accepted another recording")
+	}
+	carryWAV(t, d.stream, carrySong(carryLen))
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(d.stream, later, later); err != nil {
+		t.Fatal(err)
+	}
+	d.carry()
+	if d.statements() == "" {
+		t.Fatal("kept the refusal after the original stream returned")
+	}
+}
+
+func TestStemsCarryWaitsOnlyItsBudgetForEqualFiles(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen))
+	was := compareStemsAudio
+	release, started := make(chan struct{}), make(chan struct{})
+	compareStemsAudio = func(a, b string) (bool, error) {
+		close(started)
+		<-release
+		return was(a, b)
+	}
+	defer func() {
+		close(release)
+		d.s.stemsEar.running.Wait()
+		compareStemsAudio = was
+	}()
+	stemsCarryAnswer = 250 * time.Millisecond
+	done := make(chan struct{})
+	go func() { d.carry(); close(done) }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no comparison")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Error("the answer still waits for the byte comparison")
+		close(release)
+		release = make(chan struct{})
+		<-done
+	}
+}
+
+func TestStemsCarryOnlyChangesTheEditedPads(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen))
+	d.loadCopy(t)
+	d.carry()
+	// A fresh analysis loses the copy's pads. A new pad set afterwards is an addition.
+	d.exec(t, d.own, "UPDATE PerformanceData SET quickCues=?, loops=? WHERE trackId=1",
+		carryCues(t, nil, 0, false), carryLoops(nil))
+	d.carry()
+	d.djSets(t, false, 5, 80000)
+	d.exec(t, d.own, "UPDATE PerformanceData SET loops=?, activeOnLoadLoops=4 WHERE trackId=1",
+		carryLoops(map[int][2]float64{4: {30000, 60000}}))
+	d.s.carryBack(d.copyPath)
+	got := d.loadStream(t)
+	hot, _, loops, _ := prepared(t, got)
+	if len(hot) != 4 || hot[5] != 80000 || len(loops) != 3 || loops[4][0] != 30000 || got.activeLoops.Float64 != 4 {
+		t.Fatalf("pads %v loops %v active %v", hot, loops, got.activeLoops)
+	}
+}
+
+func TestStemsCarryNeverMixesSampleRates(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen))
+	d.loadCopy(t)
+	d.carry()
+	at96 := func(blob []byte) []byte {
+		raw, err := enginedb.QUncompress(blob, 65536)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binary.BigEndian.PutUint64(raw, math.Float64bits(96000))
+		return qz(t, raw)
+	}
+	d.exec(t, d.prepared, "UPDATE PerformanceData SET trackData=?, beatData=? WHERE trackId=4",
+		at96(carryTrackData(t, 8*96000)), at96(carryBeats(t, 8*96000, 0)))
+	d.djSets(t, false, 1, 44100)
+	d.s.carryBack(d.copyPath)
+	if got := hotOf(t, d.loadStream(t)); !reflect.DeepEqual(got, carryHot) {
+		t.Fatalf("44.1 kHz cue written at 96 kHz: %v", got)
+	}
+}

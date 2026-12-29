@@ -86,7 +86,7 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 		return
 	}
 	mine := firstAnalysed(c.copies)
-	if note := loadStemsPair(copyPath); note != nil && mine != nil {
+	if note := loadStemsPair(copyPath); note != nil && mine != nil && (note.CopyID == 0 || note.sameRow(mine)) {
 		if row := note.row(c.rows); row != nil {
 			s.carryOn(ctx, note, row, mine, c.copies, copyPath, streams)
 			return
@@ -96,8 +96,10 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 	source := preparedRow(c.rows)
 	if source == nil {
 		// Nothing on the streamed song. Noted, so that what the DJ sets on the copy can come back to it: it cannot replace anything.
-		if row := lastEdited(c.rows); row != nil && prepDigest(*row) == "" {
-			if err := saveStemsPair(copyPath, &stemsPair{UUID: row.uuid, ID: row.id, Path: row.path}); err != nil {
+		if row := lastEdited(c.rows); row != nil && prepDigest(*row) == (stemsWork{}) {
+			note := &stemsPair{UUID: row.uuid, ID: row.id, Path: row.path}
+			note.remember(lastEdited(c.copies))
+			if err := saveStemsPair(copyPath, note); err != nil {
 				log.Printf("stream-sync: stems cues: %v", err)
 			}
 		}
@@ -123,7 +125,7 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 	}
 	statements, after, what, err := stemsCarrySQL(*source, c.copies, sound)
 	if err != nil {
-		if s.stemsEar.refused(stemsPairKey(*source, copyPath, true)+"\x00sql", err) {
+		if s.stemsEar.refused(stemsPairKey(*source, copyPath)+"\x00sql", err) {
 			log.Printf("stream-sync: stems cues: not carried over: %v", err)
 		}
 		return
@@ -133,10 +135,12 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 	}
 	// Until the statements run, the two were last alike with nothing on either.
 	note := &stemsPair{UUID: source.uuid, ID: source.id, Path: source.path, Next: &stemsSides{Stream: prepDigest(*source), Copy: prepDigest(after)}, To: "copy"}
+	note.remember(lastEdited(c.copies))
 	if mine != nil {
+		note.remember(mine)
 		note.Base.Copy = prepDigest(*mine)
 	}
-	note.compared(copyPath, sound.shift)
+	note.compared(*source, copyPath, sound.shift)
 	if err := handOver(copyPath, note, stemsCarryKeys(copyPath), statements); err != nil {
 		log.Printf("stream-sync: stems cues: not carried over: %v", err)
 		return
@@ -148,10 +152,11 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 func (s *Server) carryOn(ctx context.Context, note *stemsPair, row, mine *perfRow, copies []perfRow, copyPath string, streams []string) {
 	note.settle(copyPath, row, mine)
 	theirs, held := prepDigest(*row), prepDigest(*mine)
+	note.freshBanks(held)
 	switch {
 	case !workChanged(theirs, note.Base.Stream) || !analysed(row):
 	case workChanged(held, note.Base.Copy):
-		if s.stemsEar.refused("both\x00"+copyPath+theirs+held, nil) {
+		if s.stemsEar.refused(fmt.Sprint("both\x00", copyPath, theirs, held), nil) {
 			log.Printf("stream-sync: stems cues: both the streamed song and its copy with Stems have new work: each keeps its own")
 		}
 	default:
@@ -159,14 +164,14 @@ func (s *Server) carryOn(ctx context.Context, note *stemsPair, row, mine *perfRo
 		if !ok {
 			return
 		}
-		statements, after, what, err := stemsReplaceSQL(*row, *mine, sound.shift)
+		statements, after, what, err := stemsReplaceSQL(*row, *mine, sound.shift, note.Base.Stream, true)
 		if err != nil {
-			if s.stemsEar.refused(stemsPairKey(*row, copyPath, true)+"\x00sql", err) {
+			if s.stemsEar.refused(stemsPairKey(*row, copyPath)+"\x00sql", err) {
 				log.Printf("stream-sync: stems cues: not carried over: %v", err)
 			}
 			return
 		}
-		note.compared(copyPath, sound.shift)
+		note.compared(*row, copyPath, sound.shift)
 		if statements == "" { // both hold it already
 			note.Base, note.Next, note.To = stemsSides{Stream: theirs, Copy: held}, nil, ""
 			err = saveStemsPair(copyPath, note)
@@ -192,7 +197,7 @@ func (s *Server) soundOfPair(ctx context.Context, source perfRow, copies []perfR
 	// The download the Stems were made from stands beside their folder; then the gateway's own file, and what Engine holds of its streams.
 	cache := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(copyPath))), filepath.Base(filepath.Dir(copyPath))+filepath.Ext(copyPath))
 	files := stemsFiles(source, append(append([]string{cache}, streams...), s.engineStreams()...))
-	key := stemsPairKey(source, copyPath, len(files) > 0)
+	key := stemsPairKey(source, copyPath, files...)
 	sound, err := stemsSameSound(ctx, source, copies, copyPath, files, nil)
 	switch {
 	case errors.Is(err, errStemsListen):
@@ -672,7 +677,7 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 	after = perfRow{cues: quick, loops: loopBlob, activeLoops: source.activeLoops, beat: beat}
 	// Engine has not analysed the copy (or has not imported it yet): the whole analysis.
 	fmt.Fprintf(&out, "UPDATE PerformanceData SET trackData=%s, overviewWaveFormData=%s, beatData=%s, quickCues=%s, loops=%s, activeOnLoadLoops=%s"+
-		" WHERE trackId=@ID AND coalesce(length(trackData),0)=0 AND coalesce(length(quickCues),0)=0 AND coalesce(length(loops),0)=0;\n",
+		" WHERE trackId=@ID AND coalesce(length(trackData),0)=0 AND coalesce(length(quickCues),0)=0 AND coalesce(length(loops),0)=0 AND coalesce(activeOnLoadLoops,0)=0;\n",
 		sqlBlob(analysis), sqlBlob(source.overview), sqlBlob(beat), sqlBlob(quick), sqlBlob(loopBlob), sqlNumber(source.activeLoops))
 	locked := "NULL"
 	if source.locked.Valid {
@@ -715,6 +720,9 @@ func stemsCarrySQL(source perfRow, copies []perfRow, sound stemsSound) (statemen
 		}
 		fmt.Fprintf(&out, "UPDATE PerformanceData SET %s WHERE trackId=@ID AND trackId=%d AND (SELECT uuid FROM Information)=%s AND quickCues IS %s AND loops IS %s",
 			strings.Join(set, ", "), c.id, sqlText(c.uuid), sqlBlob(c.cues), sqlBlob(c.loops))
+		if loopBlob != nil {
+			fmt.Fprintf(&out, " AND activeOnLoadLoops IS %s", sqlNumber(c.activeLoops))
+		}
 		if regrid {
 			fmt.Fprintf(&out, " AND beatData IS %s;\n", sqlBlob(c.beat))
 			fmt.Fprintf(&out, "UPDATE Track SET bpm=%s, bpmAnalyzed=%s WHERE id=@ID AND changes()>0;\n", sqlNumber(source.bpm), sqlNumber(source.bpmAnalyzed))

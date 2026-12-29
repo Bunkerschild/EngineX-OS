@@ -41,6 +41,8 @@ func stemsFiles(source perfRow, streams []string) (files []string) {
 	return files
 }
 
+var compareStemsAudio = deemixclient.SameAudio
+
 // stemsSameSound compares the copy with the song as it was prepared. source holds the length Engine counted for it and the size of the file
 // it analysed; files (stemsFiles) may be that one. A file of that size is it: with the audio of the copy, or else compared with the copy
 // sample by sample. Without one, only the very same length says that it is the same sound. ear paces and pauses the decoding; without one
@@ -96,7 +98,10 @@ func stemsSameSound(ctx context.Context, source perfRow, copies []perfRow, copyP
 	size := source.bytes.Int64
 	var others []string
 	for _, p := range files {
-		if same, err := deemixclient.SameAudio(copyPath, p); err != nil || !same {
+		if ear == nil { // even identical tagged files can take seconds to read
+			return none, errStemsListen
+		}
+		if same, err := compareStemsAudio(copyPath, p); err != nil || !same {
 			others = append(others, p)
 			continue
 		}
