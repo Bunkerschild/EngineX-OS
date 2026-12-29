@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Cd1s/EngineX-OS/pkg/enginedb"
 )
@@ -216,17 +217,19 @@ func TestAnEjectSavesTheWaitingEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	defer func() { _ = engine.Process.Kill(); _ = engine.Wait() }()
+	go func() { _ = engine.Wait() }() // a killed program that nobody waits for keeps no file open, but stays in the list
+	defer func() { _ = engine.Process.Kill() }()
 	if w := ask(save+drive, unit); w.Code != http.StatusBadRequest || genre() != was {
 		t.Fatalf("the library is open: status %d %s, genre %q", w.Code, w.Body, genre())
 	}
 	if q := drivesNow(t, s)[drive].Queued; q == nil || q.Total != 1 || q.Why != "" {
 		t.Fatalf("after a try that came too early: %+v", q)
 	}
-	_ = engine.Process.Kill()
-	_ = engine.Wait()
+	// Engine asks for the unmount a little before the last of its threads has closed the library.
+	closed := time.AfterFunc(250*time.Millisecond, func() { _ = engine.Process.Kill() })
+	defer closed.Stop()
 	if w := ask(save+drive, unit); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"saved":1`) || genre() != "Polka" {
-		t.Fatalf("the next try: status %d %s, genre %q", w.Code, w.Body, genre())
+		t.Fatalf("closed while it is asked: status %d %s, genre %q", w.Code, w.Body, genre())
 	}
 	if enginedb.HasPending(root) {
 		t.Fatal("the edit still waits")
