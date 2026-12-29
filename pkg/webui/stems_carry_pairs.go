@@ -350,16 +350,22 @@ func (s *Server) carryBack(copyPath string) {
 		}
 		return
 	}
+	held := prepDigest(*mine)
 	if note.CopyID != 0 && !note.sameRow(mine) {
+		if workChanged(held, note.Base.Copy) {
+			log.Printf("stream-sync: stems cues: work left on the copy, its library or track number changed")
+		}
 		return
 	}
 	row := note.row(s.streamedRows(ctx, "t.path = ?", []any{note.Path}, func(path, _ string) bool { return path == note.Path }))
 	note.settle(copyPath, row, mine)
 	if note.Next != nil {
+		if workChanged(held, note.Base.Copy) {
+			log.Printf("stream-sync: stems cues: work left on the copy, the previous handover could not be confirmed")
+		}
 		return
 	}
 	note.remember(mine)
-	held := prepDigest(*mine)
 	was := note.Base.Copy
 	note.freshBanks(held)
 	if !workChanged(held, note.Base.Copy) {

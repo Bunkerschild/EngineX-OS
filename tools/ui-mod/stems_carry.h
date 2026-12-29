@@ -185,17 +185,13 @@ static const char *sc_stems_carry_fill(const struct sc_rbx_sqlite *q, void *db, 
     snprintf(file, sizeof file, "%s/%s", sc_stems_carry_dir, key);
     char *sql = sc_stems_carry_sql(file, track, sc_stems_carry_age(key));
     if (!sql) return NULL;
-    int rc, own;
+    int rc;
     /* Another connection of Engine's may be writing: wait a moment, as the other fills do. */
     for (int tries = 0;; tries++) {
         row.rows = 0;
-        /* Only a transaction we start can be acknowledged here. Inside Engine's
-         * transaction the savepoint may still be rolled back after this read. */
-        own = !q->exec(db, "BEGIN", NULL, NULL, NULL);
         rc = q->exec(db, sql, sc_stems_carry_count, &row, NULL);
-        if (!rc && own) rc = q->exec(db, "COMMIT", NULL, NULL, NULL);
         if (!rc) break;
-        q->exec(db, own ? "ROLLBACK" : "ROLLBACK TO sc_stems_carry; RELEASE sc_stems_carry", NULL, NULL, NULL);
+        q->exec(db, "ROLLBACK TO sc_stems_carry; RELEASE sc_stems_carry", NULL, NULL, NULL);
         if ((rc & 0xff) != 5 /* SQLITE_BUSY */ || tries >= 40) break;
         const struct timespec pause = {0, 5 * 1000 * 1000};
         nanosleep(&pause, NULL);
@@ -205,13 +201,12 @@ static const char *sc_stems_carry_fill(const struct sc_rbx_sqlite *q, void *db, 
     if (row.rows != 2 || row.changes[1] == row.changes[0]) {
         /* A streamed row that is no longer as it was read: these statements are never run again. (A copy's stay: Engine
          * may not have made the row's data yet, and they are gone in minutes.) */
-        if (own && !strncmp(key, "u-", 2)) {
+        if (!strncmp(key, "u-", 2)) {
             unlink(file);
             sc_stems_carry_tidy();
         }
         return "left alone (the row has changed)";
     }
-    if (!own) return "filled"; /* leave the guarded statements pending until a committed read */
     mkdir(sc_stems_carried_dir, 0755);
     char note[256], text[96];
     snprintf(note, sizeof note, "%s/%s", sc_stems_carried_dir, key);

@@ -96,6 +96,19 @@ func stemsSameSound(ctx context.Context, source perfRow, copies []perfRow, copyP
 	}
 	near := func(a, b int64) bool { return max(a, b)-min(a, b) <= stemsCarrySlack }
 	size := source.bytes.Int64
+	// The downloaded file and its copy are often hard links. Check every
+	// candidate before queuing any read behind another song.
+	if copyInfo, err := os.Stat(copyPath); err == nil {
+		for _, p := range files {
+			st, err := os.Stat(p)
+			if err == nil && os.SameFile(copyInfo, st) && (size > 0 || length == prepared) {
+				if !counted {
+					length = prepared
+				}
+				return stemsSound{samples: length, how: "the same file as the stream"}, nil
+			}
+		}
+	}
 	var others []string
 	for _, p := range files {
 		if ear == nil { // even identical tagged files can take seconds to read

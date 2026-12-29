@@ -697,7 +697,7 @@ func TestStemsCarryWaitsForTheScreen(t *testing.T) {
 }
 
 func TestStemsCarryKeepsTheOriginalWork(t *testing.T) {
-	for _, change := range []string{"new library", "new row", "blank copy", "rollback", "different cue and grid", "loop switch"} {
+	for _, change := range []string{"new library", "new row", "blank copy", "rollback", "rollback before analysis", "different cue and grid", "loop switch"} {
 		t.Run(change, func(t *testing.T) {
 			d := newCarryDeck(t, carrySong(carryLen))
 			blank := func(cue, grid float64) {
@@ -707,8 +707,10 @@ func TestStemsCarryKeepsTheOriginalWork(t *testing.T) {
 			}
 			was := d.row(t, true)
 			switch change {
-			case "rollback":
-				blank(0, 0)
+			case "rollback", "rollback before analysis":
+				if change == "rollback" {
+					blank(0, 0)
+				}
 				d.carry()
 				d.exec(t, d.own, "BEGIN")
 				d.fill(t, d.own, stemsCarryKey(d.copyPath), "uuid-own", 1)
@@ -738,6 +740,14 @@ func TestStemsCarryKeepsTheOriginalWork(t *testing.T) {
 				d.exec(t, d.prepared, "UPDATE PerformanceData SET activeOnLoadLoops=1 WHERE trackId=4")
 			}
 			got := d.loadStream(t)
+			if strings.HasPrefix(change, "rollback") {
+				if !stemsMarked(stemsCarryKeys(d.copyPath), d.row(t, false)) || d.statements() != "" {
+					t.Fatal("expected only the receipt after rollback")
+				}
+				if retry := hotOf(t, d.loadCopy(t)); !reflect.DeepEqual(retry, carryHot) {
+					t.Errorf("the receipt stopped the next handover: %v", retry)
+				}
+			}
 			if change == "loop switch" && got.activeLoops.Float64 != 1 {
 				t.Errorf("active loops %v, want 1", got.activeLoops)
 			}
@@ -750,6 +760,56 @@ func TestStemsCarryKeepsTheOriginalWork(t *testing.T) {
 				t.Fatalf("got pads %v loops %v cue %v grid %v, want %v %v %v %v", hot, loops, cue, grid, want, saved, start, beat)
 			}
 		})
+	}
+}
+
+func TestStemsCarryFindsTheSameFileWhileListening(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen))
+	link := filepath.Join(t.TempDir(), "again.wav")
+	if err := os.Link(d.copyPath, link); err != nil {
+		t.Fatal(err)
+	}
+	source := d.row(t, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel() // another song occupies the listener for the entire load
+	d.s.stemsEar.turn = make(chan struct{}, 1)
+	d.s.stemsEar.turn <- struct{}{}
+	defer func() { <-d.s.stemsEar.turn }()
+	if _, ok := d.s.soundOfPair(ctx, source, nil, d.copyPath, []string{d.stream, link}); !ok {
+		t.Fatal("a hard link after another candidate waited for the listener")
+	}
+}
+
+func TestStemsCarryReusesWhatWasHeard(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen)[1105:])
+	row := d.row(t, true)
+	other := filepath.Join(t.TempDir(), "another.wav")
+	carryWAV(t, other, carrySong(carryLen))
+	before, ok := d.s.soundOfPair(t.Context(), row, nil, d.copyPath, []string{d.stream})
+	if !ok || before.shift != -1105 {
+		t.Fatal(before, ok)
+	}
+	if after, ok := d.s.soundOfPair(t.Context(), row, nil, d.copyPath, []string{d.stream, other}); !ok || after != before {
+		t.Fatal(after, ok)
+	}
+	if n := len(d.s.stemsEar.pairs); n != 1 {
+		t.Fatalf("%d comparisons after an unrelated download", n)
+	}
+}
+
+func TestStemsCarryRemembersAClearWhenTheSoundDiffers(t *testing.T) {
+	d := newCarryDeck(t, carrySong(carryLen))
+	d.loadCopy(t)
+	d.carry()
+	d.exec(t, d.own, "UPDATE PerformanceData SET quickCues=?, loops=?, trackData=? WHERE trackId=1",
+		carryCues(t, nil, 120007, true), carryLoops(nil), carryTrackData(t, carryLen))
+	d.djSets(t, true, 1, 55000)
+	other := carrySong(carryLen)
+	slices.Reverse(other)
+	carryWAV(t, d.copyPath, other)
+	d.carry()
+	if note := loadStemsPair(d.copyPath); note == nil || note.Base.Copy.Hot != [8]string{} || note.Base.Copy.Loops != [8]string{} {
+		t.Fatal("the failed comparison forgot that the copy was empty")
 	}
 }
 

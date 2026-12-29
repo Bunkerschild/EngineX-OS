@@ -86,9 +86,10 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 		return
 	}
 	mine := firstAnalysed(c.copies)
-	if note := loadStemsPair(copyPath); note != nil && mine != nil && (note.CopyID == 0 || note.sameRow(mine)) {
-		if row := note.row(c.rows); row != nil {
-			s.carryOn(ctx, note, row, mine, c.copies, copyPath, streams)
+	pending := loadStemsPair(copyPath)
+	if pending != nil && mine != nil && (pending.CopyID == 0 || pending.sameRow(mine)) {
+		if row := pending.row(c.rows); row != nil {
+			s.carryOn(ctx, pending, row, mine, c.copies, copyPath, streams)
 			return
 		}
 	}
@@ -115,7 +116,10 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 		if cues.hotCues() > 0 || loops.set() > 0 {
 			return // the DJ's own: never overwritten
 		}
-		if stemsMarked(stemsCarryKeys(copyPath), row) {
+		// Engine may have rolled back even the first analysis after the hook left its receipt.
+		retry := len(row.track) == 0 && pending != nil && pending.Next != nil && pending.To == "copy" &&
+			(pending.CopyID == 0 || pending.sameRow(&row)) && pending.row(c.rows) == source
+		if !retry && stemsMarked(stemsCarryKeys(copyPath), row) {
 			return // it was carried over once: from then on each keeps its own
 		}
 	}
@@ -152,6 +156,7 @@ func (s *Server) carryPrepared(ctx context.Context, uris []string, official stri
 func (s *Server) carryOn(ctx context.Context, note *stemsPair, row, mine *perfRow, copies []perfRow, copyPath string, streams []string) {
 	note.settle(copyPath, row, mine)
 	theirs, held := prepDigest(*row), prepDigest(*mine)
+	was := note.Base.Copy
 	note.freshBanks(held)
 	switch {
 	case !workChanged(theirs, note.Base.Stream) || !analysed(row):
@@ -160,6 +165,13 @@ func (s *Server) carryOn(ctx context.Context, note *stemsPair, row, mine *perfRo
 			log.Printf("stream-sync: stems cues: both the streamed song and its copy with Stems have new work: each keeps its own")
 		}
 	default:
+		// Even if the comparison or the move fails, the next pad starts a fresh bank.
+		if was != note.Base.Copy {
+			if err := saveStemsPair(copyPath, note); err != nil {
+				log.Printf("stream-sync: stems cues: %v", err)
+				return
+			}
+		}
 		sound, ok := s.soundOfPair(ctx, *row, copies, copyPath, streams)
 		if !ok {
 			return
@@ -197,11 +209,11 @@ func (s *Server) soundOfPair(ctx context.Context, source perfRow, copies []perfR
 	// The download the Stems were made from stands beside their folder; then the gateway's own file, and what Engine holds of its streams.
 	cache := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(copyPath))), filepath.Base(filepath.Dir(copyPath))+filepath.Ext(copyPath))
 	files := stemsFiles(source, append(append([]string{cache}, streams...), s.engineStreams()...))
-	key := stemsPairKey(source, copyPath, files...)
+	key := stemsPairKey(source, copyPath)
 	sound, err := stemsSameSound(ctx, source, copies, copyPath, files, nil)
 	switch {
 	case errors.Is(err, errStemsListen):
-		heard := s.compareByEar(key, func(ctx context.Context, ear analyzer.Ticker) (stemsSound, error) {
+		heard := s.compareByEar(key, stemsFileKey(files), func(ctx context.Context, ear analyzer.Ticker) (stemsSound, error) {
 			return stemsSameSound(ctx, source, copies, copyPath, files, ear)
 		})
 		if heard == nil {
@@ -218,7 +230,7 @@ func (s *Server) soundOfPair(ctx context.Context, source perfRow, copies []perfR
 		}
 		return heard.sound, heard.err == nil // an error was said once, where it was heard
 	case err != nil:
-		if s.stemsEar.refused(key, err) {
+		if s.stemsEar.refused(key+"\x00refused"+stemsFileKey(files), err) {
 			log.Printf("stream-sync: stems cues: not carried over: %v", err)
 		}
 		return stemsSound{}, false
