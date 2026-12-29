@@ -106,6 +106,31 @@ static void check(const struct sc_filter_endstop_layout *l, size_t size) {
             assert(sc_filter_endstop_float(p, l->out_target) == 1.0f);
         }
     }
+    // A settled 60 Hz bin covers more than the exact left endpoint.
+    at_stop(p, 1);
+    store_float(p, l->lpf_target, 0.002f);
+    assert(!sc_filter_endstop_before(p, l, set_target));
+    assert(sc_filter_endstop_float(p, l->out_target) == 0.0f);
+    // A stale 60 Hz bin must not mute beyond the first bin boundary.
+    store_float(p, l->lpf_target, 0.01f);
+    assert(!sc_filter_endstop_before(p, l, set_target));
+    assert(sc_filter_endstop_float(p, l->out_target) == 1.0f);
+
+    at_stop(p, 0);
+    store_u32(p, l->hpf_cutoff, 17414);
+    assert(!sc_filter_endstop_before(p, l, set_target));
+    assert(sc_filter_endstop_float(p, l->out_target) == 0.0f);
+    p[l->at_endstop] = 0;
+    assert(!sc_filter_endstop_before(p, l, set_target));
+    assert(sc_filter_endstop_float(p, l->out_target) == 1.0f);
+    store_u32(p, l->hpf_cutoff, 20000);
+    store_float(p, l->hpf_target, 0.997f);
+    assert(!sc_filter_endstop_before(p, l, set_target));
+    assert(sc_filter_endstop_float(p, l->out_target) == 0.0f);
+    store_float(p, l->hpf_target, 0.984f);
+    assert(!sc_filter_endstop_before(p, l, set_target));
+    assert(sc_filter_endstop_float(p, l->out_target) == 1.0f);
+
     store_u32(p, l->mode, 1);
     set_target(p + l->out_smoother, 0.7f);
     p[l->at_endstop] = 1;
