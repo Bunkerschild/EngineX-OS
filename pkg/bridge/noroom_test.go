@@ -210,6 +210,39 @@ func TestRoomOfAnEmptyLibraryAndOfOneTheUnitKeeps(t *testing.T) {
 	}
 }
 
+// A library made on the unit while a drive was full must not replace a
+// Database2 with recovery files or other data added after that insert.
+func TestRoomMoveDoesNotSweepOtherDatabaseFiles(t *testing.T) {
+	kept := t.TempDir()
+	testfixture.Write(t, kept, "Database2/m.db", make([]byte, 5<<20))
+	setFree(t, 15<<20)
+	mount := stick(t)
+	if a := askRoom(t, mount, kept); a != RoomMove {
+		t.Errorf("no Database2: got %d, want %d", a, RoomMove)
+	}
+	sqlFile(t, filepath.Join(dbDir(mount), "m.db"), `CREATE TABLE Information(uuid TEXT)`, `INSERT INTO Information VALUES('e')`,
+		`CREATE TABLE Track(id INTEGER PRIMARY KEY AUTOINCREMENT)`, `CREATE TABLE Playlist(id INTEGER)`)
+	sqlFile(t, filepath.Join(dbDir(mount), "hm.db"), `CREATE TABLE HistorylistEntity(id INTEGER)`)
+	if a := askRoom(t, mount, kept); a != RoomMove {
+		t.Errorf("only empty library and history: got %d, want %d", a, RoomMove)
+	}
+	for _, name := range []string{asideName, asideState, "m.db.bak", "stm.db", "OverviewData/song.rgb"} {
+		t.Run(name, func(t *testing.T) {
+			mount := stick(t)
+			testfixture.Write(t, dbDir(mount), name, []byte("keep these bytes"))
+			was := stickTree(t, mount)
+			if a := askRoom(t, mount, kept); a != RoomOwn {
+				t.Errorf("would replace Database2: got %d, want %d", a, RoomOwn)
+			}
+			setFree(t, 1<<20)
+			if a := askRoom(t, mount, kept); a != RoomNone {
+				t.Errorf("full: got %d, want %d", a, RoomNone)
+			}
+			wantTree(t, "the drive with a recovery or data file", was, stickTree(t, mount))
+		})
+	}
+}
+
 // smallStick is a real file system of that size with a rekordbox export and some of the DJ's own files.
 func smallStick(t *testing.T, kb, songs int) string {
 	t.Helper()
