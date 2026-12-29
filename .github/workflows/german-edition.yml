@@ -2,9 +2,6 @@ name: Build EngineX German Edition
 run-name: ${{ inputs.model || 'ALL' }} German Edition · ${{ github.run_number }}
 
 on:
-  push:
-    branches: [feature/german-localization]
-    paths: ['.github/workflows/german-edition.yml', 'tools/buildhost/**', 'tools/ui-mod/**']
   workflow_dispatch:
     inputs:
       model:
@@ -47,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON((inputs.model == 'ALL' || github.event_name == 'push') && '["GEN2","AZ04","SC5000","SC6000","PRIME4"]' || '["single"]') }}
+        group: ${{ fromJSON((inputs.model == 'ALL') && '["GEN2","AZ04","SC5000","SC6000","PRIME4"]' || '["single"]') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
@@ -67,7 +64,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || 'feature/german-localization' }}
+          ref: feature/german-localization
           persist-credentials: false
 
       - name: Build and verify selected German images

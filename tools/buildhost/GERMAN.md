@@ -1,42 +1,74 @@
-# EngineX German Edition auf GitHub Actions
+# EngineX German Edition für 16 Modelle
 
-Der manuelle Job baut ein unsigniertes Testpaket für **PRIME 4+ (JC11S) mit Engine OS 5.4.0**.
-Er liest immer `feature/german-localization`. Den verwendeten Commit findest du im Job und in `BUILD.txt`.
-Es gibt weder einen automatischen Release noch eine Installation.
+Basis ist Engine OS 5.4.0 mit EngineX OS 5.4.0.5-r10. Die Sprache und die optionale QWERTZ-Tastatur sind unabhängig voneinander wählbar.
+Die Suchschaltfläche zeigt auf Deutsch „Abbr.“. In anderen Dialogen bleibt „Abbrechen“ erhalten.
 
-## Start
+## Modell auswählen
 
-1. Im Fork unter **Actions** die Workflows bei Bedarf aktivieren.
-2. **Build EngineX German Edition → Run workflow** öffnen, den Workflow auf `main` und das Modell `PRIME4PLUS` wählen.
-3. Für einen reinen Probelauf das Feld `recipient` leer lassen. Der Runner baut und prüft das Image und verwirft es danach.
-4. Für einen Download nur den öffentlichen **age**-Empfänger eintragen. Das Feld ist öffentlich sichtbar. Niemals einen privaten Schlüssel eingeben.
+| Gerät | Auswahl in GitHub Actions | Board | Image |
+|---|---|---|---|
+| Denon DJ PRIME 4+ | `PRIME4PLUS` | JC11S | Gen 2, ARMv7 |
+| Numark Mixstream Pro Go | `MIXSTREAMPROGO` | NH10 | Gen 2, ARMv7 |
+| Numark Mixstream Pro+ | `MIXSTREAMPROPLUS` | NH08S | Gen 2, ARMv7 |
+| Denon DJ PRIME GO+ | `PRIMEGOPLUS` | JP11S | Gen 2, ARMv7 |
+| Denon DJ SC LIVE 2 | `SCLIVE2` | JP20 | Gen 2, ARMv7 |
+| Denon DJ SC LIVE 4 | `SCLIVE4` | JP21 | Gen 2, ARMv7 |
+| Denon DJ PRIME 4 G2 | `PRIME4G2` | JP24 | Gen 2, ARM64 |
+| Rane SYSTEM ONE | `SYSTEMONE` | RMZ2 | Gen 2, ARM64 |
+| Denon DJ SC5000 Prime | `SC5000` | JP07 | Gen 1, AZ01 |
+| Denon DJ SC5000M Prime | `SC5000M` | JP08 | Gen 1, AZ01 |
+| Denon DJ PRIME GO | `PRIMEGO` | JP11 | Gen 1, AZ01 |
+| Denon DJ SC6000 Prime | `SC6000` | JP13 | Gen 1, AZ01 |
+| Denon DJ SC6000M Prime | `SC6000M` | JP14 | Gen 1, AZ01 |
+| Denon DJ PRIME 4 | `PRIME4` | JC11 | Gen 1, AZ01 |
+| Denon DJ PRIME 2 | `PRIME2` | JC16 | Gen 1, AZ01 |
+| Numark Mixstream Pro | `MIXSTREAMPRO` | NH08 | Gen 1, AZ01 |
 
-Mit [age](https://github.com/FiloSottile/age) einmalig lokal ein Schlüsselpaar anlegen. Den privaten Schlüssel geschützt außerhalb des Git-Verzeichnisses aufbewahren. Die zweite Zeile gibt den öffentlichen Wert mit dem Präfix `age1` aus.
+## Start über GitHub Actions
+
+1. Im Fork [Build EngineX German Edition](https://github.com/Bunkerschild/EngineX-OS/actions/workflows/german-edition.yml) öffnen und **Run workflow** auf `main` wählen. Der Workflow liest die Quellen aus `feature/german-localization`. Der Commit steht im Job und in `BUILD.txt`.
+2. Das genaue Modell wählen oder mit `ALL` alle 16 Images in fünf Gruppen bauen und prüfen. `ALL` ist ein reiner Testlauf ohne Download.
+3. Das Feld `recipient` leer lassen, um die Images nach der Prüfung zu verwerfen. Für einen einzigen Download ein konkretes Modell und nur einen öffentlichen [age](https://github.com/FiloSottile/age)-Empfänger angeben. Das Feld ist öffentlich sichtbar. Niemals einen privaten Schlüssel eingeben.
+
+Ein Schlüsselpaar einmalig lokal außerhalb des Git-Verzeichnisses erzeugen und nur den öffentlichen Wert mit dem Präfix `age1` verwenden.
 
 ```sh
-age-keygen -o jc11s.key
-age-keygen -y jc11s.key
+age-keygen -o enginex.key
+age-keygen -y enginex.key
 ```
 
-Nach erfolgreichem Lauf das Artefakt innerhalb von drei Tagen herunterladen. Zuerst das äußere GitHub-ZIP entpacken, dann die darin liegende Datei lokal entschlüsseln.
+Das GitHub-Artefakt innerhalb von drei Tagen herunterladen und das äußere ZIP entpacken. Beispiel für den Mixstream Pro Go, beim PRIME 4+ stattdessen `JC11S` verwenden.
 
 ```sh
-age -d -i jc11s.key -o JC11S.zip JC11S.zip.age
-unzip JC11S.zip -d JC11S
-cd JC11S
+age -d -i enginex.key -o NH10.zip NH10.zip.age
+unzip NH10.zip -d NH10
+cd NH10
 sha256sum -c SHA256SUMS.txt
 ```
 
-Das innere ZIP enthält das Update-Image, die optionale QWERTZ-Mod, die Prüfsummen, die Buildkennung und `test-results.zip`.
-Die Verschlüsselung schützt den Download. Sie ersetzt keine Release-Signatur.
+Das innere ZIP enthält ein unsigniertes Testimage, die [QWERTZ-Mod](../../docs/mods/src/keyboard-german/README.md), Prüfsummen, Buildkennung und Testprotokolle. Die Verschlüsselung schützt den Download. Sie ersetzt keine Release-Signatur. Es gibt keine automatische Veröffentlichung oder Installation.
 
-## Was der Job prüft
+## Einzelnes Modell lokal mit Docker bauen
 
-- Er nutzt den ARM64-Buildcontainer des Projekts ohne privilegierten Modus. Er kompiliert die Go-Suite und beide armhf-Hooks neu.
-- Wie der vollständige Build zieht er die gemeinsamen Bildschirmressourcen und den Startbildschirm aus dem offiziellen SC5000-Image 5.4.0. Der SHA-256-Wert stammt aus `firmware.sha256`. Das Ergebnis ist ausschließlich für JC11S.
-- Aus dem anhand seines fest hinterlegten SHA-256-Werts geprüften PRIME-4+-Release `v5.4.0.5-r10` kommen sieben unveränderte Programme für Dateisysteme, Audio und Startvideo. Der Job übernimmt die englischen Seiten von r10 für die Mod-Kompatibilität. Die vollständige private Seitenhistorie früherer Versionen ist darin nicht enthalten.
-- Der Testbuild behält die Versions- und Tagkennung der Basis für die Updateprüfung bei. Die Datei hat denselben Namen wie das Upstream-Image. Für den Vergleich separate Ordner benutzen. Ein späteres Upstream-Update kann die deutsche Version ersetzen.
-- Die Prüfungen umfassen Go- und Sprachtests, das Entpacken aller fünf Sprachen samt Ultra-Varianten, Modell, Manifest, SHA-256, ARM-Binärdateien und Shell-Syntax. Bei einem Fehler wird kein Artefakt hochgeladen.
-- Das Update ist ein Gen-2-Datenpaket. Bootverhalten, Audio, Grafik und reale Bedienung benötigen weitere [Sandbox- und Gerätetests](../../docs/PRIME4PLUS-DE.md). Die erste Installation auf einem Gerät mit Herstellerfirmware ist ein eigener Vorgang.
+In einem sauberen Checkout von `feature/german-localization` ausführen. Der Container braucht ARM64, auf x86-64 eine funktionierende ARM64-Emulation. Der erste Build lädt die Referenzimages herunter. Den Ausgabeordner außerhalb des Checkouts anlegen. Er enthält das unverschlüsselte ZIP.
 
-Bei einem Versionswechsel die Referenzdatei, Prüfsummen und Hilfsprogramme neu prüfen. Die Versionskontrolle im Skript stoppt den Job bei einer anderen EngineX-Version.
+```bash
+set -eu
+model=MIXSTREAMPROGO
+out=$(mktemp -d)
+docker build --platform linux/arm64 -t enginex-de tools/buildhost
+docker run --rm --platform linux/arm64 --security-opt=no-new-privileges \
+  -v "$PWD:/src:ro" -v "$out:/output" \
+  -e MODEL="$model" -e GROUP=single -e SOURCE_COMMIT="$(git rev-parse HEAD)" \
+  -e PYTHONDONTWRITEBYTECODE=1 enginex-de bash tools/buildhost/german-edition.sh
+ls -lh "$out"
+```
+
+## Umfang der Prüfung
+
+- Der Job baut die Go-Suite und beide Hooks für die Zielarchitektur. Die gemeinsamen QML-Ressourcen stammen wie im Upstream-Build aus dem offiziellen SC5000-Image. Für die Herstellerimages gelten die SHA-256-Werte aus `firmware.sha256`.
+- Die erste Generation nutzt den AZ01-Release-Packer des Projekts ohne zusätzlichen SSH-Schlüssel. Die Gruppen SC5000, SC6000 und PRIME4 erhalten ihren eigenen Startbildschirm. Der Job prüft Modellkompatibilität, unveränderte übrige Partitionen, Version, Hooks und Sprachdateien im eingebauten Dateisystem.
+- Die zweite Generation erhält ein modellgebundenes Datenpaket. Geprüft werden Kopfzeile, Manifest, SHA-256, ELF-Architektur, Skripte und Startvideo. SYSTEM ONE verwendet Hochformat.
+- Als Referenz dienen die in `german-models.json` festgelegten r10-Images. Der Build übernimmt unveränderte Hilfsprogramme der jeweiligen Architektur und für Gen 1 das passende HFS+-Kernelmodul. Die englischen r10-Seiten dienen der Mod-Kompatibilität. Die vollständige private Seitenhistorie früherer Versionen fehlt.
+- Der Job entpackt alle fünf Sprachen einschließlich Ultra, vergleicht sie mit den erzeugten Dateien und prüft die beiden Suchschaltflächen. Versionskennung und Dateiname entsprechen der Upstream-Basis. Getrennte Ausgabeordner verhindern Verwechslungen. Ein späteres Upstream-Update kann die deutsche Version ersetzen.
+- Gen-2-Erstinstallation, Boot, Audio, Grafik, Touch und echte Bildschirmbreiten benötigen ein geeignetes Gerät. Der [Hardwaretest auf dem PRIME 4+](../../docs/PRIME4PLUS-DE.md) bezieht sich auf einen lokalen Build. Andere Modelle sind bislang nur für automatisierte Tests erfasst.

@@ -7,6 +7,13 @@ Die folgenden Schritte sind für ein isoliertes Testsystem gedacht. Die Kompatib
 
 Für den manuellen Build auf GitHub gibt es die [Anleitung zu GitHub Actions](../tools/buildhost/GERMAN.md).
 
+## Hardwaretest vom 29.12.2026
+
+Ein lokaler Build aus einer Debian-13-VM mit Docker lief auf einem PRIME 4+ mit Engine OS 5.4.0.
+Beim Gerätetest bestanden Start, Persistenz, UI, WebUI, Tastaturwechsel, Zeichensatz, alle Leistungsmodi und Audiobetrieb.
+In der Suche war „Abbrechen“ als „Abbrech“ zu sehen. Die neue Kurzform „Abbr.“ ist beim nächsten Gerätetest zu prüfen, auch nach einem Sprachwechsel.
+Der genaue Commit des getesteten Builds ist unbekannt. Die Ergebnisse beziehen sich auf dieses Gerät.
+
 ## 1. Testumgebung
 
 Im Wurzelverzeichnis eines frischen Checkouts von `feature/german-localization` arbeiten.
