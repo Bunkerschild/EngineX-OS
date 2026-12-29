@@ -96,12 +96,21 @@ static const char *statement_sql(void *s) { (void)s; return "SELECT id, isAnalyz
 static const char *db_filename(void *db, const char *name) { (void)name; return db; }
 static const char *library_uuid = "7f3c2a10-0000-4000-8000-000000000001";
 static int queries;
+static int reopen_during_uuid;
 static int fake_exec(void *db, const char *sql, int (*cb)(void *, int, char **, char **), void *arg, char **err) {
     (void)db, (void)err;
     assert(!strcmp(sql, "SELECT uuid FROM Information LIMIT 1"));
     queries++;
+    if (reopen_during_uuid) { reopen_during_uuid = 0; sc_rbb_link_opened(); }
     char *v = (char *)library_uuid, *n = "uuid";
     return cb(arg, 1, &v, &n);
+}
+
+static int picture_during_reopen(const char *db, const char *uuid, uint64_t epoch, int64_t id, uint8_t raw[SC_RBB_RAW_LEN]) {
+    (void)db; (void)uuid; (void)epoch; (void)id;
+    memset(raw, 0, SC_RBB_RAW_LEN);
+    sc_rbb_link_opened();
+    return SC_RBB_ASK_PICTURE;
 }
 
 static long long ms(void) {
@@ -322,6 +331,25 @@ int main(void) {
 
     // The library opened again (the stick may have been to a computer): everything is asked anew.
     sc_rbb_link_opened();
+    uint64_t reopened_gen = 0;
+    if (sc_rbb_link_known(net, &reopened_gen) >= 0) {
+        fputs("reopened library still returned the old UUID to the screen\n", stderr);
+        return 1;
+    }
+    reopen_during_uuid = 1;
+    if (sc_rbb_link_of((void *)net, net, &reopened_gen) >= 0) {
+        fputs("a UUID read that overlapped the reopen was accepted\n", stderr);
+        return 1;
+    }
+    const int reopened_slot = sc_rbb_link_of((void *)net, net, &reopened_gen);
+    assert(reopened_slot >= 0);
+    int (*old_ask)(const char *, const char *, uint64_t, int64_t, uint8_t *) = sc_rbb_link_ask;
+    sc_rbb_link_ask = picture_during_reopen;
+    uint8_t reopened_picture[SC_RBB_BLOB_LEN];
+    const int got_old = sc_rbb_fetch_link(reopened_slot, reopened_gen, 88888, reopened_picture);
+    sc_rbb_link_ask = old_ask;
+    assert(!got_old && !sc_rbb_peek_link(reopened_slot, reopened_gen, 88888, reopened_picture));
+
     answer(PICTURE);
     tone = 90;
     assert(drawn(&r, 90) && count() == 8);
