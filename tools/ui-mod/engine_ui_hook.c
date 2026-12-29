@@ -18169,7 +18169,8 @@ static void install_rekordbox_analysis(uintptr_t base, size_t page) {
     rbx_bind_text_original = rbs_bind_text_stock;
     redirect_function(stage ? HF_RB_BRIDGE : HF_STEMS, api[10], rbx_bind_text, page);
     sc_rbs_enabled = stage;
-    fprintf(stderr, "engine-ui-hook: rekordbox stage fill for drive tracks enabled\n");
+    if (stage) fprintf(stderr, "engine-ui-hook: rekordbox stage fill for drive tracks enabled\n");
+    else fprintf(stderr, "engine-ui-hook: Stems cue carry binding enabled\n");
 }
 #else
 static void install_rekordbox_analysis(uintptr_t base, size_t page) {
@@ -18259,7 +18260,8 @@ static void install_rekordbox_analysis(uintptr_t base, size_t page) {
             redirect_function(stage ? HF_RB_BRIDGE : HF_STEMS, bind_text, rbx_bind_text, page);
             rbx_bind_installed = 1;
             sc_rbs_enabled = stage;
-            fprintf(stderr, "engine-ui-hook: rekordbox stage fill for drive tracks enabled\n");
+            if (stage) fprintf(stderr, "engine-ui-hook: rekordbox stage fill for drive tracks enabled\n");
+            else fprintf(stderr, "engine-ui-hook: Stems cue carry binding enabled\n");
         }
         return;
     }
