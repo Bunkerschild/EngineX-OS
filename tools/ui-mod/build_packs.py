@@ -13028,10 +13028,14 @@ SERVICES_MAIN = """
 		return "#enginex-load=" + n
 	}
 	function scLoadPlays(deck) { const t = root.scTr("/Engine/Deck" + deck + "/PlayState"); return !!(t && t.state) }
+	function scLoadTrackIdentity(deck) {
+		const p = "/Engine/Deck" + deck + "/Track/", uri = root.scTr(p + "TrackUri"), net = root.scTr(p + "TrackNetworkPath")
+		return String(uri && uri.string || net && net.string || "")
+	}
 	// A button that names a deck. A deck that played when it was pressed, with the lock off, is loaded as LOAD does it; one that was started since
 	// keeps its song, and shows the hint of the official software where that shows it. told(): the page's own words, if it is still there.
-	function scLoadMarkTap(deck, played, told) {
-		return scLoadMark(deck, () => !scLoadPlays(deck) || (played && root.scRemoteLock() !== true), () => {
+	function scLoadMarkTap(deck, playingTrack, told) {
+		return scLoadMark(deck, () => !scLoadPlays(deck) || (playingTrack && scLoadTrackIdentity(deck) === playingTrack && root.scRemoteLock() !== true), () => {
 			root.scLoadHint(deck)
 			try { told() } catch (err) {}
 		})
@@ -19341,11 +19345,11 @@ OFFLINE_LIBRARY_OVERLAY = r"""
         scOfflineToastTimer.restart()
     }
 
-    function scOfflineDispatchDeckLoad(deck, trackPath, wasPlaying) {
+    function scOfflineDispatchDeckLoad(deck, trackPath, playingTrack) {
         if (!trackPath || !deck) return
         const prop = Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck%1".arg(deck))
         if (!prop || !prop.translator) return
-        const mark = typeof root !== "undefined" && root && root.scLoadMarkTap ? root.scLoadMarkTap(deck, wasPlaying, scOfflineShowHint) : ""
+        const mark = typeof root !== "undefined" && root && root.scLoadMarkTap ? root.scLoadMarkTap(deck, playingTrack, scOfflineShowHint) : ""
         prop.translator.url = "file://" + String(trackPath).split("/").map(encodeURIComponent).join("/") + mark
         const msg = (typeof root !== "undefined" && root && root.scT)
             ? root.scT("Loaded to Deck %1").arg(deck)
@@ -19372,18 +19376,19 @@ OFFLINE_LIBRARY_OVERLAY = r"""
     // Engine's "Lock Playing Deck" guards LoadToDeck, not the import this page loads with, so it is asked here, with the stock hint
     // (#536). The song is made ready between the tap and the load, and imported after it: a deck started meanwhile keeps the one it
     // plays (here, and in scLoadMarkTap).
-    function scOfflineMayLoad(deck, wasPlaying) {
+    function scOfflineMayLoad(deck, playingTrack) {
         const p = Planck.getProperty("/Client/Preferences/Profile/Application/LockPlayingDeck")
         const locked = !!(p && p.translator) && p.translator.string === "On"
-        if (deck && (!scOfflinePlaying(deck) || (wasPlaying && !locked))) return true
+        if (deck && (!scOfflinePlaying(deck) || (playingTrack && !locked && typeof root !== "undefined" && root.scLoadTrackIdentity && root.scLoadTrackIdentity(deck) === playingTrack))) return true
         scOfflineShowHint()
         return false
     }
 
     function scOfflineLoadToDeck(deck, track) {
         const trackPath = (track && typeof track === "object") ? (track.path || "") : String(track || "")
-        if (!trackPath || !scOfflineActive || !scOfflineMayLoad(deck, true)) return
-        const wasPlaying = scOfflinePlaying(deck)
+        if (!trackPath || !scOfflineActive) return
+        const playingTrack = scOfflinePlaying(deck) && typeof root !== "undefined" && root.scLoadTrackIdentity ? root.scLoadTrackIdentity(deck) : ""
+        if (!scOfflineMayLoad(deck, playingTrack)) return
         const serviceId = (track && typeof track === "object")
             ? (track.service || scOfflineSelectedService || "")
             : (scOfflineSelectedService || "")
@@ -19407,13 +19412,13 @@ OFFLINE_LIBRARY_OVERLAY = r"""
                     if (data && data.path) loadPath = String(data.path)
                 } catch (e) {}
             }
-            if (scOfflineMayLoad(deck, wasPlaying)) scOfflineDispatchDeckLoad(deck, loadPath, wasPlaying)
+            if (scOfflineMayLoad(deck, playingTrack)) scOfflineDispatchDeckLoad(deck, loadPath, playingTrack)
         }
         try {
             x.send(JSON.stringify({ service: serviceId, id: trackId, path: trackPath }))
         } catch (e) {
             if (scOfflinePrepareXhr === x) scOfflinePrepareXhr = null
-            scOfflineDispatchDeckLoad(deck, trackPath, wasPlaying)
+            scOfflineDispatchDeckLoad(deck, trackPath, playingTrack)
         }
     }
 

@@ -30632,7 +30632,7 @@ class ADeckStartedBeforeALoadLandsTest(unittest.TestCase):
     out, with Lock Playing Deck on too. The shipped functions of every place that loads run here; land() is the hook's part
     (deck_keeps_its_song in engine_ui_hook.c), tested against the three Engines in test_stems_import_only.c."""
 
-    NAMES = ("scLoadMark", "scLoadPlays", "scLoadMarkTap", "scLoadHint", "scLoadAsked", "scRemoteLock", "scRemoteKept", "scRemoteExecute", "scRemoteReport",
+    NAMES = ("scLoadMark", "scLoadPlays", "scLoadTrackIdentity", "scLoadMarkTap", "scLoadHint", "scLoadAsked", "scRemoteLock", "scRemoteKept", "scRemoteExecute", "scRemoteReport",
              "scSwapStemmed", "scSwapOfficial", "scLineKeepLoad", "scLineKeepUrl", "scLineKeepDrop", "scLineKeepAbort", "scLineKeepLog",
              "scLineKeepLoadOut", "scLineKeepLoaded", "scLineKeepLoading", "scLineKeepGet")
     HARNESS = r"""
@@ -30646,6 +30646,7 @@ for (let d = 1; d <= 4; d++) {
 }
 const lock = props['/Client/Preferences/Profile/Application/LockPlayingDeck'] = {string: 'On'};
 const plays = d => props['/Engine/Deck' + d + '/PlayState'], hint = d => props['/Engine/Deck' + d + '/NeedleDropSafetyHint'];
+const uri = d => props['/Engine/Deck' + d + '/Track/TrackUri'];
 const controller = {name: '', get objectName() { return this.name }, set objectName(v) { this.name = v; if (typeof scLoadAsked === 'function') scLoadAsked(this) }};
 Object.assign(globalThis, {
     scTr: p => props[p] || null, Planck: {getProperty: p => props[p] ? {translator: props[p]} : null}, Qt: {callLater: f => later.push(f)}, scT: s => s,
@@ -30699,11 +30700,27 @@ assert.equal(land(), 'loaded', 'started and stopped again');
     @unittest.skipUnless(shutil.which("node"), "Node is required for QML handlers")
     def test_the_button_does_what_load_does_on_a_deck_that_played_when_it_was_pressed(self):
         self.play(r"""
-lock.string = 'Off'; plays(1).state = true; tap();
+lock.string = 'Off'; plays(1).state = true; uri(1).string = 'file:///media/CARD/first.mp3'; tap();
 assert.equal(land(), 'loaded', 'the lock is off and the deck played at the tap');
 assert.ok(!hint(1).state);
 tap(); lock.string = 'On';
 assert.equal(land(), 'kept', 'the lock was switched on since');
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for QML handlers")
+    def test_a_different_playing_song_keeps_its_deck_during_offline_load(self):
+        self.play(r"""
+lock.string = 'Off'; plays(1).state = true; uri(1).string = 'file:///media/CARD/a.mp3';
+scOfflineLoadToDeck(1, song);
+uri(1).string = 'file:///media/CARD/b.mp3';
+answer({path: song.path});
+assert.equal(commands.length, 0, 'prepare would replace a different playing song');
+assert.equal(scOfflineToast, 'Pause playback to enable', 'preparation shows the page hint');
+uri(1).string = 'file:///media/CARD/a.mp3'; tap();
+uri(1).string = 'file:///media/CARD/b.mp3';
+assert.equal(land(), 'kept', 'import would replace a different playing song');
+assert.ok(hint(1).state && scLoadHintTimer.runs, 'landing shows the stock deck hint');
+assert.equal(scOfflineToast, 'Pause playback to enable', 'landing also updates the page hint');
 """)
 
     @unittest.skipUnless(shutil.which("node"), "Node is required for QML handlers")
