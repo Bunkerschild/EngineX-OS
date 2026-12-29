@@ -401,6 +401,7 @@ func TestLiveStemsDeckTelemetryFeedEndToEnd(t *testing.T) {
 		postLoopback("/v1/enginex/clock", fmt.Sprintf(`[{"deck":1,"playing":true,"net":"net://unit/USB1/Music/loop-wav.wav","sampleRate":44100,"totalFrames":1764000,"frame":%d,"positionMs":%g%s}]`, int64(sec*44100), sec*1000, loop))
 		waitCoverage(fmt.Sprintf("the pieces from %g s on", sec), func(c stems.DeckLiveCoverage) bool { return inLoop(c, sec) && inLoop(c, sec+4) })
 	}
+	time.Sleep(300 * time.Millisecond) // whatever else is wanted ahead has come, and taken the place of what is not
 	if c := fetchStatus()[1]; !inLoop(c, 16.6556) || !inLoop(c, 20.6556) {
 		t.Fatalf("at the end of the loop the pieces it begins with are gone: %+v", c.ReadyRanges)
 	}

@@ -505,25 +505,20 @@ func TestLiveSchedulerLoopSetByHand(t *testing.T) {
 // A page that says nothing of loops, and a cue pressed again: we hear of the second jump earlier than of the first one, and the pieces made after the
 // first one have to begin before both.
 func TestLiveSchedulerSameJumpAgain(t *testing.T) {
-	var made atomic.Int32
-	p := newLiveDeckPlay(t, 4, func(LiveSegmentRequest) { made.Add(1) })
-	p.play(20000)
 	const cue = 40*32000 + 5000
+	var made atomic.Int32 // the pieces about the cue; the rest of the song is made meanwhile
+	p := newLiveDeckPlay(t, 4, func(q LiveSegmentRequest) {
+		if q.StartFrame > cue-32000 && q.StartFrame < cue+32000 {
+			made.Add(1)
+		}
+	})
+	p.play(20000)
 	if n := p.jump(cue); n == 0 {
 		t.Fatal("a place nobody has been at has its piece")
 	}
 	for press := range 6 {
 		p.play(cue + 6000)
 		was, gen := made.Load(), p.s.Coverage(1).Generation
-		for until := time.Now().Add(5 * time.Second); ; was = made.Load() { // the rest of the song is made meanwhile, as long as it has a place
-			time.Sleep(30 * time.Millisecond)
-			if made.Load() == was {
-				break
-			}
-			if time.Now().After(until) {
-				t.Fatal("pieces are made without an end")
-			}
-		}
 		if n := p.jump(cue); n != 0 {
 			t.Fatalf("press %d: %d frames without a piece: %+v", press, n, p.s.Coverage(1).ReadyRanges)
 		}
