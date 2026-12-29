@@ -39,17 +39,18 @@ type trackGainRefindState struct {
 	roots   string                  // ...these drives,
 	imports int64                   // ...this analyzer.LoudnessImports
 	at      time.Time
-	points  map[string]int                     // library uuid -> songs that were old acquaintances
-	running map[string]bool                    // library uuid -> its pass is on
-	nothing map[string]*analyzer.LoudnessFiles // library uuid -> the readings with which its last pass found nothing
+	points  map[string]int  // library uuid -> songs that were old acquaintances
+	running map[string]bool // library uuid -> its pass is on
+	nothing map[string]bool // library uuid -> no matches in the current file index
 }
 
 // trackGainRefind looks for older readings of job's file, which is about to be measured. What it gives is told the new one.
 func (s *Server) trackGainRefind(job *trackGainJob, st analyzer.FileStamp) func(analyzer.FileLoudness) {
 	r, uuid := &s.refind, job.key.uuid
+	fatTime := trackGainFATTime(job.file)
 	r.mu.Lock()
 	files := s.loudnessFilesLocked()
-	old, sure, ok := files.Find(st)
+	old, sure, ok := files.Find(st, fatTime)
 	r.mu.Unlock()
 	return func(fl analyzer.FileLoudness) {
 		is := analyzer.TrackLoudness{LUFS: math.Round(fl.LUFS*100) / 100, PeakDB: math.Round(max(fl.PeakDB, -200)*100) / 100, PeakKnown: true, Source: analyzer.LoudnessBS1770} // as it is stored
@@ -66,10 +67,10 @@ func (s *Server) trackGainRefind(job *trackGainJob, st analyzer.FileStamp) func(
 			}
 		}
 		if r.points == nil {
-			r.points, r.running, r.nothing = map[string]int{}, map[string]bool{}, map[string]*analyzer.LoudnessFiles{}
+			r.points, r.running, r.nothing = map[string]int{}, map[string]bool{}, map[string]bool{}
 		}
 		r.points[uuid] = max(r.points[uuid]+n, -trackGainRefindPoints)
-		start := r.points[uuid] >= trackGainRefindPoints && !r.running[uuid] && r.nothing[uuid] != r.files
+		start := r.points[uuid] >= trackGainRefindPoints && !r.running[uuid] && !r.nothing[uuid]
 		if start {
 			r.points[uuid], r.running[uuid] = 0, true
 		}
@@ -92,6 +93,7 @@ func (s *Server) loudnessFilesLocked() *analyzer.LoudnessFiles {
 	key, imports := strings.Join(roots, "\x00"), analyzer.LoudnessImports()
 	if r.files == nil || r.roots != key || r.imports != imports || time.Since(r.at) > trackGainRefindFresh {
 		r.files, r.roots, r.imports, r.at = analyzer.LoadLoudnessFiles(roots...), key, imports, time.Now()
+		clear(r.nothing)
 	}
 	return r.files
 }
@@ -145,7 +147,11 @@ func (s *Server) trackGainRefindPass(ctx context.Context, pause func() bool, uui
 			log.Printf("track-gain: loudness sidecar %s: %v", uuid, err)
 			continue
 		}
-		missing := map[int64]analyzer.FileStamp{}
+		type missingFile struct {
+			stamp   analyzer.FileStamp
+			fatTime bool
+		}
+		missing := map[int64]missingFile{}
 		seen, bySize := map[string]bool{}, map[int64][]analyzer.FileStamp{}
 		for _, row := range rows {
 			if !pause() {
@@ -164,21 +170,22 @@ func (s *Server) trackGainRefindPass(ctx context.Context, pause func() bool, uui
 				seen[file] = true
 				bySize[st.Size] = append(bySize[st.Size], st)
 			}
-			if e, ok := idx[row.id]; !ok || !e.ValidFor(fi) {
-				missing[row.id] = st
+			if e, ok := idx[row.id]; !ok || !trackGainValidFor(e, fi, file) {
+				missing[row.id] = missingFile{st, trackGainFATTime(file)}
 			}
 		}
 		found, moved := map[int64]analyzer.LoudnessEntry{}, map[int64]analyzer.LoudnessEntry{}
 		r.mu.Lock() // to the end of the search: the queue adds what it measures
 		old = s.loudnessFilesLocked()
-		for id, st := range missing {
-			e, sure, ok := old.Find(st)
+		for id, m := range missing {
+			st := m.stamp
+			e, sure, ok := old.Find(st, m.fatTime)
 			if !ok {
 				continue
 			}
 			n := 0
 			for _, o := range bySize[st.Size] {
-				if !sure || o.SameFile(st) {
+				if !sure || o.SameFile(st, m.fatTime) {
 					n++
 				}
 			}
@@ -208,7 +215,9 @@ func (s *Server) trackGainRefindPass(ctx context.Context, pause func() bool, uui
 	}
 	if total == 0 && old != nil {
 		r.mu.Lock()
-		r.nothing[uuid] = old
+		if old == r.files {
+			r.nothing[uuid] = true
+		}
 		r.mu.Unlock()
 	}
 }
