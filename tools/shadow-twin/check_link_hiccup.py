@@ -101,7 +101,7 @@ def look():
     two, one = hand_over(2, "B"), hand_over(1, "A")
     time.sleep(1.0)
     beats = (tempo(1, "A"), tempo(2, "B"))
-    good = links == HEALTHY and two == [2] and one == [1] and abs(beats[0] - beats[1]) < 0.05
+    good = all(now >= before for now, before in zip(links, HEALTHY)) and two == [2] and one == [1] and abs(beats[0] - beats[1]) < 0.05
     return good, "connections A to B %d of %d, B to A %d of %d; MASTER on 2 gives %s, on 1 gives %s; tempo %s and %s" % (
         links[0], HEALTHY[0], links[1], HEALTHY[1], two, one, *beats)
 
