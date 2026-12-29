@@ -294,6 +294,20 @@ func TestLiveSchedulerLoopKeepsItsPieces(t *testing.T) {
 	}
 }
 
+func TestLiveSchedulerInfersAnUnreportedRollOnlyWithinResidentMemory(t *testing.T) {
+	const core = int64(32000)
+	track := &liveTrack{core: core, at: 16 * core, ring: &liveRing{slots: make([]liveResident, 8)}}
+	track.moved(8*core, true)
+	if track.loop != (FrameRange{8 * core, 16*core + 1}) {
+		t.Fatalf("in-memory roll was not retained: %+v", track.loop)
+	}
+	track.at = 40 * core
+	track.moved(0, true)
+	if track.loop != (FrameRange{}) {
+		t.Fatalf("long jump became a loop: %+v", track.loop)
+	}
+}
+
 // Loops that cross into other pieces, with the four and the eight pieces a deck has room for. The song goes on being made while the loop runs, and
 // what is made must not take the room of the loop's own pieces.
 func TestLiveSchedulerLoopOverSeveralPieces(t *testing.T) {

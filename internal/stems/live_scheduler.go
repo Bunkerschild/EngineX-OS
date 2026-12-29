@@ -446,8 +446,12 @@ func (t *liveTrack) moved(frame int64, back bool) {
 	case t.set == loopSet || t.set == loopOff:
 	case t.set == loopOpen:
 		t.loop.EndFrame = max(frame, t.loop.StartFrame) + 1
-	case back:
+	case back && t.at-frame <= int64(len(t.ring.slots))*t.core:
+		// An unreported ROLL or slip loop is safe to infer while its span fits
+		// in the resident pieces. Longer jumps are ordinary seeks.
 		t.loop = FrameRange{frame, max(t.at, frame) + 1}
+	case back:
+		t.loop = FrameRange{}
 	case frame < t.loop.StartFrame || frame > t.loop.EndFrame+int64(t.rate)/2:
 		t.loop = FrameRange{}
 	}
