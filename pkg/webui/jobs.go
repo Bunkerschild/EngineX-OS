@@ -278,16 +278,15 @@ func (j *Jobs) FileAt(t providers.Track, gen uint64) string {
 				f.Close()
 				dl, _ = j.cloudDownload(p)
 			}
+		} else if strings.HasPrefix(name, "nas-") { // a NAS or peer-deck download
+			// Cached accepts any extension. Validate the saved server answer before
+			// putting it back into the in-memory file map.
+			p := filepath.Join(j.p.Deemix.DownloadDir, filepath.Base(name))
+			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Size() > 0 {
+				dl, _ = j.finishDownloadedTrack(p)
+			}
 		} else {
 			dl = j.p.Deemix.Cached(strings.TrimSuffix(name, filepath.Ext(name)))
-			// A server's file keeps its own format. Cached looks for the services'
-			// only, so a WAV or AIFF was downloaded again after every restart.
-			if dl == nil && strings.HasPrefix(name, "nas-") { // a NAS or peer-deck download
-				p := filepath.Join(j.p.Deemix.DownloadDir, filepath.Base(name))
-				if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && st.Size() > 0 {
-					dl, _ = j.finishDownloadedTrack(p)
-				}
-			}
 		}
 		if dl == nil {
 			return ""
