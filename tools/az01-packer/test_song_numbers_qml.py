@@ -250,7 +250,7 @@ const UUID = {usb: '11111111-2222-3333-4444-555555555555', sd: '66666666-7777-88
 let drives = {};  // library number -> {name, uuid, songs: Set of the drive's own numbers}
 const address = (library, song) => {
     const d = drives[library];
-    return d && d.songs.has(song) ? `file:///media/${d.name}/Music/${d.name}-${song}.mp3?databaseUuid=${d.uuid}&trackId=${song}%20${d.uuid}&uri=#` : '';
+    return d && d.songs.has(song) ? `file://${encodeURI(`/media/${d.name}/Music/${d.name}-${song}.mp3`)}?databaseUuid=${d.uuid}&trackId=${song}%20${d.uuid}&uri=#` : '';
 };
 const split = id => [Number(BigInt(id) / STRIDE), Number(BigInt(id) % STRIDE)];
 let selected = [], list = [], selectionFails = false, byNumber = 0, numbers = 0, answers = 0;
@@ -469,6 +469,10 @@ world([[40, 'USB', UUID.usb, [1, 14, 4001]]]);
 assert.equal(scStemRowId(UUID.usb, 4001, file(4001)).uid, exact(40, 4001));
 world([[40, 'USB', UUID.usb, [1]]]);
 assert.equal(scStemRowId(UUID.usb, 1, file(1)), null);
+world([[40, 'MY STICK', UUID.usb, [1, 2, 3, 4]]]);
+assert.equal(scStemRowId(UUID.usb, 3, '/media/MY STICK/Music/MY STICK-3.mp3').uid, exact(40, 3));
+world([[40, 'Björk #1', UUID.usb, [1, 2, 3, 4]]]);
+assert.equal(scStemRowId(UUID.usb, 3, '/media/Björk #1/Music/Björk #1-3.mp3').uid, exact(40, 3));
 world([[40, 'USB', UUID.usb, [1, 2, 3, 4]]]);
 assert.equal(scStemRowId(UUID.usb, 3, '/media/OTHER/Music/x.mp3'), null);
 assert.equal(scStemRowId(UUID.usb, 3, [{root: '/media/OTHER/Engine Library', uri: '/media/OTHER/x.mp3'}]), null);

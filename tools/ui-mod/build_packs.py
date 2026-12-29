@@ -11658,7 +11658,9 @@ SERVICES_MAIN = """
 			if (typeof file === "string" ? file.indexOf("/media/") !== 0 : !file.some(p => /^\\/media\\/[^\\/]+\\/Engine Library$/.test(p.root))) return null
 			const want = String(uuid).toLowerCase(), hit = scHighSlot(want, tid)
 			if (!hit) return null
-			const mount = hit.mount, place = typeof file === "string" ? {uri: file} : file.find(p => p.root === mount + "Engine Library")
+			let mount
+			try { mount = decodeURIComponent(hit.mount) } catch (e) { return null }
+			const place = typeof file === "string" ? {uri: file} : file.find(p => p.root === mount + "Engine Library")
 			const path = place ? String(place.uri).normalize("NFC") : ""
 			if (path.indexOf(mount.normalize("NFC")) !== 0) return null
 			const uid = scExactText(hit.slot, tid)
