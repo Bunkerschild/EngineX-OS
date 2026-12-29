@@ -129,12 +129,21 @@ type Manager struct {
 	soundDir  string // the pipes of the Mods that may play into the headphones
 	mu        *sync.Mutex
 	runScript func(Mod, string) error
+	paused    func() bool // Mods are on hold (HoldWhile)
 }
+
+// HoldWhile: as long as paused says so no Mod starts, whatever asks for it: its switch, an update, or the end of a quarantine. It is kept as
+// switched on, and StartEnabled starts it when the hold is over.
+func (m *Manager) HoldWhile(paused func() bool) { m.paused = paused }
 
 var managerMu sync.Mutex
 
 func (m *Manager) lifecycle(mod Mod, action string) error {
 	if action == "start" {
+		if m.paused != nil && m.paused() {
+			log.Printf("mods: %s: not started, Mods are on hold", mod.ID)
+			return nil
+		}
 		m.soundBeforeStart(mod)
 	}
 	if mod.Script == "" {
