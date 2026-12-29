@@ -305,7 +305,7 @@
 				h.song = look.song; h.ms = 0; h.loaded = now; h.moved = scAmMovedSinceLoad(d, look); h.seekLooks = scAmSureLooks // Engine says the last song's place for a moment
 				delete scAm.played[d]; delete scAm.ours[d] // also when it is the same one again: somebody has loaded it
 				// The song we have asked for, also when it comes after we have given up waiting (a slow stream): it is not the DJ's.
-				if (scAm.coming && scAm.coming.deck === d && look.song && look.song !== scAm.coming.before && now - scAm.coming.at < 180000) {
+				if (scAm.coming && scAm.coming.deck === d && look.song && look.song !== scAm.coming.before && now - scAm.coming.at < (scAm.coming.none ? 20000 : 180000)) {
 					scAm.ours[d] = look.song; scAm.coming = null
 					// On a deck that was emptied while it played Engine starts the next song by itself, also when PLAY is off there since. Nobody asked for it.
 					if (look.plays) scAmPlay(d, false)
@@ -848,7 +848,11 @@
 		if (!look || now - h.at > 180000) return over()
 		if (now - h.held > 4000) { h.held = now; scAmFade("d" + h.deck + "=silent:1:12000") } // no longer than somebody asks for it
 		if (look.loading) { h.came = true; return }
-		if (!look.loaded || look.song === h.was) { if (now - h.at > (h.came ? 20000 : 2000)) over(); return } // Continue has none
+		if (!look.loaded || look.song === h.was) { // Continue has none: a song that comes on this deck much later is the DJ's
+			if (now - h.at <= (h.came ? 20000 : 2000)) return
+			if (!h.came && scAm.coming && scAm.coming.deck === h.deck) scAm.coming.none = true
+			return over()
+		}
 		if (!h.here) h.here = now
 		if (look.plays) { if (now - h.stopped > 500) { h.stopped = now; scAmPlay(h.deck, false) } return }
 		if (now - (h.stopped || h.here) < (h.stopped ? 300 : 1000)) return

@@ -1076,6 +1076,24 @@ u = set(); down(u); put(u); play(u, 50000); up(u); u.run(30000); down(u); u.run(
         for deck in "1234":
             self.assertIn('Connections { target: root.scTr("/Engine/Mixer/Channel%s/Volume/Level"); ignoreUnknownSignals: true; function onValueChanged() { root.scAmFaderTold(%s) } }' % (deck, deck), page)
 
+    def test_what_the_dj_starts_long_after_a_transition_is_not_stopped(self):
+        # The old song had run to its end and Continue had no other one: for three minutes the next song on that deck was taken for a late one of Continue, and stopped.
+        self.sim("""
+const two = [song(1, 120, 80000), song(2, 124, 400000)], mine = () => song(50, 118, 90000)
+const quietly = more => { const u = make({decks: 2, list: two, others: [mine()], loadMs: 100}); u.begin(1, 0); u.until(s => s.root.scAm.phase === "mix" && s.deck[1].pos > s.root.scAm.plan.toMs - 500); u.stall(2600)
+  u.until(s => s.root.scAm.hush); u.until(s => !s.root.scAm.hush); u.run(more); return u }
+for (const [more, theirs] of [[25000, true], [100000, true], [1000, false]]) {
+  const u = quietly(more); u.load(1, mine(), true); u.run(1500)
+  assert.equal(u.deck[1].plays, theirs, more + " ms later"); assert.equal(u.root.scAm.ours[1] === undefined, theirs)
+}
+""")
+        # Continue is only slow: its song is held back as ever.
+        self.sim(self.LIST + """
+const u = make({decks: 2, list: list.map(s => Object.assign({}, s, {loadMs: s.id === 3 ? 30000 : 1000}))}); u.begin(1, 0)
+u.until(s => s.root.scAm.phase === "mix" && s.deck[1].pos > s.root.scAm.plan.toMs - 500); u.stall(2600)
+u.until(s => s.deck[1].song && s.deck[1].song.id === 3); u.run(2000); assert.equal(u.deck[1].plays, false); assert.equal(u.root.scAm.ours[1], u.root.scAmLook(1).song)
+""")
+
     def test_a_hand_on_the_pitch_fader_right_after_a_mix_keeps_its_tempo(self):
         # The way back began a second after the mix and noted the tempo only then: what the DJ had set meanwhile was where it began, and it went back.
         self.sim("""
