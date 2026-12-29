@@ -155,6 +155,11 @@ func (s *Server) handleTraktorFolders(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
+	mount := queryMount(q)
+	if _, err := s.guardMount(r.Context(), driveDir, mount); err != nil {
+		refuseChangedDrive(w)
+		return
+	}
 	if !browsablePath(rel) {
 		fail(w, http.StatusBadRequest, errors.New("the folder is not on this drive"))
 		return
@@ -169,6 +174,10 @@ func (s *Server) handleTraktorFolders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := listFolders(driveDir, rel)
+	if mount != nil && s.mountOf(driveDir) != *mount {
+		refuseChangedDrive(w)
+		return
+	}
 	if !here() {
 		err = errDriveGone
 	}
