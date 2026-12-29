@@ -8583,6 +8583,7 @@ SERVICES_MAIN = """
 	// icons as the Source list and the login dialogs); only a deck with no record (a track already loaded when the UI started) falls back to
 	// the selected service.
 	property var scDeckService: ({})
+	property var scFxStemSwap: ({}) // deck -> acceptance time of a ready local copy
 	property var scLoadSeq: ({}) // deck -> its load counter: only the answer to the deck's latest load counts
 	function scNoteService(deck, id) {
 		const all = Object.assign({}, scDeckService)
@@ -12963,13 +12964,16 @@ SERVICES_MAIN = """
             }
             property bool scFxHandEnabledInLoad: false
             onScFxLoadingChanged: if (scFxReady && scFxLoading) {
-                scFxHandEnabledInLoad = false
+                const at = root.scFxStemSwap ? root.scFxStemSwap[deckIdx] : 0
+                if (at) delete root.scFxStemSwap[deckIdx]
+                scFxHandEnabledInLoad = !!(at && Date.now() - at < 15000)
                 root.scFxMarkTrackLoad()
             }
             // The previous song can still report Loaded when the DJ enables FX during this load.
             onScFxDeckActiveChanged: if (scFxReady && scFxLoading && scFxDeckActive) scFxHandEnabledInLoad = true
             onScFxLoadedChanged: if (scFxReady && scFxLoaded) {
                 root.scFxMarkTrackLoad()
+                if (root.scFxStemSwap) delete root.scFxStemSwap[deckIdx]
                 if (!scFxHandEnabledInLoad) root.scClearLoadedFx(deckIdx)
                 scFxHandEnabledInLoad = false
             }
@@ -13107,7 +13111,14 @@ SERVICES_MAIN = """
 			const info = JSON.parse(x.responseText)
 			if (info.ready === false) return
 			Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck%1".arg(deck)).translator.url = "file://" + encodeURI(info.path).replace(/#/g, "%23").replace(/\\?/g, "%3F")
-				+ (root.scLoadMark ? root.scLoadMark(deck, () => !root.scLoadPlays(deck), () => {}) : "")
+				+ (root.scLoadMark ? root.scLoadMark(deck, () => {
+					if (root.scLoadPlays(deck)) return false
+					const now = Planck.getProperty("/Engine/Deck%1/Track/TrackUri".arg(deck))
+					if (!now || !now.translator || now.translator.string !== uri) return false
+					// The import is landing now, not when the copy was queued.
+					if (root.scFxStemSwap) root.scFxStemSwap[deck] = Date.now()
+					return true
+				}, () => {}) : "")
 		}
 		x.send()
 	}
@@ -13124,7 +13135,14 @@ SERVICES_MAIN = """
 			if (info.ready !== true || !info.path) return
 			console.warn("EngineX stems step=official-swap deck=" + deck)
 			Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck%1".arg(deck)).translator.url = "file://" + encodeURI(info.path).replace(/#/g, "%23").replace(/\\?/g, "%3F")
-				+ (root.scLoadMark ? root.scLoadMark(deck, () => !root.scLoadPlays(deck), () => {}) : "")
+				+ (root.scLoadMark ? root.scLoadMark(deck, () => {
+					if (root.scLoadPlays(deck)) return false
+					const now = Planck.getProperty("/Engine/Deck%1/Track/TrackUri".arg(deck))
+					if (!now || !now.translator || now.translator.string !== uri) return false
+					// The import is landing now, not when the copy was queued.
+					if (root.scFxStemSwap) root.scFxStemSwap[deck] = Date.now()
+					return true
+				}, () => {}) : "")
 		}
 		x.send()
 	}

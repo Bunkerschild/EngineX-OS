@@ -3916,6 +3916,116 @@ for (const mask of [0, 31]) {
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "needs Node for the QML handlers")
+    def test_fx_enabled_for_a_stream_survives_only_its_stems_swap(self):
+        main = bp.SERVICES_MAIN
+        delegate = main[main.index("property bool scFxHandEnabledInLoad"):main.index("property var scPriorityXhr")]
+
+        def handler(name):
+            mark = name + ":"
+            line = re.search(r"(?m)^\s*" + re.escape(mark) + r"[ \t]*([^\n]+)", delegate)[1]
+            return line[:-1] + extract_qml_js_block(delegate, mark) if line.endswith("{") else line
+
+        script = r"""
+const assert = require('node:assert/strict');
+String.prototype.arg = function(v) { return this.replace('%1', String(v)); };
+const deckIdx = 1, scFxReady = true;
+let scFxDeckActive, scFxLoaded, scFxLoading, scFxHandEnabledInLoad, scUriNew, uri;
+let waiting, command, controller = {}, later, scLoadsOut, scLoadCount;
+const play = {state: false};
+const active = {get state() { return scFxDeckActive; }, set state(v) { turn(v); }};
+function turn(v) { if (scFxDeckActive !== v) { scFxDeckActive = v; @ACTIVE@ } }
+function loading(v) { if (scFxLoading !== v) { scFxLoading = v; @LOADING@ } }
+function loaded(v) { if (scFxLoaded !== v) { scFxLoaded = v; @LOADED@ } }
+function uriChange(v) { if (uri !== v) { uri = v; @URI@ } }
+class XMLHttpRequest {
+    open(method, url) { this.url = url; }
+    send() { waiting = this; }
+    getResponseHeader() { return null; }
+}
+const Planck = {getProperty(p) {
+    if (p.endsWith('/Track/TrackUri')) return {translator: {string: uri}};
+    if (p.endsWith('/PlayState')) return {translator: play};
+    if (p.includes('AddToDatabaseAndLoadToDeck')) return {translator: {set url(v) { command = v; }}};
+    throw Error('unexpected property ' + p);
+}};
+const Qt = {callLater: f => later.push(f)};
+const root = {
+    scFxOffOnLoad: true, scUiLoaded: true, scHasMixer: true, scFxGroup: 0,
+    scTr: p => p.endsWith('/PlayState') ? play : active,
+    scFxMarkTrackLoad() {}, scRequestFxLedReplay() {}, scNoteService() {}, scOff: () => false,
+    scScope: 'deezer', scTidalLoggedIn: false, scFourDeckRole: 'four-deck', scServiceOf: () => '',
+    scLoadPlays, scLoadMark, scSwapStemmed, scSwapOfficial,
+    scFxGroupPaths(group) @PATHS@,
+    scClearLoadedFx(deck) @CLEAR@
+};
+@FUNCTIONS@
+const tidal = 'streaming://TIDAL/Track/7', official = 'streaming://Apple Music/Track/i.8';
+const file = '/data/enginex/Stream/a #7.m4a';
+function reset() {
+    scFxLoaded = scFxLoading = scFxDeckActive = scFxHandEnabledInLoad = scUriNew = false;
+    uri = ''; play.state = false; command = waiting = null; later = []; scLoadsOut = {}; scLoadCount = 0;
+    root.scLoadSeq = {}; root.scFxStemSwap = {};
+}
+function first(source, earlyFx) {
+    reset(); loading(true); uriChange(source);
+    assert.ok(waiting, 'the original streaming load looks up Stems');
+    if (earlyFx) turn(true);
+    loaded(true); loading(false);
+    if (!earlyFx) turn(true);
+    assert.equal(scFxDeckActive, true, 'the DJ’s first FX choice is active');
+}
+function copy() {
+    const x = waiting;
+    Object.assign(x, {readyState: 4, status: 200, responseText: JSON.stringify({ready: true, path: file})});
+    x.onreadystatechange();
+    assert.ok(command && command.startsWith('file:'), 'the ready local copy was queued');
+}
+function land() {
+    const i = command.lastIndexOf('#');
+    controller.objectName = command.slice(i + 1);
+    const next = command.slice(0, i); command = null;
+    scLoadAsked(controller); later.splice(0).forEach(f => f());
+    return controller.objectName.startsWith('enginex-kept=') ? '' : next;
+}
+function complete(next, oldDropsFirst, uriBeforeLoading) {
+    if (oldDropsFirst) loaded(false);
+    if (uriBeforeLoading) uriChange(next);
+    loading(true);
+    if (!oldDropsFirst) loaded(false);
+    if (!uriBeforeLoading) uriChange(next);
+    loading(false); loaded(true);
+}
+for (const source of [tidal, official]) for (const early of [true, false]) for (const oldDropsFirst of [true, false]) for (const earlyUri of [true, false]) for (const hasUri of [true, false]) {
+    first(source, early); copy();
+    const dest = land(); assert.ok(dest);
+    complete(hasUri ? dest : '', oldDropsFirst, earlyUri);
+    assert.equal(scFxDeckActive, true, 'ready Stems must not clear the DJ’s FX: ' + [source, early, oldDropsFirst, earlyUri, hasUri]);
+    complete('file:///media/USB/other.wav', true, false);
+    assert.equal(scFxDeckActive, false, 'a normal song after the swap clears FX');
+}
+first(tidal, true); copy(); play.state = true;
+assert.equal(land(), '', 'a playing deck keeps the stream');
+complete('file:///media/USB/other.wav', true, false);
+assert.equal(scFxDeckActive, false, 'a rejected copy cannot protect the next song’s FX');
+first(official, false); copy();
+complete('file:///media/USB/other.wav', true, false);
+assert.equal(scFxDeckActive, false, 'an unrelated load starting before the pending swap must still clear FX');
+assert.equal(land(), '', 'the stale copy must not replace the unrelated song');
+"""
+        functions = ("scLoadPlays", "scLoadMark", "scLoadAsked", "scSwapStemmed", "scSwapOfficial")
+        exported = "\n".join(f"function {name}" + main.split(f"function {name}", 1)[1].split("{", 1)[0]
+                              + extract_qml_js_block(main, f"function {name}(") for name in functions)
+        for key, value in {"ACTIVE": handler("onScFxDeckActiveChanged"), "LOADING": handler("onScFxLoadingChanged"),
+                           "LOADED": handler("onScFxLoadedChanged"), "URI": handler("onUriChanged"),
+                           "PATHS": extract_qml_js_block(main, "function scFxGroupPaths("),
+                           "CLEAR": extract_qml_js_block(main, "function scClearLoadedFx("),
+                           "FUNCTIONS": exported}.items():
+            script = script.replace("@" + key + "@", value)
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
     def test_djfx_activate_replay_never_repeats_a_value_the_panel_has_issue481(self):
         # The stock FX Enable LED sends every ledValue change itself; the r5 replay pulse made it send the same value
         # a second time. The trace after FX Off on Track Load must equal the trace after a press of the FX button.
