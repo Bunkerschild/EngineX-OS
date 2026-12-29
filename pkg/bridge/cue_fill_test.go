@@ -478,6 +478,42 @@ func TestCuesFilledNoteStaysBoundedAndCompact(t *testing.T) {
 	})
 }
 
+func TestGridlessWriteBackPreservesConflictingDATCue(t *testing.T) {
+	mount, id := cueFillStick(t)
+	cueFillLoad(t, mount, id)
+	cueFillPasses(t, mount)
+	dat := issue381ANLZRel(cueFillBare, "DAT")
+	ext := issue381ANLZRel(cueFillBare, "EXT")
+	rewriteSingleANLZVariantCues(t, mount, dat, []rekordbox.Cue{
+		{HotCue: 1, TimeMS: 750, Name: "A"},
+		{Loop: true, TimeMS: 1500, EndMS: 1750, Name: "Break"},
+	}, false)
+	cueTextList := func(rel string) string {
+		var list []string
+		for _, c := range readSingleANLZCues(t, mount, rel) {
+			list = append(list, cueText(c))
+		}
+		slices.Sort(list)
+		return strings.Join(list, "")
+	}
+	if got := cueTextList(dat); got != "A750;loop1500-1750;" {
+		t.Fatalf(".DAT before deck edit: %q", got)
+	}
+	if got := cueTextList(ext); got != "A500;D900;loop1500-1750;" {
+		t.Fatalf(".EXT before deck edit: %q", got)
+	}
+	cueFillPad(t, mount, id, 0, -1)
+	cueFillPasses(t, mount)
+	if got := cueTextList(dat); got != "A750;loop1500-1750;" {
+		t.Fatalf("clearing A deleted the conflicting .DAT cue: %q", got)
+	}
+	cueFillPad(t, mount, id, 2, 2000)
+	cueFillPasses(t, mount)
+	if got := cueTextList(dat); got != "A750;C2000;loop1500-1750;" {
+		t.Fatalf("adding C lost the conflicting .DAT cue: %q", got)
+	}
+}
+
 // A file that cannot be read at write-back says nothing about its cues: the row waits, nothing is taken away, and the
 // edit goes out once the file reads again.
 func TestAFileThatCannotBeReadAtWriteBackDeletesNoCue(t *testing.T) {

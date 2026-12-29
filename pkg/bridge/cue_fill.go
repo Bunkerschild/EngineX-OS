@@ -299,6 +299,19 @@ func nothingElse(base, files, deck enginedb.DeckCues) bool {
 	return sameMainCue(files, base) || sameMainCue(files, deck)
 }
 
+func nothingElsePresent(base, files, deck enginedb.DeckCues) bool {
+	sr := files.SampleRate
+	for i := range files.HotCues {
+		if files.HotCues[i] != nil && !sameHot(files.HotCues[i], base.HotCues[i], sr) && !sameHot(files.HotCues[i], deck.HotCues[i], sr) {
+			return false
+		}
+		if files.Loops[i] != nil && !sameDeckLoop(files.Loops[i], base.Loops[i], sr) && !sameDeckLoop(files.Loops[i], deck.Loops[i], sr) {
+			return false
+		}
+	}
+	return !files.MainCueAdjusted || sameMainCue(files, base) || sameMainCue(files, deck)
+}
+
 // hadCues reports that deck holds at least one cue or loop of base as it was put there, to the sample and by its name.
 func hadCues(base, deck enginedb.DeckCues) bool {
 	for i := range base.HotCues {
@@ -321,7 +334,7 @@ type cueFill struct {
 // merge picks how the deck's cues of row go into the files, whose cues are theirs: the way every filled row goes
 // (whole) with a deck that leaves an untouched CUE point alone, or only what the deck has beyond every noted state.
 // agreed reports the first.
-func (f *cueFill) merge(row dbCandidate, deck *enginedb.DeckCues, theirs []rekordbox.Cue, offset float64) (agreed bool, err error) {
+func (f *cueFill) merge(row dbCandidate, deck *enginedb.DeckCues, theirs []rekordbox.Cue, offset float64, variants ...[]rekordbox.Cue) (agreed bool, err error) {
 	parse := func(cues, loops []byte, active int64) (enginedb.DeckCues, error) {
 		return enginedb.ParseDeckCuesAndLoops(row.trackData, cues, loops, active)
 	}
@@ -333,6 +346,21 @@ func (f *cueFill) merge(row dbCandidate, deck *enginedb.DeckCues, theirs []rekor
 	if err != nil {
 		return false, err
 	}
+	var variantNow []enginedb.DeckCues
+	for _, cues := range variants {
+		if len(cues) == 0 {
+			continue
+		}
+		vp, verr := enginedb.EncodeCues(rekordbox.Track{SampleRate: int(deck.SampleRate), SampleCount: uint64(deck.SampleCount), StartOffsetSamples: int(offset)}, cues)
+		if verr != nil {
+			return false, verr
+		}
+		v, verr := parse(vp.QuickCues, vp.Loops, int64(vp.ActiveLoops))
+		if verr != nil {
+			return false, verr
+		}
+		variantNow = append(variantNow, v)
+	}
 	var bases []enginedb.DeckCues
 	for _, s := range f.states {
 		b, err := parse(s.Cues, s.Loops, s.Active)
@@ -342,7 +370,15 @@ func (f *cueFill) merge(row dbCandidate, deck *enginedb.DeckCues, theirs []rekor
 		bases = append(bases, b)
 	}
 	for i := len(bases) - 1; i >= 0; i-- {
-		if base := bases[i]; nothingElse(base, now, *deck) && hadCues(base, *deck) {
+		base := bases[i]
+		variantsAgree := true
+		for _, files := range variantNow {
+			if !nothingElsePresent(base, files, *deck) {
+				variantsAgree = false
+				break
+			}
+		}
+		if nothingElse(base, now, *deck) && hadCues(base, *deck) && variantsAgree {
 			if base.MainCueAdjusted && deck.MainCueAdjusted && cueNear(base.MainCue, deck.MainCue, deck.SampleRate) {
 				deck.MainCueAdjusted = false // not the DJ's: no memory cue is made of it, and rekordbox's stay as they are
 			}
