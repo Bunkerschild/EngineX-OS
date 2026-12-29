@@ -119,7 +119,7 @@ func (s *Server) handleMods(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res := modsListResponse{
-			Community:           communityCatalog,
+			Community:           currentCommunityCatalog(),
 			Mods:                make([]modItemResponse, 0, len(discovered)),
 			SafeModeQuarantined: mgr.IsSafeModeQuarantined(),
 		}

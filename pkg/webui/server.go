@@ -22,7 +22,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -32,6 +31,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Cd1s/EngineX-OS/internal/lazyre"
 	"github.com/Cd1s/EngineX-OS/pkg/bridge"
 	"github.com/Cd1s/EngineX-OS/pkg/history"
 	"github.com/Cd1s/EngineX-OS/pkg/prolink"
@@ -1214,7 +1214,7 @@ func overHTTPS(r *http.Request) bool {
 }
 
 // legacyAccessCode matches codes from older releases: providers.RandomID (43 base64url) or 32 hex.
-var legacyAccessCode = regexp.MustCompile(`^([A-Za-z0-9_-]{43}|[0-9a-f]{32})$`)
+var legacyAccessCode = lazyre.New(`^([A-Za-z0-9_-]{43}|[0-9a-f]{32})$`)
 
 // accessCodeAlphabet leaves out 0/O and 1/I, which read alike on the deck screen.
 const accessCodeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -1552,7 +1552,7 @@ button{width:100%;min-height:54px;margin:12px 0 0;border:0;border-radius:16px 16
 
 // consoleFont is the @font-face line of the console page, so that the sign-in page shows the same letters without a
 // second copy of them.
-var consoleFont = func() string {
+var consoleFont = sync.OnceValue(func() string {
 	b, _ := assets.ReadFile("index.html")
 	_, rest, found := strings.Cut(string(b), "@font-face{")
 	line, _, _ := strings.Cut(rest, "\n")
@@ -1560,7 +1560,7 @@ var consoleFont = func() string {
 		return ""
 	}
 	return "@font-face{" + line
-}()
+})
 
 func (s *Server) index(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
@@ -1613,7 +1613,7 @@ func (s *Server) minuteSince(last *time.Time) bool {
 
 // signInPage is the sign-in page; with a PIN it asks for that first.
 func (s *Server) signInPage() string {
-	page := strings.Replace(consoleLoginPage, "/*fontFace*/", consoleFont, 1)
+	page := strings.Replace(consoleLoginPage, "/*fontFace*/", consoleFont(), 1)
 	if set, rests := s.pin.state(s.cfg.StateDir); rests {
 		page = strings.Replace(page, `data-light="night"`, `data-light="night" data-pin="rests"`, 1)
 	} else if set {

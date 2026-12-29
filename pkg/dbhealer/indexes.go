@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Cd1s/EngineX-OS/internal/lazyre"
 )
 
 // Engine's file layer lets a change reach the drive without a journal that could undo it: pulled, or the power gone, half way, and
@@ -35,7 +36,7 @@ const (
 // errNotAnIndex: what the comparison found is not repaired by making an index anew.
 var errNotAnIndex = errors.New("damage beyond the indexes")
 
-var brokenIndex = regexp.MustCompile(`(?:row \d+ missing from index|wrong # of entries in index|non-unique entry in index) (\S+)`)
+var brokenIndex = lazyre.New(`(?:row \d+ missing from index|wrong # of entries in index|non-unique entry in index) (\S+)`)
 
 // verifiedNow is what the record says of the library on mount as it is: what SQLite counts up with every change (bytes 24 to 27 of its
 // header), and the file's size and time. A library with a journal that holds something has none: a change is under way, or was cut off.
