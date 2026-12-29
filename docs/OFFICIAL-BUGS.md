@@ -273,6 +273,7 @@ Nothing in the last column yet means: never seen repaired up to 5.4.0.
 | Key Lock on and the tempo all the way down at -100 %: a steady tone goes on sounding although the song stands | measured 5.4.0, PRIME 4, with the official stretcher and ours | - |
 | With Key Lock on, a change of the tempo is heard late and then goes too far: the old speed for 55 to 65 ms, then past the new one (a step of -2 % plays -3.2 % and +2 % plays +3.1 %, at 0.16 to 0.2 s), steady after 0.45 to 0.55 s. The overshoot is the song catching up with its place, 1.2 ms behind it at 65 ms. With steps of 8 % the old speed stays 0.19 s | reported since 2022 on an SC5000M; measured 5.4.0 with the official reader and time stretcher of the first-generation software, off the unit | #464 |
 | An MP3 without a head that says its length (no Xing, Info or VBRI frame) is taken for as long as its size and its first bit rate make it: with a large picture at its end it goes on in silence, and one that begins at 320 kbit/s and goes on with less ends early (34 of 60 s) | measured 5.4.0, SC6000 and PRIME 4 G2 | - |
+| Two linked players whose network was gone for about ten seconds: both show MASTER afterwards and SYNC is off, until SYNC is pressed again. After a break of three to five seconds they go on together | measured 5.4.0 on a test bench, two SC5000, three breaks of ten seconds with the official software alone | #606 |
 
 ## Repairs without a check of the official software
 
