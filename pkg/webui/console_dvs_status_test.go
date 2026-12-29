@@ -51,6 +51,10 @@ func TestConsoleDVSStatusNamesTheRecord(t *testing.T) {
 			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=5219 dvsWhy_left"},
 		{`{` + bound + `,"decks":[{"deck":4,"active":true,"signal":true,"locked":false,"why":"left","profile":"","pitch":0,"pair":3,"pairPeak":5219}]}`,
 			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=5219 dvsWhy_left"},
+		// #606: music instead of a control record is silent between two beats, and the unit keeps its reason for ten seconds. The page dropped it at once:
+		// 3 of 11 looks gave a level and no word.
+		{`{` + bound + `,"decks":[{"deck":4,"active":true,"signal":false,"locked":false,"why":"left","profile":"","pitch":0,"pair":3,"pairPeak":8}]}`,
+			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=8 dvsWhy_left"},
 		{`{` + bound + `,"decks":[{"deck":4,"active":true,"signal":true,"locked":false,"why":"a word of a later version","profile":"","pitch":0,"pair":3,"pairPeak":5219}]}`,
 			"dvsBound(44100) · C1:0 C2:0 C3:0 C4:0 C5:5219 C6:4908 C7:0 C8:0 · D4:C5/6=5219 dvsUnknown"},
 		{`{` + bound + `,"decks":[{"deck":3,"active":true,"signal":false,"locked":false,"pair":2,"pairPeak":0},{"deck":4,"active":true,"signal":true,"locked":true,"profile":"serato_2a","pitch":-0.5,"pair":3,"pairPeak":5219}]}`,
