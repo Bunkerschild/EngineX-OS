@@ -2971,6 +2971,16 @@ SERVICES_MAIN = """
 	// #201: active-role deck label for the layout shown ("1"/"2" in Paired Player; "1+3"/"2+4"/... in 4 Decks) and peer-role overlap mask.
 	readonly property string scOwnDeckLabel: scFourDeckRole.length > 1 ? (scPairedOn ? scFourDeckRole[0] : scFourDeckRole[0] + "+" + scFourDeckRole[1]) : scFourDeckRole
 	property int scRoleConflict: 0
+	property int scRoleOccupied: 0
+	function scRoleOccupiedMask(conflict, decks) {
+		let mask = 0
+		if (Array.isArray(conflict)) {
+			for (let i = 0; i < conflict.length; i++) { const d = conflict[i] | 0; if (d >= 1 && d <= 4) mask |= 1 << d }
+			return mask
+		}
+		if (Array.isArray(decks)) for (let i = 0; i < decks.length; i++) { const e = decks[i]; if (!e || e.lineIn || e.console) continue; const d = e.src | 0; if (d >= 1 && d <= 4) mask |= 1 << d }
+		return mask
+	}
 	function scRoleConflictMask(role, conflict, decks) {
 		if (!role || !scIsPlayerBoard) return 0
 		let mask = 0
@@ -5546,6 +5556,8 @@ SERVICES_MAIN = """
 							if (typeof root.scRoleConflictMask === "function") {
 								const cm = root.scRoleConflictMask(r.role || root.scFourDeckRole, r.conflict, r.decks)
 								if (cm !== root.scRoleConflict) root.scRoleConflict = cm
+								const occupied = root.scRoleOccupiedMask(r.conflict, r.decks)
+								if (occupied !== root.scRoleOccupied) root.scRoleOccupied = occupied
 							}
 							root.scShadowIdle = r.displayOnly === false && x.getResponseHeader("X-Shadow-Idle") === "1"
 							const updated = r.ver !== undefined && r.ver !== root.scShadowVer
@@ -15302,7 +15314,7 @@ FOUR_DECK_ENTRIES = """
 			visible: root.scIsPlayerBoard && root.scFourDeckOn
 			// Two decks: 1 and 2 are a side with both its layers, as Auto gives it and as a saved 1+3 or 2+4 is shown here. A single deck
 			// took the Layer button away (#583); it is stored only when another player has that side's second deck and not its first.
-			readonly property var ids: root.scDecksTwo ? ["auto", (root.scRoleConflict & 10) === 8 ? "1" : "13", (root.scRoleConflict & 20) === 16 ? "2" : "24", "3", "4"] : ["auto", "13", "24", "12", "34", "1", "2", "3", "4"]
+			readonly property var ids: root.scDecksTwo ? ["auto", (root.scRoleOccupied & 10) === 8 ? "1" : "13", (root.scRoleOccupied & 20) === 16 ? "2" : "24", "3", "4"] : ["auto", "13", "24", "12", "34", "1", "2", "3", "4"]
 			readonly property string roleChoice: root.scDecksTwo ? (root.scFourDeckRoleSetting === "13" ? "1" : root.scFourDeckRoleSetting === "24" ? "2" : root.scFourDeckRoleSetting) : root.scFourDeckRoleSetting
 			readonly property int roleIdx: root.scDecksTwo ? ["auto", "1", "2", "3", "4"].indexOf(roleChoice) : ids.indexOf(roleChoice)
 			values: root.scDecksTwo ? ["Auto", "1", "2", "3", "4"] : ["Auto", "1+3", "2+4", "1+2", "3+4", "1", "2", "3", "4"]
