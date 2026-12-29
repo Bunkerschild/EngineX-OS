@@ -455,7 +455,7 @@ func TestABeaconTakesNothingFromWhatTheScanFound(t *testing.T) {
 	for _, d := range discover(ctxT(t), o) {
 		got[d.IP] = d
 	}
-	if d := got["127.0.0.9"]; d.FromEAAS || !d.Known || d.UIBoard != "JP07" || d.Name != "SC5000" {
+	if d := got["127.0.0.9"]; d.FromEAAS || !d.Known || d.UIBoard != "jp07" || d.Name != "Denon DJ SC5000" {
 		t.Errorf("the deck with its console: %+v", d)
 	}
 	for _, ip := range []string{"127.0.0.7", "127.0.0.8"} { // alone, or beside an answer that names no model
