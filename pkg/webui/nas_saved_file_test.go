@@ -88,6 +88,41 @@ func TestSavedNASFileSurvivesABadReplacement(t *testing.T) {
 	}
 }
 
+func TestSavedNASFileGoodM4AAndAACReplaceOldMP4(t *testing.T) {
+	adts := bytes.Repeat(append([]byte{0xff, 0xf1, 0x50, 0x80}, make([]byte, 300)...), 9)
+	for _, tc := range []struct {
+		ext  string
+		data []byte
+	}{
+		{".m4a", append([]byte("\x00\x00\x00\x20ftypM4A "), make([]byte, 9000)...)},
+		{".aac", adts},
+	} {
+		t.Run(tc.ext, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "nas-0123")
+			if err := os.WriteFile(path+".mp4", []byte("old cached song"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path+tc.ext, tc.data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			j := NewJobs(Pipeline{Deemix: &deemixclient.Client{DownloadDir: dir}})
+			t.Cleanup(j.Close)
+			dl, err := j.finishDownloadedTrack(path + tc.ext)
+			if err != nil || dl == nil || dl.Path != path+".mp4" {
+				t.Fatalf("finish = %#v, %v", dl, err)
+			}
+			got, err := os.ReadFile(path + ".mp4")
+			if err != nil || !bytes.Equal(got, tc.data) {
+				t.Fatalf("cached bytes = %d, %v", len(got), err)
+			}
+			if _, err := os.Stat(path + tc.ext); !os.IsNotExist(err) {
+				t.Fatalf("source %s remains: %v", tc.ext, err)
+			}
+		})
+	}
+}
+
 // An error page that an earlier version has kept under a song's name is no song: it goes away, and the server is asked again. What is a song stays,
 // also when Inspect does not know its kind.
 func TestSavedNASFileThatIsNoSongGoes(t *testing.T) {

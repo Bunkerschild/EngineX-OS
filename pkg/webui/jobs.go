@@ -1856,7 +1856,7 @@ func (j *Jobs) finishDownloadedTrack(p string) (*deemixclient.Download, error) {
 		_ = os.Remove(p)
 		return nil, errNotASong
 	}
-	if (ext == ".m4a" || ext == ".aac") && ierr == nil {
+	if ext == ".m4a" || ext == ".aac" {
 		mp4Path := strings.TrimSuffix(p, filepath.Ext(p)) + ".mp4"
 		if os.Rename(p, mp4Path) == nil {
 			p, ext = mp4Path, ".mp4"
