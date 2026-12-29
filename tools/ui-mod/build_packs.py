@@ -27263,7 +27263,13 @@ def edits(dev: bool):
 
     function scStemsTagAt(index) {
         if (scStemsFile !== "") return scStemsHeld ? root.scStemSrcOf(scStemsHeld.uuid, scStemsHeld.trackId) : ""
-        if (scStemsTrack !== null) return root.scStemSrcTag(scStemsTrack)
+        if (scStemsTrack !== null) {
+            if (scStemsTrack <= 9007199254740991) return root.scStemSrcTag(scStemsTrack)
+            if (!index) return ""
+            const exact = root.scExactId(currentCollectionController, index.row, scStemsTrack)
+            const pin = exact ? root.scReParse(exact) : null
+            return pin ? root.scStemSrcOf(pin.uuid, pin.tid) : ""
+        }
         if (scStemsStream !== "") return scStemsCopy ? root.scStemSrcOf(scStemsCopy.uuid, scStemsCopy.trackId) : ""
         // Stems that a computer has made since the drive came in: the row itself knows nothing of them yet (#548).
         if (!root.scStemMade || !showTrackInfoFromList || showTrackInfoFromDeck || !collectionModel || !index) return ""
@@ -27271,7 +27277,14 @@ def edits(dev: bool):
         const role = AbstractCollectionModel
         if (collectionModel.data(index, role.IsStreamingTrack) || collectionModel.data(index, role.ProviderName)) return ""
         const track = collectionModel.data(index, role.TrackId)
-        return track > 0 && root.scStemByComputer(track) ? root.scStemSrcTag(track) : ""
+        if (!(track > 0)) return ""
+        if (track > 9007199254740991) {
+            const exact = root.scExactId(currentCollectionController, index.row, track)
+            const pin = exact ? root.scReParse(exact) : null
+            const lib = pin ? root.scStemMade[pin.uuid] : null
+            return lib && lib[String(pin.tid)] === true ? root.scStemSrcOf(pin.uuid, pin.tid) : ""
+        }
+        return root.scStemByComputer(track) ? root.scStemSrcTag(track) : ""
     }
 
     function scStemsTrackAt(index) {

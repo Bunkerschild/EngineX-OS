@@ -188,6 +188,48 @@ currentModelIndex = {row: 2}; assert.equal(says(), '', 'a streamed row has anoth
 currentModelIndex = {row: 1}; Planck.librarianController.devicesController.isCurrentDeviceNetworkDrive = true; assert.equal(says(), '', 'the drive of another player');
 """)
 
+    def test_the_label_uses_the_exact_number_from_a_reinserted_drive(self):
+        from test_song_numbers_qml import DECK, function as root_function
+        names = ("scExactId", "scExactKeep", "scExactUri", "scExactParts", "scExactAddress", "scReParse",
+                 "scFirstAnswer", "scSlotSongs", "scStemSlot", "scStemSrcTag", "scStemByComputer",
+                 "scStemSrcOf", "scStemSrcName", "scStemSrcWords")
+        hooks = [root_function(name) for name in names]
+        self.assertTrue(all(hooks))
+        script = DECK + "\n".join(hooks) + "\n" + function("scStemsTagAt") + r"""
+const scT = s => s;
+const AbstractCollectionModel = {TrackId: 1, ProviderName: 2, IsStreamingTrack: 3};
+const showTrackInfoFromList = true, showTrackInfoFromDeck = false;
+Planck.librarianController.devicesController = {isCurrentDeviceNetworkDrive: false};
+const collectionModel = {data: (index, role) => role === AbstractCollectionModel.TrackId ? Number(list[index.row]) : undefined};
+const root = {scExactId, scReParse, scStemSrcTag, scStemByComputer, scStemSrcOf,
+    get scStemMade() { return scStemMade; }};
+const currentCollectionController = controller;
+let scStemsFile = '', scStemsStream = '', scStemsTrack = null;
+const info = {row: 0};
+scStemSrcVer = 1;
+scStemSrc[UUID.usb] = {7: 'htdemucs:htdemucs_ft', 8: 'desktop'};
+const label = () => scStemSrcWords(scStemsTagAt(info));
+for (const slot of [4, 32]) {
+    drives = {[slot]: {name: 'USB', uuid: UUID.usb, songs: new Set([7, 8])}};
+    list = [exact(slot, 7), exact(slot, 8)];
+    selected = [controller.collectionModel.index(1, 0)];
+    if (slot === 32) assert.equal(Number(list[0]), Number(list[1]), 'Engine supplies the rounded neighbour');
+    scStemsTrack = Number(list[0]);
+    assert.equal(label(), 'HTDemucs, high quality', 'exact Stems maker of the list song, slot ' + slot);
+    assert.deepEqual(selected.map(i => i.row), [1], 'leave the selection unchanged');
+    scStemsTrack = null;
+    scStemMade = {[UUID.usb]: {7: true}};
+    assert.equal(label(), 'HTDemucs, high quality', 'exact Stems maker before Engine updates the row, slot ' + slot);
+    scStemMade = {[UUID.usb]: {8: true}};
+    assert.equal(label(), '', 'do not borrow the neighbour’s computer Stems');
+}
+selectionFails = true;
+scStemsTrack = Number(list[0]);
+assert.equal(label(), '', 'unknown exact number is refused even with a known neighbour');
+"""
+        res = subprocess.run(["node", "-"], input=script, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr[-3000:])
+
     def test_a_streamed_song_says_what_made_those_of_its_copy(self):
         self.js(r"""
 currentModelIndex = {row: 2}; scStemsStream = 'streaming://TIDAL/Track/1'; assert.equal(says(), '');
