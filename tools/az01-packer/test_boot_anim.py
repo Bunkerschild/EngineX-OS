@@ -899,6 +899,25 @@ assert.equal(r.updates, 10, r.log.join('\n'));
         self.assertIn("file:///data/enginex/ui/icons/splash/bootvid.frag.qsb", qml)
         self.assertIn("file:///data/enginex/ui/icons/splash/title.png", qml)
 
+    def test_start_pictures_carry_their_own_huffman_tables(self):
+        # The first image of 5.4.0.6 with the start film beside the packs left 16 368 of the 16 384 KiB that have to stay free on a
+        # first-generation unit. The pictures of the start had been saved with the standard's tables (162 codes); with their own the same
+        # coefficients take 100 KB less there and 150 KB less on the upright models: `jpegtran -copy all -optimize`.
+        for picture in sorted(SPLASH_DIR.glob("*x*/*.jpg")):
+            b = picture.read_bytes()
+            at, codes = 2, []
+            while b[at] == 0xFF and b[at + 1] != 0xDA:
+                end = at + 2 + int.from_bytes(b[at + 2:at + 4], "big")
+                if b[at + 1] == 0xC4:
+                    t = at + 4
+                    while t < end:
+                        codes.append(sum(b[t + 1:t + 17]))
+                        t += 17 + codes[-1]
+                at = end
+            with self.subTest(picture=f"{picture.parent.name}/{picture.name}"):
+                self.assertGreaterEqual(len(codes), 2, "no tables found")
+                self.assertNotIn(162, codes, "saved with the standard's tables: run jpegtran -copy all -optimize")
+
     def test_option_c_placeholder_clips_and_opt_in_fbdev_service(self):
         # Qt 6 QShader v9 .qsb YUV->RGB fragment shader is valid and contains BT.709 GLSL ES 1.00.
         qsb = SPLASH_DIR / "bootvid.frag.qsb"
