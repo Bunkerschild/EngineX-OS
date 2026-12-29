@@ -113,7 +113,7 @@ class ShowLinkedPlayerTests(unittest.TestCase):
         self.assertIn("id: scFourDeckRoleEntry", e)
         self.assertIn('objectName: "EngineX_FourDeckRole"', e)
         self.assertIn('text: "Deck Role"', e)
-        self.assertIn('(root.scRoleConflict & 10) === 8 ? "1" : "13", (root.scRoleConflict & 20) === 16 ? "2" : "24", "3", "4"] : ["auto", "13", "24", "12", "34", "1", "2", "3", "4"]', e)
+        self.assertIn('((root.scRoleOccupied || root.scRoleConflict) & 10) === 8 ? "1" : "13", ((root.scRoleOccupied || root.scRoleConflict) & 20) === 16 ? "2" : "24", "3", "4"] : ["auto", "13", "24", "12", "34", "1", "2", "3", "4"]', e)
         self.assertIn('root.scDecksTwo ? ["Auto", "1", "2", "3", "4"] : ["Auto", "1+3", "2+4", "1+2", "3+4", "1", "2", "3", "4"]', e)
         self.assertIn('root.scFourDeckRoleSetting === "13" ? "1" : root.scFourDeckRoleSetting === "24" ? "2" : root.scFourDeckRoleSetting', e)
         self.assertIn("currentValue: roleIdx >= 0 ? values[roleIdx] : \"\"", e)
