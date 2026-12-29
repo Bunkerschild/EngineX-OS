@@ -6716,8 +6716,9 @@ SERVICES_MAIN = """
 				if (other(mine, o ? o.p : -1)) continue // set, moved or taken off here meanwhile
 				t(q + "SetPosition").value = w.p
 			}
-			if (t(q + "Name").string !== w.n) t(q + "Name").string = w.n
-			if (/^#[0-9a-f]{6,8}$/i.test(w.c) && String(t(q + "Color").color) !== w.c) t(q + "Color").color = w.c
+			const name = t(q + "Name"), color = t(q + "Color"), oldName = o ? o.n : "", oldColor = o ? o.c : ""
+			if (w.n !== oldName && name.string === oldName && name.string !== w.n) name.string = w.n
+			if (/^#[0-9a-f]{6,8}$/i.test(w.c) && w.c !== oldColor && String(color.color) === oldColor && String(color.color) !== w.c) color.color = w.c
 		}
 		if (pos < 0 || seen.pos < 0 || !other(pos, seen.pos)) return
 		const cue = t("CuePosition")
