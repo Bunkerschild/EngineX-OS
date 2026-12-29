@@ -1204,3 +1204,28 @@ func TestAlongBrokenSongStillOpen(t *testing.T) {
 		t.Fatalf("open deck got %d bytes, %v after expiry", n, err)
 	}
 }
+
+func TestAlongNewSongOwnsNameAndID(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "same.mp3")
+	if err := os.WriteFile(name, []byte("new song"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := &alongSong{names: []string{name}, ids: []int64{7}, lost: true}
+	newSong := &alongSong{names: []string{name}, ids: []int64{7}, whole: true, asked: time.Now()}
+	a := &alongSongs{songs: map[string]*alongSong{"old": old, "new": newSong}}
+	old.a, newSong.a = a, a
+	a.mu.Lock()
+	newSong.mu.Lock()
+	newSong.claim(name, 7)
+	newSong.mu.Unlock()
+	a.mu.Unlock()
+	if len(old.names) != 0 || len(old.ids) != 0 {
+		t.Fatalf("old song still owns name or ID: names=%v ids=%v", old.names, old.ids)
+	}
+	if got := a.playing(name); got != newSong {
+		t.Fatalf("playing song = %p, want replacement %p", got, newSong)
+	}
+	if _, err := os.Stat(name); err != nil {
+		t.Fatalf("replacement file was removed by old ownership: %v", err)
+	}
+}
