@@ -573,6 +573,36 @@ static void in_tune(const char *name, int clean) {
     if (!clean) assert(worst > 3 && least > 0.2);
 }
 
+/* A song that starts again at a tempo where every block has the same whole length: 640 samples at -20 %, 500 at +2.4 % (a song of 125 BPM at 128), 1024 at -50 %. Right after a start the
+ * stretcher takes no request, and where the length never changes nobody asked again: after every start, jump and hot cue the song stayed as flat as officially until its tempo moved. The
+ * speed is a rounding above the even one, as it can be in the running Engine: officially a whole sample of such a length is cut off. */
+static void starts_again(const char *name, int clean) {
+    static const double at[] = {-20, -50, 2.4, 60, 100, -33};
+    enum { BEFORE = 30000, MOVED = 13000, HEARD = 66150 };
+    static struct deck d;
+    double worst = 0;
+    song_rate = 44100;
+    for (int i = 0; i < FRAMES; i++) song[0][i] = song[1][i] = (float)(0.4 * sin(2 * M_PI * 1000 * i / 44100));
+    for (unsigned k = 0; k < sizeof at / sizeof *at; k++) {
+        sfx_ticks += 1000;
+        make(&d, 44100, 1);
+        tempo(&d, 20);
+        begin(&d, 20000.25);
+        for (int i = 0; i < BEFORE + MOVED + HEARD; i++) {
+            if (i == BEFORE) d.speed = (1 + at[k] / 100) * (1 + 1e-7);
+            if (i == BEFORE + MOVED) begin(&d, 1000.25);
+            ((void (*)(double, void *))slot(d.reader, 3))(d.speed, d.reader); /* Engine names it before every sample */
+            const float v = next(&d);
+            if (i >= BEFORE + MOVED) first[i - BEFORE - MOVED] = v;
+        }
+        const double off = 1200 * log2(pitch_of(first, HEARD / 3, HEARD, 1000, 44100) / 1000);
+        printf("%s, %s, started again at %+.1f %%: %+.4f cents beside its key\n", name, clean ? "clean" : "official", at[k], off);
+        if (clean) assert(fabs(off) < 0.01);
+        worst = fmax(worst, fabs(off));
+    }
+    if (!clean) assert(worst > 3);
+}
+
 /* The sound in front of the grid never reads in front of what it was given. A deck that starts before its song through a resampler can have begun behind the place that was asked for:
  * `part` is then below 0, by more than a sample for a song of 8 kHz. */
 static void gap_at_its_edge(void) {
@@ -810,7 +840,7 @@ static void check(const char *path) {
             printf("%s, 3 kHz while the tempo moves by +-%.2f %%: its pitch jumps by %.1f dB, without the turns %.1f dB\n", b->name, by, with, without);
             assert(with < without - 8);
         }
-        if (stage < 2) in_tune(b->name, stage);
+        if (stage < 2) in_tune(b->name, stage), starts_again(b->name, stage);
         a_hair_beside(b->name, stage);
         static int official_ticks[12]; /* a song played from its very first sample; from another one, where nothing ever ticks; and from the first at a tempo that the reader is told late */
         for (int i = 0, all = 0; i < 12; i++) {

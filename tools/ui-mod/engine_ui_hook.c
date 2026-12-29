@@ -12201,9 +12201,9 @@ static void keylock_turn(struct sc_curve *k, void *self) {
             length = sc_turns_next(&k->turns, g->block * stretch * (double)k->key, sc_turns_round((g->begun + g->fed) / g->block), k->aside - k->turns.rest);
     }
     if (length == k->turns.length) return;
-    k->turns.length = length;
     float key = length ? (float)((length + 0.25) / (g->block * (double)k->stretch)) : keylock_key(k->stretch, k->key); // it rounds down
-    keylock_stretch(k->stretch, self, &key, k->sync);
+    // Right after a start the library takes no request. Then the next block asks again: where every block is to have the same length (640 at -20 %, 500 at +2.4 %) no other one would.
+    k->turns.length = keylock_stretch(k->stretch, self, &key, k->sync) ? 0 : length;
 }
 
 static int hook_keylock_need(void *self) {
