@@ -140,7 +140,7 @@ func TestNetworkDriveMountValidation(t *testing.T) {
 		t.Fatalf("valid WebDAV mount rejected: %d %s", w.Code, w.Body.String())
 	}
 
-	t.Run("userspace_smb_allows_comma_password", func(t *testing.T) {
+	t.Run("smb", func(t *testing.T) { // without the kernel's SMB a password may have a comma. A short name: Samba's sockets lie in the test's folder
 		oldProc, oldLook := procFilesystems, mountLookPath
 		defer func() { procFilesystems, mountLookPath = oldProc, oldLook }()
 		procFilesystems = filepath.Join(t.TempDir(), "filesystems")
