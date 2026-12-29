@@ -405,3 +405,70 @@ PATH="$TMP/suite-bin:/usr/bin:/bin" sh "$PERF" --if-changed
 expected_suite=$(printf 'suite iw dev wlan0 set power_save off\nsuite iw dev wlan0 set power_save on\n')
 [ "$(cat "$TMP/suite.log")" = "$expected_suite" ] || fail "unexpected suite iw calls: $(cat "$TMP/suite.log")"
 ok "Wi-Fi power_save toggles off on mains and on on battery (iw + enginex-suite-exec fallback)"
+
+# Run the watchdog's own thermal transition function with fake sysfs samples.
+(
+    pf=$TMP/thermal-governors
+    watch_sys=$pf/sys
+    mkdir -p "$pf/ui" "$pf/proc" "$watch_sys/class/thermal/thermal_zone0"
+    eval "$(sed -n -e '/^read_sys_var() {$/,/^}$/p' -e '/^read_thermal_state_var() {$/,/^}$/p' "$GUARD")"
+    thermal_fail=0
+    temp=$watch_sys/class/thermal/thermal_zone0/temp
+    cpudir=$watch_sys/devices/system/cpu
+    tune() {
+        ENGINEX_UI_DIR=$pf/ui ENGINEX_SYS_ROOT=$watch_sys ENGINEX_PROC_ROOT=$pf/proc \
+            ENGINEX_DT_COMPAT_FILE=$pf/compat ENGINEX_POWER_STATE_FILE=$pf/state \
+            ENGINEX_GUARD_RUN_DIR=$pf/run sh "$PERF" --if-changed
+    }
+    says_gov() {
+        local wanted=$1 dir=$2 actual
+        actual=$(cat "$dir/scaling_governor")
+        if [ "$actual" != "$wanted" ]; then
+            printf 'thermal governor at %s mC on %s: got %s, want %s\n' "$(cat "$temp")" "$(basename "${dir%/*}")" "$actual" "$wanted" >&2
+            thermal_fail=1
+        fi
+    }
+    fake_cpu() {
+        mkdir -p "$cpudir/cpu$1/cpufreq"
+        printf 'performance\n' > "$cpudir/cpu$1/cpufreq/scaling_governor"
+        printf '%s\n' "$2" > "$cpudir/cpu$1/cpufreq/scaling_available_governors"
+    }
+    printf 'inmusic,jp21\0rockchip,rk3288\0' > "$pf/compat"
+    fake_cpu 0 'performance ondemand'
+    last_tstate=cool
+    printf '70000\n' > "$temp"; tune
+    says_gov performance "$cpudir/cpu0/cpufreq"
+    for sample in 80000 84000 78000 75000; do
+        printf '%s\n' "$sample" > "$temp"
+        read_thermal_state_var next_tstate "$last_tstate"
+        if [ "$next_tstate" != "$last_tstate" ]; then tune; last_tstate=$next_tstate; fi
+        if [ "$sample" = 75000 ]; then expected=performance; else expected=ondemand; fi
+        says_gov "$expected" "$cpudir/cpu0/cpufreq"
+        if [ "$sample" = 78000 ]; then tune; says_gov ondemand "$cpudir/cpu0/cpufreq"; fi
+    done
+    rm -f "$pf/state"
+    printf 'inmusic,jp24\0rockchip,rk3588\0' > "$pf/compat"
+    for cpu in {0..7}; do fake_cpu "$cpu" 'conservative userspace powersave performance schedutil'; done
+    printf '81000\n' > "$temp"; tune
+    for cpu in {0..7}; do says_gov schedutil "$cpudir/cpu$cpu/cpufreq"; done
+    printf '74000\n' > "$temp"; tune
+    for cpu in {0..7}; do says_gov performance "$cpudir/cpu$cpu/cpufreq"; done
+    # Dynamic on battery is not a warm state to hold after power returns.
+    rm -f "$pf/state"
+    printf 'inmusic,jp11s\0rockchip,rk3288\0' > "$pf/compat"
+    supply=$watch_sys/class/power_supply
+    mkdir -p "$supply/AC" "$supply/BAT0"
+    printf 'Mains\n' > "$supply/AC/type"
+    printf 'Battery\n' > "$supply/BAT0/type"
+    printf '0\n' > "$supply/AC/online"
+    printf 'Discharging\n' > "$supply/BAT0/status"
+    fake_cpu 0 'performance ondemand'
+    printf '60000\n' > "$temp"; tune
+    says_gov ondemand "$cpudir/cpu0/cpufreq"
+    printf '1\n' > "$supply/AC/online"
+    printf 'Charging\n' > "$supply/BAT0/status"
+    printf '78000\n' > "$temp"; tune
+    says_gov performance "$cpudir/cpu0/cpufreq"
+    [ "$thermal_fail" = 0 ] || fail 'CPU governor follows the thermal watcher and covers all eight RK3588 cores'
+)
+ok 'CPU governor follows 80/75 C thermal hysteresis and covers all eight RK3588 cores'

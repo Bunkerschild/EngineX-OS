@@ -183,20 +183,31 @@ if [ "$cpu0_max" -gt 1608000 ]; then
     fi
 fi
 
-# Minimal/Ultra use stock performance governor on mains when cool (<=80 C); fall back if warm/battery.
-perf_gov_cool=
-if [ -z "$battery" ] && [ "$hot" -le 80000 ] && { [ "$perf_mode" = minimal ] || [ "$perf_mode" = ultra ]; }; then
-    perf_gov_cool=1
-fi
-# The second-generation models keep the official full clock on mains in every mode: officially they never leave it, and a real SC LIVE 4
-# stayed at 65 C with four decks playing for 12 minutes (#298). The clock that follows the load was measured and chosen for the first
-# generation; the newer models got it only by the way, with the battery profile of 5.3.0.5-r2.
-cpu_full=$perf_gov_cool newer=
+newer=
 _compat=$(tr '\000' ' ' 2>/dev/null < "${ENGINEX_DT_COMPAT_FILE:-$SYS/firmware/devicetree/base/compatible}") || _compat=
 for b in $_compat; do
     case $b in inmusic,jp21 | inmusic,jp20 | inmusic,jc11s | inmusic,jp11s | inmusic,nh08s | inmusic,nh10 | inmusic,jp24 | inmusic,rmz2) newer=1 ;; esac
 done
-if [ -n "$newer" ] && [ -z "$battery" ] && [ "$hot" -le 80000 ]; then cpu_full=1; fi
+# Match the watchdog's 80/75 C CPU transitions, even on a direct rerun.
+prev_cpu_warm=
+case $prev_state in
+    mains:*:minimal:dyn:*|mains:*:ultra:dyn:*) prev_cpu_warm=1 ;;
+    mains:*:standard:dyn:*:|mains:*:club:dyn:*:) [ -z "$newer" ] || prev_cpu_warm=1 ;;
+esac
+cpu_warm=
+if [ "$hot" -ge 80000 ] || { [ -n "$prev_cpu_warm" ] && [ "$hot" -gt 75000 ]; }; then
+    cpu_warm=1
+fi
+
+# Minimal/Ultra on mains use the stock performance governor while cool.
+perf_gov_cool=
+if [ -z "$battery" ] && [ -z "$cpu_warm" ] && { [ "$perf_mode" = minimal ] || [ "$perf_mode" = ultra ]; }; then
+    perf_gov_cool=1
+fi
+# The second-generation models keep the official full clock on mains while cool in every mode. A real SC LIVE 4 stayed at 65 C with
+# four decks playing for 12 minutes (#298); the clock that follows the load was chosen for the first generation.
+cpu_full=$perf_gov_cool
+if [ -n "$newer" ] && [ -z "$battery" ] && [ -z "$cpu_warm" ]; then cpu_full=1; fi
 if [ "$perf_mode" = standard ] && [ "$turbo_cap" = none ] && [ -z "$newer" ]; then
     profile="$mode:$thermal"
 else
@@ -209,8 +220,8 @@ fi
 # Audio first. In Standard/Club on mains CPUs stay dynamic with a 1.2 GHz (1.10 V) floor; on
 # battery use 816 MHz (1.00 V stock RK3288 OPP, still safely above the 408 MHz xrun zone) and
 # relax ondemand boost hold so light playback avoids unnecessary high-voltage bursts.
-# In Minimal/Ultra on mains when cool (<=80 C), and on the newer models in every mode, restore
-# stock performance governor for zero ramp latency while keeping thermal fallback >80 C (#237/#298).
+# In Minimal/Ultra on mains while cool, and on the newer models in every mode, restore
+# stock performance governor for zero ramp latency while keeping thermal fallback at 80 C (#237/#298).
 if [ -n "$battery" ]; then
     cpu_floor=816000
     cpu_up=80
@@ -220,8 +231,7 @@ else
     cpu_up=50
     cpu_down=10
 fi
-for cpu in 0 1 2 3; do
-    dir=$SYS/devices/system/cpu/cpu$cpu/cpufreq
+for dir in "$SYS"/devices/system/cpu/cpu[0-9]*/cpufreq; do
     [ -d "$dir" ] || continue
     if [ "$turbo_cap" = capped ]; then
         write_knob "$dir/scaling_max_freq" 1608000 quiet
@@ -231,7 +241,14 @@ for cpu in 0 1 2 3; do
     if [ -n "$cpu_full" ]; then
         write_knob "$dir/scaling_governor" performance
     else
-        write_knob "$dir/scaling_governor" ondemand
+        dyn_gov=ondemand
+        if read_val "$dir/scaling_available_governors" available; then
+            case " $available " in
+                *" ondemand "*) ;;
+                *" schedutil "*) dyn_gov=schedutil ;;
+            esac
+        fi
+        write_knob "$dir/scaling_governor" "$dyn_gov"
         write_knob "$dir/scaling_min_freq" "$cpu_floor"
     fi
 done
