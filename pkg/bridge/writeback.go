@@ -93,6 +93,7 @@ type WriteBackResult struct {
 	Changes           []WriteBackTrackDiff `json:"changes,omitempty"`
 	FilesUpdated      int                  `json:"filesUpdated"`
 	PendingTargets    int                  `json:"pendingTargets,omitempty"`
+	DeferredTracks    int                  `json:"deferredTracks,omitempty"` // candidates not fully compared this pass
 	OneLibraryUpdated bool                 `json:"oneLibraryUpdated"`
 	SkippedReason     string               `json:"skippedReason,omitempty"`
 	BackupDir         string               `json:"backupDir,omitempty"`
@@ -118,8 +119,9 @@ type noted struct {
 }
 
 type recordUpdate struct {
-	hash string
-	tags bool
+	hash  string
+	tags  bool
+	stars bool
 }
 
 type recordHashes map[string]map[rbstate.LibraryKind]recordUpdate
@@ -130,8 +132,9 @@ func applyRecordHashes(snap *rbstate.Snapshot, hashes recordHashes) {
 			for i := range t.Refs {
 				if update, ok := byKind[t.Refs[i].Kind]; ok {
 					t.Refs[i].RecordHash = update.hash
-					if t.WriteBackPending != 0 && update.tags {
-						t.Refs[i].PartialTags = true
+					if t.WriteBackPending != 0 {
+						t.Refs[i].PartialTags = t.Refs[i].PartialTags || update.tags
+						t.Refs[i].PartialStars = t.Refs[i].PartialStars || update.stars
 					}
 				}
 			}
@@ -689,6 +692,7 @@ func noteWriteBackCtx(ctx context.Context, mount string, written map[string][]rb
 				if targets == 0 {
 					for i := range t.Refs {
 						t.Refs[i].PartialTags = false
+						t.Refs[i].PartialStars = false
 					}
 				}
 			}
@@ -1129,6 +1133,7 @@ func (p *pass) run(ctx context.Context, mountPath string) (skip string, err erro
 			cs.insync[row.key] = n
 		} else {
 			allResolved = false
+			p.res.DeferredTracks++
 		}
 	}
 	if len(changes) > 0 {

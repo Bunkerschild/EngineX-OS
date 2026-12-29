@@ -210,6 +210,62 @@ func TestRoomOfAnEmptyLibraryAndOfOneTheUnitKeeps(t *testing.T) {
 	}
 }
 
+// A library made on the unit while a drive was full must not replace a
+// Database2 with recovery files or other data added after that insert.
+func TestRoomMoveDoesNotSweepOtherDatabaseFiles(t *testing.T) {
+	kept := t.TempDir()
+	testfixture.Write(t, kept, "Database2/m.db", make([]byte, 5<<20))
+	setFree(t, 15<<20)
+	mount := stick(t)
+	if a := askRoom(t, mount, kept); a != RoomMove {
+		t.Errorf("no Database2: got %d, want %d", a, RoomMove)
+	}
+	sqlFile(t, filepath.Join(dbDir(mount), "m.db"), `CREATE TABLE Information(uuid TEXT)`, `INSERT INTO Information VALUES('e')`,
+		`CREATE TABLE Track(id INTEGER PRIMARY KEY AUTOINCREMENT)`, `CREATE TABLE Playlist(id INTEGER)`)
+	sqlFile(t, filepath.Join(dbDir(mount), "hm.db"), `CREATE TABLE HistorylistEntity(id INTEGER)`)
+	for _, name := range []string{"sm.db", "stm.db"} {
+		sqlFile(t, filepath.Join(dbDir(mount), name), `CREATE TABLE Track(id INTEGER)`)
+	}
+	// Stock Engine leaves these four databases, their empty journals and sometimes OverviewData.
+	for _, name := range []string{"m.db-journal", "hm.db-journal", "sm.db-journal", "stm.db-journal"} {
+		testfixture.Write(t, dbDir(mount), name, nil)
+	}
+	testfixture.Write(t, dbDir(mount), "OverviewData/e/song.rgb", []byte("rebuildable overview"))
+	if a := askRoom(t, mount, kept); a != RoomMove {
+		t.Errorf("Engine's empty library folder: got %d, want %d", a, RoomMove)
+	}
+	for _, db := range []string{"m.db", "hm.db", "sm.db", "stm.db"} {
+		for _, suffix := range []string{"-wal", "-shm"} {
+			testfixture.Write(t, dbDir(mount), db+suffix, nil)
+		}
+	}
+	for _, name := range []string{".rb-bridge-browse", ".enginex-checked"} {
+		testfixture.Write(t, dbDir(mount), name, []byte("rebuildable note"))
+	}
+	if a := askRoom(t, mount, kept); a != RoomMove {
+		t.Errorf("empty library with SQLite sidecars and our notes: got %d, want %d", a, RoomMove)
+	}
+	for _, name := range []string{asideName, asideName + "-2", asideState, "m.db.bak", "m.db.bak.beatgrid", "enginex-pending.json", "notes.txt"} {
+		t.Run(name, func(t *testing.T) {
+			mount := stick(t)
+			if name == "m.db.bak.beatgrid" {
+				sqlFile(t, filepath.Join(dbDir(mount), name), `CREATE TABLE Track(id INTEGER)`, `INSERT INTO Track VALUES(1)`)
+			} else {
+				testfixture.Write(t, dbDir(mount), name, []byte("keep these bytes"))
+			}
+			was := stickTree(t, mount)
+			if a := askRoom(t, mount, kept); a != RoomOwn {
+				t.Errorf("would replace Database2: got %d, want %d", a, RoomOwn)
+			}
+			setFree(t, 1<<20)
+			if a := askRoom(t, mount, kept); a != RoomNone {
+				t.Errorf("full: got %d, want %d", a, RoomNone)
+			}
+			wantTree(t, "the drive with a recovery or data file", was, stickTree(t, mount))
+		})
+	}
+}
+
 // smallStick is a real file system of that size with a rekordbox export and some of the DJ's own files.
 func smallStick(t *testing.T, kb, songs int) string {
 	t.Helper()
@@ -370,6 +426,67 @@ func TestTheJobGivesAFullStickBack(t *testing.T) {
 	if _, err = FillInBackground(context.Background(), mount, FillOptions{OnDemand: true}); err == nil || errors.Is(err, ErrNoRoom) {
 		t.Fatalf("a second time: %v", err)
 	}
+}
+
+func TestHandOverWaitsWhenTrackCannotBeCompared(t *testing.T) {
+	handover := func(t *testing.T, mount string, want bool) {
+		t.Helper()
+		done, err := HandOver(context.Background(), mount, MountOptions{OnDemand: true})
+		t.Logf("handover done=%v, err=%v", done, err)
+		if done != want || err != nil {
+			t.Errorf("handover done=%v, err=%v; want done=%v and no error", done, err, want)
+		}
+	}
+	t.Run("unreadable_audio", func(t *testing.T) {
+		mount, _ := issue381Stick(t, 2, true, time.Unix(1700000000, 0))
+		mountNow(t, mount, MountOptions{OnDemand: true})
+		s := snapshot(t, mount)
+		tr := trackOf(t, s, issue381TrackRel(1))
+		if !hookFill(t, mount, s.LibraryUUID, tr, onDemandPerf(t, mount, s.LibraryUUID, tr), rbstate.Rules) {
+			t.Fatal("the load filled nothing")
+		}
+		rules8Edit(t, mount, tr.EngineID, 1, 1000, 1700001001)
+		file := filepath.Join(mount, issue381TrackRel(1))
+		if err := os.Rename(file, file+".away"); err != nil {
+			t.Fatal(err)
+		}
+		hasEdit := func() bool {
+			for _, cue := range readSingleANLZCues(t, mount, issue381ANLZRel(1, "EXT")) {
+				if cue.HotCue == 2 && cue.TimeMS == 1000 {
+					return true
+				}
+			}
+			return false
+		}
+		handover(t, mount, false)
+		if hasEdit() {
+			t.Fatal("the edit was written without its audio timebase")
+		}
+		if err := os.Rename(file+".away", file); err != nil {
+			t.Fatal(err)
+		}
+		handover(t, mount, true)
+		if !hasEdit() {
+			t.Fatal("the recovered handover did not write the cue")
+		}
+	})
+	t.Run("unreadable_ext", func(t *testing.T) {
+		mount, id := cueFillStick(t)
+		cueFillLoad(t, mount, id)
+		cueFillPasses(t, mount)
+		ext := filepath.Join(mount, issue381ANLZRel(cueFillBare, "EXT"))
+		good := mustReadFile(t, ext)
+		if err := os.WriteFile(ext, []byte("PMAI damaged"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cueFillPad(t, mount, id, 0, -1)
+		handover(t, mount, false)
+		if err := os.WriteFile(ext, good, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		handover(t, mount, true)
+		cueFillFiles(t, mount, "recovered handover", "D900;loop1500-1750;")
+	})
 }
 
 // The unit kept a library for the stick, and by now the stick has one that another unit made. The cues of this unit go into
