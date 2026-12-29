@@ -171,6 +171,19 @@ func SkipID3Seeker(r io.ReadSeeker, fileSize int64) (int64, error) {
 				for nz < toRead && zbuf[nz] == 0 {
 					nz++
 				}
+				// An MP4 box may follow an ID3 tag with its first one to
+				// three size bytes equal to zero. Keep the box start so
+				// callers see the complete size-and-ftyp header.
+				if nz > 0 && nz <= 3 {
+					for i := nz; i <= min(nz+4, toRead-4); i++ {
+						if string(zbuf[i:i+4]) == "ftyp" {
+							if _, err := r.Seek(off, io.SeekStart); err != nil {
+								return 0, err
+							}
+							return off, nil
+						}
+					}
+				}
 				if padded+nz > maxID3Padding {
 					return 0, errors.New("audio: excessive post-ID3 padding")
 				}

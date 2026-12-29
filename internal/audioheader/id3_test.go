@@ -26,6 +26,21 @@ func TestID3v24FooterAndAudioPrefix(t *testing.T) {
 	}
 }
 
+func TestSkipID3SeekerKeepsMP4BoxStartAfterTag(t *testing.T) {
+	tag := []byte{'I', 'D', '3', 4, 0, 0, 0, 0, 0, 0}
+	box := []byte{0, 0, 0, 32, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '}
+	stream := append(append([]byte{}, tag...), box...)
+	r := bytes.NewReader(stream)
+	off, err := SkipID3Seeker(r, int64(len(stream)))
+	if err != nil || off != int64(len(tag)) {
+		t.Fatalf("offset=%d err=%v, want %d", off, err, len(tag))
+	}
+	got := make([]byte, len(box))
+	if _, err := r.Read(got); err != nil || !bytes.Equal(got, box) {
+		t.Fatalf("box=%x err=%v, want %x", got, err, box)
+	}
+}
+
 func TestSkipID3MultipleTagsAndPostTagZeroPadding(t *testing.T) {
 	tag1 := []byte{'I', 'D', '3', 3, 0, 0, 0, 0, 0, 2, 'A', 'B'}
 	pad := []byte{0, 0, 0, 0}
