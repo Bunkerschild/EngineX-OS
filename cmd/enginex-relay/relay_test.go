@@ -280,7 +280,8 @@ func TestReviewFixes(t *testing.T) {
 	// Anonymous session creation is rate limited per client.
 	code := 0
 	for i := 0; i < 40; i++ {
-		code = do(h, "GET", "/api/relay/session?t=floodtoken"+strings.Repeat("0", 6)+string(rune('a'+i%26))+string(rune('a'+i/26)), "", nil).Code
+		token := "floodtoken" + strings.Repeat("0", 6) + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		code = do(h, "POST", "/api/relay/session", `{"token":"`+token+`","provider":"deezer"}`, nil).Code
 	}
 	if code != 429 {
 		t.Fatalf("expected 429 after flood, got %d", code)
@@ -1111,5 +1112,22 @@ func TestRelayPagesKeepSubpathPrefix(t *testing.T) {
 	badLogin := do(h, "POST", "/enginex/login?lang=en", "password=wrong", map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
 	if badLogin.Code != 401 || strings.Contains(badLogin.Body.String(), `href="/`) || !strings.Contains(badLogin.Body.String(), `href="./?lang=zh-CN"`) {
 		t.Errorf("failed /enginex/login dropped prefix or pointed at POST-only /login: %d\n%s", badLogin.Code, badLogin.Body.String())
+	}
+}
+
+func TestUnknownSessionPollsDoNotConsumeNewSessionQuota(t *testing.T) {
+	s := newTestServer(t)
+	h := s.routes()
+	for i := 0; i < 45; i++ {
+		w := do(h, "GET", "/api/relay/session?t=goneqrsession0000"+strconv.Itoa(100+i), "", nil)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"status":"expired"`) {
+			t.Fatalf("poll %d: got %d %s, want 200 expired", i, w.Code, w.Body.String())
+		}
+	}
+	if w := do(h, "POST", "/api/relay/session", `{"token":"freshdecksession0001","provider":"deezer"}`, nil); w.Code != 200 {
+		t.Fatalf("stale polls exhausted new-session quota for deck create: %d %s", w.Code, w.Body.String())
+	}
+	if w := do(h, "GET", "/m/deezer?t=freshphonesession001", "", nil); w.Code != 200 {
+		t.Fatalf("stale polls exhausted new-session quota for phone QR open: %d %s", w.Code, w.Body.String())
 	}
 }
