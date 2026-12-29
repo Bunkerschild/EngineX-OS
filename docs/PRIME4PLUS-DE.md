@@ -5,6 +5,8 @@ Das PRIME 4+ ist **PRIME4PLUS / JC11S**, Generation 2, ARMv7 (armhf).
 Das normale PRIME 4 (JC11) und das PRIME 4 G2 (JP24) verwenden andere Images.
 Die folgenden Schritte sind für ein isoliertes Testsystem gedacht. Die Kompatibilität mit Engine OS 6 ist ungeprüft.
 
+Für den manuellen Build auf GitHub gibt es die [Anleitung zu GitHub Actions](../tools/buildhost/GERMAN.md).
+
 ## 1. Testumgebung
 
 Im Wurzelverzeichnis eines frischen Checkouts von `feature/german-localization` arbeiten.
