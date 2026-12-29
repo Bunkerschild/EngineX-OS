@@ -1045,3 +1045,46 @@ func TestTrackGainQueuePromotesRunningBulkJobWaitingForPlayingDeck(t *testing.T)
 		t.Fatalf("promoted job measured %d times", measures.Load())
 	}
 }
+
+func TestTrackGainBackfillStoppedScanDoesNotCancelNextRun(t *testing.T) {
+	f := newTgFix(t, nil)
+	entered1, release1 := make(chan struct{}), make(chan struct{})
+	entered2, release2 := make(chan struct{}), make(chan struct{})
+	var once1, once2 sync.Once
+	unblock1 := func() { once1.Do(func() { close(release1) }) }
+	unblock2 := func() { once2.Do(func() { close(release2) }) }
+	t.Cleanup(func() { unblock1(); unblock2() })
+
+	var calls atomic.Int32
+	f.s.trackGainQ.busy = func(bool) (bool, string) {
+		switch calls.Add(1) {
+		case 1:
+			close(entered1)
+			<-release1
+		case 2:
+			close(entered2)
+			<-release2
+		}
+		return false, ""
+	}
+
+	if !f.s.startBackfill(f.s.trackGainQ) {
+		t.Fatal("first startBackfill returned false")
+	}
+	<-entered1
+	f.s.trackGainQ.stopBackfill()
+	if !f.s.startBackfill(f.s.trackGainQ) {
+		t.Fatal("second startBackfill returned false")
+	}
+	<-entered2
+	unblock1()
+	time.Sleep(100 * time.Millisecond)
+	if st := f.s.trackGainQ.backfillStatus(); st.State != "scanning" {
+		t.Fatalf("stopped scan changed next run state to %q: %+v", st.State, st)
+	}
+	unblock2()
+	st := tgWaitBackfill(t, f.srv.URL, "done")
+	if st.Total != 3 || st.Done != 2 || st.Failed != 1 {
+		t.Fatalf("second run finished unexpectedly: %+v", st)
+	}
+}
