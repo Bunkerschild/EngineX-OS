@@ -226,7 +226,8 @@ static inline void sc_room_planar(struct sc_room *s, float *l, float *r, unsigne
 #define SC_GAIN_FALL 288000.0f /* level follower release, frames (~3 s) */
 #define SC_GAIN_DOWN 19200.0f  /* gain decrease time constant, frames (~200 ms) */
 #define SC_GAIN_UP 192000.0f   /* gain increase time constant, frames (~2 s) */
-#define SC_GAIN_GIVEN 0.05f    /* of SC_GAIN_DOWN: ~10 ms, as Track Gain's smoother (trackgain.h) and Engine's */
+#define SC_GAIN_GIVEN 0.025f   /* of SC_GAIN_DOWN: ~5 ms, twice as fast as Track Gain comes (10 ms, trackgain.h and Engine's own smoother): with the
+                                * same pace the two are up to 1 dB over the end for some milliseconds, so never */
 #define SC_GAIN_FALLING 0.92f  /* -0.7 dB from two seconds to the next: a fade of 0.4 dB a second or faster */
 enum { SC_GAIN_PARTS = 8 };    /* half a second each */
 
@@ -238,8 +239,8 @@ struct sc_gain {
     float hold, release; /* below full scale: the recent peak against `full` that holds a boost under it, instant up, ~100 ms down */
     float part[SC_GAIN_PARTS]; /* the greatest peak of each of the last half seconds of music, against `full` */
     unsigned at, frames;       /* the one that is being filled, and how much of it */
-    int leaving;               /* 1, switched off: whatever plays, back to unity at the pace of a falling gain. 2, Track Gain has come in its place: at
-                                  Track Gain's own pace, or a quiet song has both gains for a moment and is 6 dB too loud */
+    int leaving;               /* 1, switched off: whatever plays, back to unity at the pace of a falling gain. 2, Track Gain has come in its place: out of
+                                  its way, or a quiet song has both gains for a moment and is 6 dB too loud */
 };
 
 static inline void sc_gain_set_rate(struct sc_gain *s, unsigned rate)

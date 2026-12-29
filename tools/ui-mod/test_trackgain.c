@@ -575,7 +575,7 @@ static void test_player_smoother_and_master_hook(void) {
                 if (i >= comes && last > most) most = last;
             }
         }
-        assert(fabsf(last - 0.2f) < 1e-3f && most < 0.2f * 1.06f);
+        assert(fabsf(last - 0.2f) < 1e-3f && most < 0.2f * 1.005f);
     }
 
     if (tg_status_fd >= 0) { close(tg_status_fd); tg_status_fd = -1; }

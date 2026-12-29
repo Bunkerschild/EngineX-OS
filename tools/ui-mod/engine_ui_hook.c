@@ -7706,7 +7706,7 @@ static uint32_t hook_master_output(void *host, void *context, int in_channels, c
             struct sc_gain *g = &master_gain[ch / 2];
             // Its switch in the middle of a song: up to 9 dB would come or go from one sample to the next. Switched on it begins at unity and rises as
             // for any quiet song; switched off it goes back as for a louder one. So it does when Track Gain is switched on, until that one has a gain for a
-            // song: from then on at Track Gain's pace. Not across a mixer's hand-over, which has its own silence.
+            // song: from then on it is out of the way before that one is there. Not across a mixer's hand-over, which has its own silence.
             if (gain && !gain_heard[ch / 2] && !gain_handed) g->gain = 0.0f;
             const int boosted = gain_heard[ch / 2] = gain || (gain_heard[ch / 2] && !handed && g->gain > 1.0f);
             if (boosted) {
