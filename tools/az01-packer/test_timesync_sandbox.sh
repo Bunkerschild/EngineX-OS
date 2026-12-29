@@ -338,7 +338,7 @@ HOSTS
 
     cp "$W/probe-boot2.qml" "$DATA/enginex/ui/packs/en/Skins/Common/Items/QmlWarnings.qml"
     rm -f "$DATA/enginex/ui/safe-mode" "$DATA/enginex/ui/boot-count" "$DATA/enginex/ui/boot-token"
-    rm -rf "$DATA/enginex/ui/qml-cache" # engine-ui-guard empties it when the pack changes; it does not run here, and the first boot's page came back
+    rm -rf "$DATA/enginex/ui/qml-cache" "$DATA/enginex/ui/packs/en/.pack.bin" # both hold the first boot's page; engine-ui-guard renews them when a pack changes, and it does not run here
     start_stream_sync "$W/streamsync-boot2.log"
     chroot "$R" /usr/bin/dbus-daemon --system --fork --nopidfile > "$W/dbus2.log" 2>&1 || chroot "$R" /usr/bin/dbus-daemon --system --fork
     chroot "$R" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
