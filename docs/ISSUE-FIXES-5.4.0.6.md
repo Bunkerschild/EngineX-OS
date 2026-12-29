@@ -152,6 +152,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **SYNC beside a CDJ and loops (#579)** | `tools/ui-mod/build_packs.py` | 1529 | e672bf842 | page test before and after |
 | **Stems that are being made and a deck in reverse (#606, final round)** | `tools/ui-mod/engine_ui_hook.c` | 1530 | 790421b22 | hook test before and after on the 64-bit and the 32-bit build; played on the bench by the tester |
 | **Work after a LOAD (#606, final round)** | `pkg/webui/track_gain_backfill.go`, `pkg/webui/track_gain.go`, `pkg/webui/stream_overview.go` | 1531 | 4b3b4a9b6 | counted in PRIME 4's software: 11 openings of a library before, 7 after |
+| **Library search and capitals (#606 No. 46, official)** | `tools/ui-mod/unicode_like.h`, `tools/ui-mod/engine_ui_hook.c` | 1532 | 7aa5ad2ed | SC5000's and PRIME 4 G2's software: 22 songs each for `Кино`, `кино` and `КИНО`, all 26 letters give the same lists as before; 25,000 songs at a quarter of a core: 0.9 to 1.5 times the time |
 
 ## 1b. Deferred to the next update
 
