@@ -646,3 +646,24 @@ func TestTrackGainRefindDoesNotGuessBetweenEqualSizeSongs(t *testing.T) {
 		})
 	}
 }
+
+func TestTrackGainBackfillCanceledWhenLastTrackIsPulled(t *testing.T) {
+	media := t.TempDir()
+	vol, away := filepath.Join(media, "CARD"), filepath.Join(t.TempDir(), "CARD")
+	names, songs := rfSongs(1)
+	rfCard(t, vol, rfUUID, 1, time.Unix(1_800_000_000, 0), names, songs)
+	d := newRfDeck(t, media)
+	quick := d.q.measure
+	d.q.measure = func(p string, tk analyzer.Ticker) (analyzer.FileLoudness, error) {
+		fl, err := quick(p, tk)
+		if err := os.Rename(vol, away); err != nil {
+			t.Error(err)
+		}
+		return fl, err
+	}
+	d.s.startBackfill(d.q)
+	d.rest(t)
+	if st := d.q.backfillStatus(); st.State != "canceled" || st.Failed != 0 || st.Queued != 0 || d.measured() != 1 {
+		t.Errorf("after the last track was pulled: state=%s failed=%d queued=%d measured=%d", st.State, st.Failed, st.Queued, d.measured())
+	}
+}
