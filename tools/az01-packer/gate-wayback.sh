@@ -11,9 +11,14 @@ wayback_data() {
 
 wayback_round_trip() {
     local data=$1 step cc=arm-linux-gnueabihf-gcc arch=arm
-    if [ "${AZ04:-0}" = 1 ]; then cc=gcc; arch=arm64; fi
+    local -a display=()
+    if [ "${AZ04:-0}" = 1 ]; then
+        cc=gcc
+        arch=arm64
+        display=("$REPO/tools/az01-packer/gate-wayback.c")
+    fi
     "$cc" -O2 -Wall -Wextra -Werror -shared -fPIC -o "$W/bin/card.so" \
-        "$REPO/tools/shadow-twin/alsa_null_fixture.c" -ldl -lpthread
+        "$REPO/tools/shadow-twin/alsa_null_fixture.c" "${display[@]}" -ldl -lpthread
     (cd "$REPO" && GOOS=linux GOARCH=$arch GOARM=7 CGO_ENABLED=0 go build -trimpath -o "$W/bin/parts" tools/az01-packer/stem-fx-parts.go)
     cp -a "$W/usb" "$W/stick"
     # Use the branch's own cue/loop encoder and verified snapshot writer.
@@ -56,7 +61,7 @@ wayback_setup() {
     # The probe chooses Turn Off. Treat every shutdown command like reboot.
     local path target
     for path in /sbin/poweroff /sbin/halt /sbin/shutdown; do
-        target=$(chroot "$R" /bin/readlink -f "$path") || continue
+        target=$(in_root /bin/readlink -f "$path") || continue
         if [ -f "$R$target" ] && ! mountpoint -q "$R$target"; then
             mount --bind "$R/run/gate/record" "$R$target"
         fi
@@ -64,6 +69,28 @@ wayback_setup() {
     cp "$W/bin/card.so" "$R/run/gate/card.so"
     engine_preload=/run/gate/card.so:$engine_preload
     engine_env+=(SBX_CARD="$card" SBX_OUT="$outs" SBX_IN="$ins" SBX_PCM=/tmp/wayback.raw SBX_HEADLESS_VSYNC=1)
+    if [ "${AZ04:-0}" = 1 ]; then
+        # The AZ04 shutdown path releases its DRM display before handing
+        # it to the boot image. Qt offscreen cannot perform this operation.
+        local screen=1280x800 f
+        [ "$PRODUCT" != RMZ2 ] || screen=800x1280
+        mkdir -p "$R/dev/dri"
+        mount --bind /dev/dri "$R/dev/dri"
+        for f in class devices bus; do
+            mkdir -p "$R/sys/$f"
+            mount --bind "/sys/$f" "$R/sys/$f"
+            mount -o remount,bind,ro "$R/sys/$f"
+        done
+        printf '{"device":"/dev/dri/card0","headless":"%s","hwcursor":false}\n' "$screen" > "$R/run/gate/screen.json"
+        for f in "$R"/usr/Engine/ScreenConfiguration/{Default,"$PRODUCT"}/ScreenConfiguration.json; do
+            [ ! -f "$f" ] || mount --bind "$R/run/gate/screen.json" "$f"
+        done
+        engine_env+=(QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_INTEGRATION=eglfs_kms LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 SBX_NO_DRAW=1)
+        # The boot image owns this socket on a deck. Without its listener
+        # the AZ04 client aborts on Turn Off, even with an offscreen display.
+        wayback_data splash "$R/run" > "$W/$name-splash.log" 2>&1 &
+        check "$name: offscreen splash listener" wait_for 10 test -S "$R/run/az0x-splash-control"
+    fi
     mkdir -p "$R/media/GATE"
     if [ "$name" = leave ]; then
         # Engine writes the real Stems file. Only its four-part processor is a fixture.
@@ -71,14 +98,21 @@ wayback_setup() {
         printf '#!/bin/sh\nexec /run/gate/parts stems-processor "$@"\n' > "$R/run/gate/processor"
         chmod 755 "$R/run/gate/processor"
         mount --bind "$R/run/gate/processor" "$R$bin/stems-processor"
+        if [ "${AZ04:-0}" = 1 ]; then
+            # The 64-bit Engine asks for the processor on its content mount.
+            mount -t tmpfs tmpfs "$R/content"
+            cp "$R/run/gate/processor" "$R/content/stems-child-process.sqsh.signed"
+        fi
     fi
     mount --bind "$W/stick" "$R/media/GATE"
+    # Both parent gates set the root read-only before starting services.
+    check "$name: root remains read-only with the card and display attached" deck_root_is_readonly "$R"
     # Announce the existing library on the sandbox bus so Engine must open it.
     umount "$R/media/az01-internal"
     /usr/bin/python3 -I "$REPO/tools/az01-packer/edisksd_fixture.py" "$R" "$W/drives" 8097 SET > "$W/$name-card.log" 2>&1 &
     check "$name: drive service on private bus" wait_for 10 grep -q ready "$W/$name-card.log"
     mkdir -p "$ui/packs/$LANG_PACK/Skins/Common/Items"
-    sed -e "s/@PHASE@/$name/g" -e "s/@TRACK@/$(cat "$W/stream-id")/g" \
+    sed -e "s/@PHASE@/$name/g" -e "s/@BOARD@/$PRODUCT/g" -e "s/@TRACK@/$(cat "$W/stream-id")/g" \
         "$REPO/tools/az01-packer/gate-wayback.qml" > "$ui/packs/$LANG_PACK/Skins/Common/Items/QmlWarnings.qml"
 }
 
@@ -94,6 +128,7 @@ wayback_observe() {
     fi
     curl -fsS http://127.0.0.1:8080/v1/enginex/ui > "$W/$name-ui.json"
     check "$name: Engine exited for Turn Off" wait_for 60 grep -aqF 'quit reason Poweroff' "$log"
+    check "$name: Turn Off returned success" grep -aqF 'Engine exited with status 0, quit reason Poweroff' "$log"
     wayback_data audio "$R/tmp/wayback.raw" "$name" || fail "$name: recording missing"
     in_root SERVICE_RESULT=success "$guard" stop >> "$W/$name-boot.log" 2>&1 || :
     check "$name: clean stop clears running-sentinel" test ! -e "$ui/running-sentinel"

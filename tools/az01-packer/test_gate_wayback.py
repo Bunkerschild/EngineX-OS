@@ -2,7 +2,10 @@
 import contextlib
 import importlib.util
 import io
+import socket
 import struct
+import sys
+import time
 import subprocess
 from pathlib import Path
 import tempfile
@@ -20,6 +23,26 @@ class WayBack(unittest.TestCase):
             text = (HERE / gate).read_text()
             self.assertIn('[ "${GATE_BACK:-0}" != 1 ] || wayback_round_trip', text)
             self.assertGreater(text.index("|| wayback_round_trip"), text.index("--phase boot2"))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "AZ04 gate runs on Linux")
+    def test_splash_accepts_shutdown_packets(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "az0x-splash-control"
+            with subprocess.Popen([sys.executable, str(HERE / "gate_wayback.py"), d, "splash", d],
+                                  stdout=subprocess.PIPE, text=True) as server:
+                try:
+                    for _ in range(100):
+                        if path.is_socket():
+                            break
+                        time.sleep(0.02)
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
+                        client.connect(str(path))
+                        client.sendall(b"test")
+                    import select
+                    self.assertTrue(select.select([server.stdout], [], [], 3)[0])
+                    self.assertEqual(server.stdout.readline().strip(), "splash received 4 bytes")
+                finally:
+                    server.terminate()
 
     def test_settings_corruption(self):
         with tempfile.TemporaryDirectory() as d:

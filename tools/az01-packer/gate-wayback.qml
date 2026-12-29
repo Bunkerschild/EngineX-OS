@@ -66,6 +66,11 @@ Item {
                 case 1:
                     if (probe.ticks < 4) return
                     console.warn("WAY About|" + about(probe.Window.window.contentItem, new Set()) + "|")
+                    // SYSTEM ONE waits for the physical platter while its motor is on.
+                    if ("@BOARD@" === "RMZ2") {
+                        for (const d of [1, 2]) get("/Engine/Deck" + d + "/ExternalPlatterMotorOn").state = false
+                        console.warn("WAY motor|" + get(deck + "ExternalPlatterMotorOn").state + "|")
+                    }
                     get("/GUI/CloseDialogs").state = true
                     get("/GUI/ShowBrowseView").state = true
                     break

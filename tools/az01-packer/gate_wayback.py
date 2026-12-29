@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import sqlite3
 import sys
 import zlib
@@ -76,6 +77,20 @@ def prepare(w, data):
         db.execute("update PerformanceData set quickCues=? where trackId=?", ((w / "cue.bin").read_bytes(), track))
     (w / "library.json").write_text(json.dumps(library(w / "drive")))
     (w / "login.digest").write_text(digest(data / "enginex/state/access-token"))
+
+
+def splash(run):
+    """Drain display commands in the private AZ04 /run until the boot ends."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server:
+        # The host work path can exceed the Linux socket path limit.
+        os.chdir(run)
+        server.bind("az0x-splash-control")
+        server.listen()
+        while True:
+            conn, _ = server.accept()
+            with conn:
+                while packet := conn.recv(4096):
+                    print(f"splash received {len(packet)} bytes", flush=True)
 
 
 def audio(w, path, phase):
@@ -226,6 +241,8 @@ if __name__ == "__main__":
     work, action, path = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
     if action == "prepare":
         prepare(work, path)
+    elif action == "splash":
+        splash(path)
     elif action == "audio":
         audio(work, path, sys.argv[4])
     else:
