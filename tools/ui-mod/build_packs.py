@@ -13038,8 +13038,9 @@ SERVICES_MAIN = """
 	}
 	// A button that names a deck. A deck that played when it was pressed, with the lock off, is loaded as LOAD does it; one that was started since
 	// keeps its song, and shows the hint of the official software where that shows it. told(): the page's own words, if it is still there.
-	function scLoadMarkTap(deck, playingTrack, told) {
-		return scLoadMark(deck, () => !scLoadPlays(deck) || (playingTrack && scLoadTrackIdentity(deck) === playingTrack && root.scRemoteLock() !== true), () => {
+	function scLoadMarkTap(deck, played, told, playingTrack) {
+		const sameSong = () => !playingTrack || !scLoadTrackIdentity(deck) || scLoadTrackIdentity(deck) === playingTrack
+		return scLoadMark(deck, () => !scLoadPlays(deck) || (played && sameSong() && root.scRemoteLock() !== true), () => {
 			root.scLoadHint(deck)
 			try { told() } catch (err) {}
 		})
@@ -19367,7 +19368,7 @@ OFFLINE_LIBRARY_OVERLAY = r"""
         if (!trackPath || !deck) return
         const prop = Planck.getProperty("/Client/Librarian/AddToDatabaseAndLoadToDeck%1".arg(deck))
         if (!prop || !prop.translator) return
-        const mark = typeof root !== "undefined" && root && root.scLoadMarkTap ? root.scLoadMarkTap(deck, playingTrack, scOfflineShowHint) : ""
+        const mark = typeof root !== "undefined" && root && root.scLoadMarkTap ? root.scLoadMarkTap(deck, !!playingTrack, scOfflineShowHint, playingTrack) : ""
         prop.translator.url = "file://" + String(trackPath).split("/").map(encodeURIComponent).join("/") + mark
         const msg = (typeof root !== "undefined" && root && root.scT)
             ? root.scT("Loaded to Deck %1").arg(deck)
@@ -27184,7 +27185,7 @@ def edits(dev: bool):
     // A streamed track's Stems are those of its copy, which only stream-sync knows: scStemsStream is the shown row's uri once it has said that
     // this song has Stems (root.scStreamedCopy), and is asked while the screen is open.
     property var scStemsTrack: null
-    onCurrentModelIndexChanged: scStemsTrack = scStemsTrackAt(currentModelIndex)
+    onCurrentModelIndexChanged: { scStemsTrack = scStemsTrackAt(currentModelIndex); scStemsPin = null; scStemsPinSoon.restart() }
     Connections {
         target: trackInfo.visible ? trackInfo.collectionModel : null
         function onDataChanged() { trackInfo.scStemsTrack = trackInfo.scStemsTrackAt(trackInfo.currentModelIndex) }
@@ -27197,11 +27198,22 @@ def edits(dev: bool):
     // answer: the library row with the Stems. scStemsCopy is the same for a streamed song (scStemsStreamAsk).
     property var scStemsCopy: null
     property var scStemsHeld: null
+    property var scStemsPin: null
     readonly property string scStemsFile: visible ? scStemsFileAt(currentModelIndex) : ""
     onScStemsFileChanged: { scStemsHeld = null; scStemsFileAsk() }
     readonly property string scStemsMade: {
-        const again = [scStemsTrack, scStemsStream, scStemsCopy, scStemsHeld, root.scStemSrcVer, root.scStemSrc, root.scStemMade] // read again with each of them
+        const again = [scStemsTrack, scStemsStream, scStemsCopy, scStemsHeld, scStemsPin, root.scStemSrcVer, root.scStemSrc, root.scStemMade] // read again with each of them
         return visible ? root.scStemSrcWords(scStemsTagAt(currentModelIndex)) : ""
+    }
+    Timer { id: scStemsPinSoon; interval: 100; onTriggered: scStemsPinAsk() }
+    function scStemsPinAsk() {
+        scStemsPin = null
+        if (!visible || !showTrackInfoFromList || showTrackInfoFromDeck || !collectionModel || !currentModelIndex) return
+        const track = collectionModel.data(currentModelIndex, AbstractCollectionModel.TrackId)
+        if (!(track > 9007199254740991)) return
+        const exact = root.scExactId(currentCollectionController, currentModelIndex.row, track)
+        const pin = exact ? root.scReParse(exact) : null
+        scStemsPin = pin ? {uuid: pin.uuid, tid: pin.tid} : null
     }
     Timer {
         id: scStemsFileSoon
@@ -27284,9 +27296,7 @@ def edits(dev: bool):
         if (scStemsTrack !== null) {
             if (scStemsTrack <= 9007199254740991) return root.scStemSrcTag(scStemsTrack)
             if (!index) return ""
-            const exact = root.scExactId(currentCollectionController, index.row, scStemsTrack)
-            const pin = exact ? root.scReParse(exact) : null
-            return pin ? root.scStemSrcOf(pin.uuid, pin.tid) : ""
+            return scStemsPin ? root.scStemSrcOf(scStemsPin.uuid, scStemsPin.tid) : ""
         }
         if (scStemsStream !== "") return scStemsCopy ? root.scStemSrcOf(scStemsCopy.uuid, scStemsCopy.trackId) : ""
         // Stems that a computer has made since the drive came in: the row itself knows nothing of them yet (#548).
@@ -27297,10 +27307,8 @@ def edits(dev: bool):
         const track = collectionModel.data(index, role.TrackId)
         if (!(track > 0)) return ""
         if (track > 9007199254740991) {
-            const exact = root.scExactId(currentCollectionController, index.row, track)
-            const pin = exact ? root.scReParse(exact) : null
-            const lib = pin ? root.scStemMade[pin.uuid] : null
-            return lib && lib[String(pin.tid)] === true ? root.scStemSrcOf(pin.uuid, pin.tid) : ""
+            const lib = scStemsPin ? root.scStemMade[scStemsPin.uuid] : null
+            return lib && lib[String(scStemsPin.tid)] === true ? root.scStemSrcOf(scStemsPin.uuid, scStemsPin.tid) : ""
         }
         return root.scStemByComputer(track) ? root.scStemSrcTag(track) : ""
     }
