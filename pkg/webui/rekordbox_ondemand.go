@@ -559,6 +559,21 @@ func (s *Server) resolveOnDemandIdentityWithImportKey(ctx context.Context, b *br
 	return id, canonical, tm.analyzed, nil
 }
 
+// forTheRow is what a load of the row gets: of a song without a grid its cues and loops alone, once the drive has the
+// note of them that write-back needs (bridge/cue_fill.go). Without the note the row stays as it is.
+func forTheRow(req bridge.OnDemandRequest, res *bridge.OnDemandResult, err error) (*bridge.OnDemandResult, error) {
+	var cues *bridge.CuesOnly
+	if !errors.As(err, &cues) {
+		return res, err
+	}
+	if nerr := bridge.NoteCuesFilled(req.Mount, req.UUID, cues); nerr != nil {
+		log.Printf("stream-sync: the cues of %s are not given to the deck: they cannot be noted on the drive: %v", req.EnginePath, nerr)
+		return nil, err
+	}
+	log.Printf("stream-sync: rekordbox has no beat grid for %s: its cues and loops alone go into the row", req.EnginePath)
+	return cues.Result, nil
+}
+
 // wholeRow is the entry's result for filling the track's row, which write-back then takes as all the cues rekordbox had: not
 // one that was made without a file with cues, or the DJ's next cue edit would delete those from rekordbox's files.
 func wholeRow(entry *rbOnDemandCacheEntry, err error) (*bridge.OnDemandResult, error) {
@@ -958,6 +973,7 @@ func (s *Server) serveRekordboxOnDemand(w http.ResponseWriter, r *http.Request, 
 		EngineLen:  req.Length,
 	}
 	res, err := s.buildOnDemandCached(r.Context(), track, false)
+	res, err = forTheRow(track, res, err)
 	logRekordboxGaps(track, &rbOnDemandCacheEntry{res: res}, err)
 	if err != nil {
 		writeOnDemandError(w, err)
