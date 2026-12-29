@@ -21,6 +21,11 @@ type songsOf struct {
 	internal bool
 }
 
+// analysedRow: Engine 5.4.0 stores a song's whole analysis and now and then never marks the row as analysed (3 of 50 loads, shadowUnmarkedAfter in
+// pkg/webui); rows of its library of streamed songs were seen without the mark, too. Such a row counts when all of the analysis is in it. While Engine
+// works, or when it was stopped at it, the row holds a stand-in: a tempo and no overview.
+const analysedRow = `(t.isAnalyzed=1 OR t.bpmAnalyzed>0 AND length(p.overviewWaveFormData)>4 AND length(p.trackData)>4 AND length(p.beatData)>4)`
+
 // healHistoryAnalysis gives the songs of the history the analysis that the library has of them. After thirty seconds of a song Engine copies its row
 // into the history, as it is at that moment, and never looks at the copy again. A song whose analysis was not finished by then (one that comes in
 // slowly while it plays, or a long one that nobody has analysed) stands in the history without BPM, key, beat grid and waveform from then on, while
@@ -96,7 +101,7 @@ func healHistoryAnalysis(ctx context.Context, history *sql.DB, from songsOf) (do
 		var key sql.NullInt64
 		var track, overview, beats []byte
 		err = songs.QueryRowContext(ctx, `SELECT t.bpmAnalyzed,t.key,p.trackData,p.overviewWaveFormData,p.beatData FROM main.Track t JOIN main.PerformanceData p ON p.trackId=t.id
-			WHERE `+same+` AND t.isAnalyzed=1 AND t.length IS ? AND t.path IS ? AND t.uri IS ?
+			WHERE `+same+` AND `+analysedRow+` AND t.length IS ? AND t.path IS ? AND t.uri IS ?
 			AND length(p.trackData)>0 AND length(p.beatData)>0`, known...).Scan(&bpm, &key, &track, &overview, &beats)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue // the library has no analysis of it either, or has another song in that place
