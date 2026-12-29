@@ -4177,9 +4177,11 @@ SERVICES_MAIN = """
 			const net = g("/Track/TrackNetworkPath").string || "", uri = g("/Track/TrackUri").string || ""
 			// Stock sends the path and URI separately; the four-deck report uses the URI first.
 			const same = asked && (shadow ? asked.net && asked.net === (uri || net) : (net || uri) && net === asked.net && uri === (asked.streamUri || ""))
-			const ms = g("/Track/TrackLength").unnormalized / g("/Track/SampleRate").value * 1000, set = g("/Track/SetSongPosition")
+			const rate = g("/Track/SampleRate").value, ms = g("/Track/TrackLength").unnormalized / rate * 1000, set = g("/Track/SetSongPosition")
 			const to = f.positionMs + (Date.now() - f.at) * (1 + f.pitch / 100)
-			if (same && ms > 0 && to > 0 && to < ms) {
+			// A hot cue, a beat jump or a finger on the waveform has taken the deck elsewhere since that report: the order speaks of the place it was in.
+			const left = same && Math.abs(g("/Track/TrackPosition").unnormalized / rate * 1000 - asked.positionMs - (Date.now() - asked.at) * (1 + f.pitch / 100)) > 250
+			if (same && !left && ms > 0 && to > 0 && to < ms) {
 				set.value = to / ms
 				// Moved like that Engine gives the lead to another deck that plays with SYNC, and this one keeps the tempo alone. Asked for it again it
 				// leads as before, and Engine puts the other one on its beat.
