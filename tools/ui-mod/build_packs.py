@@ -12944,10 +12944,21 @@ SERVICES_MAIN = """
                 const t = root.scHasMixer && root.scTr("/Engine/Deck" + deckIdx + "/Track/SongLoading")
                 return !!(t && t.state)
             }
-            onScFxLoadingChanged: if (scFxReady && scFxLoading) root.scFxMarkTrackLoad()
+            readonly property bool scFxDeckActive: {
+                const t = root.scHasMixer && root.scTr("/Engine/Mixer/Channel" + deckIdx + "/DJFx/Active")
+                return !!(t && t.state)
+            }
+            property bool scFxHandEnabledInLoad: false
+            onScFxLoadingChanged: if (scFxReady && scFxLoading) {
+                scFxHandEnabledInLoad = false
+                root.scFxMarkTrackLoad()
+            }
+            // The previous song can still report Loaded when the DJ enables FX during this load.
+            onScFxDeckActiveChanged: if (scFxReady && scFxLoading && scFxDeckActive) scFxHandEnabledInLoad = true
             onScFxLoadedChanged: if (scFxReady && scFxLoaded) {
                 root.scFxMarkTrackLoad()
-                root.scClearLoadedFx(deckIdx)
+                if (!scFxHandEnabledInLoad) root.scClearLoadedFx(deckIdx)
+                scFxHandEnabledInLoad = false
             }
 			// Pads stay in Engine's own mode (HOT CUE) when a track loads (#71): they
 			// used to jump to STEMS for every stemmed track, which is every track.
