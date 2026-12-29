@@ -164,7 +164,7 @@
 
 | 行为 | 位置 | 说明 |
 |---|---|---|
-| `Silent Cue`（静音 Cue） | `Profile → Playback → Censor Button Behavior`（配置 → 播放 → Censor 键行为） | 原厂按板子标志隐藏；补丁在 `/Engine/Deck1/SilentCue` 存在时放开 |
+| `Silent Cue`（静音 Cue） | `Profile → Playback → Censor Button Behavior`（配置 → 播放 → Censor 键行为） | 原厂只给 SYSTEM ONE：只有机型标志 `Config.device.hasSilentCue` 为真，Engine 才会造出让碟机静音的部分。hook 给所有带 Censor 键的机型（PRIME 4、4+、4 G2、PRIME 2、SC LIVE 2、SC LIVE 4、SC5000/M、SC6000/M）打开这个标志；没有该键的机型（PRIME GO、PRIME GO+、Mixstream）保持隐藏 |
 | `Link Beat Jump / Loop Size Controls` | `Profile → Cues/Loops`（配置 → Cue / Loop） | 补丁将 `active: Config.audio.deck.beatJump.canLinkToAutoLoop` 放开为 `active: true`；`Smart Loops` 为原厂自带条目（未改） |
 | 波形缩远到 30 秒（#77） | `Settings → Device → Encoder Behavior = Waveform Zoom` | 一体机原厂 10 秒，钩子写 `Config.ui.waveform.maximumZoomSecs`=30 |
 | `Stems List` 开关 | `Profile → Library`（配置 → 曲库） | armhf 全机型强制可见（AZ04 保持原厂） |
@@ -246,7 +246,7 @@
 | 能力 | 说明 |
 |---|---|
 | UI 包替换 | 把 Engine 内嵌的 Qt 资源换成 `<DATA>/ui/packs/<语言>/`；设置、翻译、波形配色、流媒体、控制中心磁贴都在这里 |
-| 解锁 | Stems 实时分轨与曲库 Stems 歌单（全机型）、蓝牙 / 蓝牙分配、远程 Stems 处理器、HFS+ 启用、波形缩远 30 秒、Silent Cue |
+| 解锁 | Stems 实时分轨与曲库 Stems 歌单（全机型）、蓝牙 / 蓝牙分配、远程 Stems 处理器、HFS+ 启用、波形缩远 30 秒、Silent Cue（带 Censor 键的机型） |
 | 底座与常驻内存 | `5.4.0.1` 全系升级至官方 Engine OS `5.4.0`（`5.4.0`、`5.4.0-sclive4`、`5.4.0-az04`），移除 `5.0.4`/`5.3.0` 兼容路径、5.0.4 专用主总线 Echo Out、主总线 Pioneer FX 死代码与 `#172` Hi-Fi Output 补偿链路；armhf `libengine-ui-hook.so` 的 `mlockall` 常驻 BSS 从 `56.8 MiB` 降至 `41.5 MiB`（净省约 `15.3 MiB` 物理内存），同时保留每通道 Color FX（Sweep FX 旋钮）、PRIME 4 Beat FX 选型与原生 Transition FX |
 | DSP 防爆音 | 21 个挂点：FX 开关 / 切换 128 帧淡变、NaN / Inf 清除、AutoGate 相位清零、Flanger 电平补偿（#54）、SweepFx 限幅、变速 / 跳转 / Nudge 的非法值丢弃、采样器事件、主输出软限幅（第 21 个，#58） |
 | SQLite | `synchronous=NORMAL`、`temp_store=MEMORY`、`cache_size=-8000`；遥测库改 `:memory:` |

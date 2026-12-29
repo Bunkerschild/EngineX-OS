@@ -408,6 +408,7 @@ Decks on 5.4.0.5 (any r) or older update in `Settings → About / Update → Upd
 - **The newer 32-bit models run at full speed on mains again**: since 5.3.0.5 r2, SC LIVE 2, SC LIVE 4, PRIME 4+, PRIME GO+, Mixstream Pro+ and Mixstream Pro Go slowed their processor down when there was little to do, which the official system doesn't. On mains they run at full speed now, as with the official system, so the sound has more room. On battery they save power as before.
 - **Memory no longer grows for nothing while the unit is on**: EngineX doesn't let the crash reporter of the official software start, but the unit went on writing notes for it and kept them until it was turned off. On a PRIME 4, for example, that was up to 5 MB an hour. It doesn't write them any more.
 - **Performance Mode: Mods stay paused**: in `Club`, `Minimal` and `Ultra`, a Mod that you switched on in the meantime started all the same. It waits now until you go back to `Standard`.
+- **`Silent Cue` really mutes the deck**: with the Censor button set to `Silent Cue` (`Profile → Playback → Censor Button Behavior`), a press takes the sound away while the song runs on, until you press a hot cue or the button again. The choice was there on every model, but only SYSTEM ONE went silent. It works on every model with a Censor button now, and models without that button no longer show it.
 
 ### 5.4.0.5 r10
 

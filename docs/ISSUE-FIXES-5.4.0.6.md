@@ -122,6 +122,7 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **A hot cue lost on two linked players with the same song (#606)** | `tools/ui-mod/build_packs.py` (`scShadowOwnCues`), `pkg/webui/shadow.go` (`ownFile`) | 1495 | a4822265b | the official software, ours before and ours now played the same steps on two linked SC5000: four rounds with the cable out, eleven quick presses, nine calm ones; not on two real units |
 | **A Mod switched on in Performance Mode Club started (#606)** | `pkg/mods` (`HoldWhile`), `pkg/webui` | 1496 | 6eee50c7f | tests with a real script; 48 windows of ten seconds recorded while the mode was switched, on four models: no gap in the sound |
 | **Web Console: a turntable's reason was gone between two beats (#606)** | `pkg/webui/index.html` | 1497 | 54de1c3a1 | the page's own function with the unit's answers, before and after |
+| **Silent Cue did nothing on ten models with a Censor button (#606)** | `tools/ui-mod/engine_ui_hook.c` (`silent_cue_board_for`, `sc_jp24_config`), `tools/ui-mod/build_packs.py` | 1498 | f45fef8d9 | the recorded sound of the real Engine on every model; not on a real unit |
 
 ## 1b. Deferred to the next update
 
