@@ -538,11 +538,39 @@ func (r *pendingRun) plan(p Pending) []pendingOp {
 	}
 	for _, m := range p.Relocate {
 		add(phaseRelocate, func(q *Pending) { q.Relocate = append(q.Relocate, m) }, func(ctx context.Context, tx *sql.Tx) (pendingOutcome, map[string]TraktorRecord, error) {
-			if _, err := statRelocate(filepath.Join(r.root, "Engine Library", filepath.FromSlash(m.NewPath))); err != nil {
+			newPath := filepath.Join(r.root, "Engine Library", filepath.FromSlash(m.NewPath))
+			st, err := statRelocate(newPath)
+			if err != nil {
 				if permanentStatError(err) {
 					return pendingDropped, nil, nil
 				}
 				return pendingKept, nil, err
+			}
+			if !st.Mode().IsRegular() {
+				return pendingDropped, nil, nil
+			}
+			if m.OldPath != "" {
+				oldPath := filepath.Join(r.root, "Engine Library", filepath.FromSlash(m.OldPath))
+				if oldSt, oldErr := statRelocate(oldPath); oldErr == nil {
+					if !os.SameFile(st, oldSt) {
+						return pendingDropped, nil, nil
+					}
+				} else if !permanentStatError(oldErr) {
+					return pendingKept, nil, oldErr
+				}
+			}
+			if m.Tier == TierExact {
+				var fileBytes sql.NullInt64
+				err := tx.QueryRowContext(ctx, `SELECT fileBytes FROM Track WHERE id=? AND path=?`, m.ID, m.OldPath).Scan(&fileBytes)
+				if errors.Is(err, sql.ErrNoRows) {
+					return pendingDropped, nil, nil
+				}
+				if err != nil {
+					return 0, nil, err
+				}
+				if fileBytes.Valid && fileBytes.Int64 > 0 && st.Size() != fileBytes.Int64 {
+					return pendingDropped, nil, nil
+				}
 			}
 			// OR IGNORE: Engine may have added a row for the new path meanwhile (Track's path is
 			// unique). That move is dropped; an error would hold back the whole queue for good.

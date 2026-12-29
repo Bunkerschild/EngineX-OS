@@ -128,3 +128,86 @@ func TestApplyPendingRelocateStatErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyPendingRelocateDestinationValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		setup       func(*testing.T, portions505)
+		wantApplied int
+		wantPath    func(portions505) string
+	}{
+		{
+			name: "folder", setup: func(t *testing.T, f portions505) {
+				if err := os.Remove(filepath.Join(f.root, "New", "001.mp3")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Join(f.root, "New", "001.mp3"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}, wantPath: func(f portions505) string { return f.old(1) },
+		},
+		{
+			name: "other_size", setup: func(t *testing.T, f portions505) {
+				if err := os.WriteFile(filepath.Join(f.root, "New", "001.mp3"), make([]byte, 200), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}, wantPath: func(f portions505) string { return f.old(1) },
+		},
+		{
+			name: "old_file_back", setup: func(t *testing.T, f portions505) {
+				if err := os.WriteFile(filepath.Join(f.root, "New", "001.mp3"), make([]byte, 100), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Join(f.root, "Music"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(f.root, "Music", "001.mp3"), make([]byte, 100), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}, wantPath: func(f portions505) string { return f.old(1) },
+		},
+		{
+			name: "unchanged", setup: func(t *testing.T, f portions505) {
+				if err := os.WriteFile(filepath.Join(f.root, "New", "001.mp3"), make([]byte, 100), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}, wantApplied: 1, wantPath: func(f portions505) string { return f.new(1) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPortions505(t, 1)
+			db, err := sql.Open("sqlite", filepath.Join(f.root, "Engine Library", "Database2", "m.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`UPDATE Track SET fileBytes=100 WHERE id=1`); err != nil {
+				db.Close()
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			tc.setup(t, f)
+			if err := writePending(pendingPath(f.root), Pending{Relocate: []Move{{ID: 1, OldPath: f.old(1), NewPath: f.new(1), Tier: TierExact}}}); err != nil {
+				t.Fatal(err)
+			}
+			res, err := ApplyPendingEdits(context.Background(), f.root)
+			if err != nil || res.Applied != tc.wantApplied || res.Left.Total() != 0 || HasPending(f.root) {
+				t.Fatalf("result=%+v err=%v pending=%v", res, err, HasPending(f.root))
+			}
+			db, err = sql.Open("sqlite", filepath.Join(f.root, "Engine Library", "Database2", "m.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			if err := db.QueryRow(`SELECT path FROM Track WHERE id=1`).Scan(&got); err != nil {
+				db.Close()
+				t.Fatal(err)
+			}
+			db.Close()
+			if got != tc.wantPath(f) {
+				t.Fatalf("path=%q, want %q", got, tc.wantPath(f))
+			}
+		})
+	}
+}
