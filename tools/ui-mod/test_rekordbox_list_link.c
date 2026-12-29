@@ -102,6 +102,7 @@ static int fake_exec(void *db, const char *sql, int (*cb)(void *, int, char **, 
     assert(!strcmp(sql, "SELECT uuid FROM Information LIMIT 1"));
     queries++;
     if (reopen_during_uuid) { reopen_during_uuid = 0; sc_rbb_link_opened(); }
+    if (!library_uuid) return 0; // a missing library row
     char *v = (char *)library_uuid, *n = "uuid";
     return cb(arg, 1, &v, &n);
 }
@@ -404,5 +405,21 @@ int main(void) {
     unlink(sock);
     rmdir(dir);
     printf("test_rekordbox_list_link: PASS\n");
+    /* An unavailable identity must not be queried separately for every column of the same row. */
+    const char *saved_uuid = library_uuid;
+    library_uuid = NULL;
+    sc_rbb_link_opened();
+    struct row lost = {net, 98765, 1, NULL, 0};
+    int asks_before = queries;
+    assert(!drawn(&lost, 0));
+    if (queries - asks_before != 1) {
+        fprintf(stderr, "the missing library was read %d times for one row\n", queries - asks_before);
+        return 1;
+    }
+    uint64_t returned_gen = 0;
+    library_uuid = saved_uuid;
+    sc_rbb_link_opened();
+    assert(sc_rbb_link_of((void *)net, net, &returned_gen) >= 0 && queries == asks_before + 2);
+    puts("list-link: one missing-UUID query per backoff, immediately retried on reopen: PASS");
     return 0;
 }
