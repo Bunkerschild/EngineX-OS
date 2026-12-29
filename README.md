@@ -405,7 +405,7 @@ Decks on 5.4.0.5 (any r) or older update in `Settings → About / Update → Upd
 - **Files of a re-release carry its number**: if a version is released again, its update files and installers say so in their names, for example `…-JP07-r02-Update.img`, so you can tell which one is newer. With several files on one stick the unit takes the newest. Thanks to apiccione76 for the idea.
 - **Second generation, straight into Computer Mode: VIEW is heard for longer**: with `Start in Computer Mode` on `With the VIEW button` the unit listens from the moment the EngineX picture appears, not only in the last three seconds before the DJ software starts.
 - **The newer 32-bit models run at full speed on mains again**: since 5.3.0.5 r2, SC LIVE 2, SC LIVE 4, PRIME 4+, PRIME GO+, Mixstream Pro+ and Mixstream Pro Go slowed their processor down when there was little to do, which the official system doesn't. On mains they run at full speed now, as with the official system, so the sound has more room. On battery they save power as before.
-- **Memory no longer grows for nothing while you play**: EngineX doesn't let the crash reporter of the official software start, but the unit went on writing notes for it, about 3 MB for each hour of play, kept until it was turned off. It doesn't write them any more. This concerned every model.
+- **Memory no longer grows for nothing while the unit is on**: EngineX doesn't let the crash reporter of the official software start, but the unit went on writing notes for it and kept them until it was turned off. On a PRIME 4, for example, that was up to 5 MB an hour. It doesn't write them any more.
 
 ### 5.4.0.5 r10
 
