@@ -27632,18 +27632,18 @@ def edits(dev: bool):
         ),
         ('                        text: trackData.genre || " -"\n',
          '                        text: trackInfo.scGenre || " -"\n'
-         '                        MouseArea { objectName: "TrackInfo_EditGenre"; anchors.fill: parent; enabled: trackInfo.scMetadataEditable && !trackInfo.scMetadataIsPending(); onClicked: trackInfo.scOpenMetadata("Genre", trackInfo.scGenre) }\n',
+         '                        MouseArea { objectName: "TrackInfo_EditGenre"; anchors.fill: parent; enabled: trackInfo.scMetadataEditable; onClicked: trackInfo.scOpenMetadata("Genre", trackInfo.scGenre) }\n',
         ),
         ('                        text: trackData.label || " -"\n',
          '                        text: trackInfo.scLabel || " -"\n'
-         '                        MouseArea { objectName: "TrackInfo_EditLabel"; anchors.fill: parent; enabled: trackInfo.scMetadataEditable && !trackInfo.scMetadataIsPending(); onClicked: trackInfo.scOpenMetadata("Label", trackInfo.scLabel) }\n',
+         '                        MouseArea { objectName: "TrackInfo_EditLabel"; anchors.fill: parent; enabled: trackInfo.scMetadataEditable; onClicked: trackInfo.scOpenMetadata("Label", trackInfo.scLabel) }\n',
         ),
         ('                        text: "Comment"\n',
          '                        text: trackInfo.scMetadataStatus || "Comment"\n',
         ),
         ('                        text: trackData.comment || " -"\n',
          '                        text: trackInfo.scComment || " -"\n'
-         '                        MouseArea { objectName: "TrackInfo_EditComment"; anchors.fill: parent; enabled: trackInfo.scMetadataEditable && !trackInfo.scMetadataIsPending(); onClicked: trackInfo.scOpenMetadata("Comment", trackInfo.scComment) }\n',
+         '                        MouseArea { objectName: "TrackInfo_EditComment"; anchors.fill: parent; enabled: trackInfo.scMetadataEditable; onClicked: trackInfo.scOpenMetadata("Comment", trackInfo.scComment) }\n',
         ),
         # #545: Delete Stems stands where the rating leaves room. root.scReRoute is the way of the Stems list's own swipe: it asks first, refuses a
         # track that a deck holds, and acts on this library, this number and this file only.

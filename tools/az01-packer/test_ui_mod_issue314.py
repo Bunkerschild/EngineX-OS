@@ -152,6 +152,29 @@ assert.equal(scMetadataStatus, 'Saved at the next start', 'the actual drive wins
 
 """, text=True)
 
+    def test_metadata_buttons_keep_reactive_enabled_binding_and_timeout_in_function(self):
+        rel = "Skins/Embedded/Items/TrackInfo.qml"
+        code = "".join(new for _, new in bp.edits(False)[rel])
+        for field in ("Genre", "Label", "Comment"):
+            self.assertIn(f'enabled: trackInfo.scMetadataEditable; onClicked: trackInfo.scOpenMetadata("{field}"', code)
+        self.assertNotIn("enabled: trackInfo.scMetadataEditable && !trackInfo.scMetadataIsPending()", code)
+        fn = next(new for _, new in bp.edits(False)[rel] if "function scOpenMetadata(" in new)
+        body = fn[fn.index("    function scOpenMetadata"):fn.index("    function scWriteStockMetadata")]
+        subprocess.run(["node", "-"], check=True, input=body + r"""
+const assert = require('node:assert/strict');
+String.prototype.arg = function(v) { return this.replace('%1', v); };
+let now = 100000, opened = 0;
+const Date = {now: () => now};
+const root = {scT: x => x, openDialogComponent() { opened++; }, scMetadataSaves: {1: {at: now, req: {}}}};
+const trackData = {infoFromDeck: true, deckIndex: 1};
+const scMetadataEditable = true, scMetadataDialog = {};
+const scMetadataTrack = () => 'track';
+const scMetadataSaves = {1: {at: now, req: {}}};
+let scEditField = '', scMetadataDialogTitle = '', scMetadataDialogLabel = '', scMetadataDialogText = '', scEditMetadataTrack = '', scMetadataDialogOpen = false;
+scOpenMetadata('Comment', 'old'); assert.equal(opened, 0, 'pending edit was opened before timeout');
+now += 10001; scOpenMetadata('Comment', 'old'); assert.equal(opened, 1, 'expired edit stayed blocked');
+""", text=True)
+
     def test_track_details_patch_uses_stock_text_dialog_and_deck_writeback(self):
         rel = "Skins/Embedded/Items/TrackInfo.qml"
         bases = [(name, LAB / sub / "qrc") for name, sub in (
