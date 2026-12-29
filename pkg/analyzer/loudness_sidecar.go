@@ -9,11 +9,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/Cd1s/EngineX-OS/internal/lazyre"
 )
 
 // The loudness sidecar: what EngineX measured per track, kept next to (not inside) Engine's m.db, which
@@ -32,7 +33,7 @@ const sidecarCompactBytes = 2 << 20
 
 var (
 	sidecarMu   sync.Mutex
-	sidecarUUID = regexp.MustCompile(`^[0-9A-Za-z-]{8,64}$`)
+	sidecarUUID = lazyre.New(`^[0-9A-Za-z-]{8,64}$`)
 	// sidecarCompacted is each file's size right after this process last rewrote it (compaction or prune).
 	sidecarCompacted = map[string]int64{}
 	// sidecarRewrites counts the rewrites (compactions and prunes), for tests.

@@ -6,14 +6,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
+	"github.com/Cd1s/EngineX-OS/internal/lazyre"
 	"golang.org/x/sys/unix"
 )
 
-var bootTokenRE = regexp.MustCompile(`^[!-~]{1,128}$`)
+var bootTokenRE = lazyre.New(`^[!-~]{1,128}$`)
 
 func bootRunDir(uiDir string) string {
 	if v := strings.TrimSpace(os.Getenv("ENGINEX_GUARD_RUN_DIR")); v != "" {
