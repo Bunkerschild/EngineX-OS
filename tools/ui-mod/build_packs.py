@@ -2974,10 +2974,8 @@ SERVICES_MAIN = """
 	property int scRoleOccupied: 0
 	function scRoleOccupiedMask(conflict, decks) {
 		let mask = 0
-		if (Array.isArray(conflict)) {
-			for (let i = 0; i < conflict.length; i++) { const d = conflict[i] | 0; if (d >= 1 && d <= 4) mask |= 1 << d }
-			return mask
-		}
+		// conflict names only those of the role this player has now; what else the others hold stands in their decks.
+		if (Array.isArray(conflict)) for (let i = 0; i < conflict.length; i++) { const d = conflict[i] | 0; if (d >= 1 && d <= 4) mask |= 1 << d }
 		if (Array.isArray(decks)) for (let i = 0; i < decks.length; i++) { const e = decks[i]; if (!e || e.lineIn || e.console) continue; const d = e.src | 0; if (d >= 1 && d <= 4) mask |= 1 << d }
 		return mask
 	}
