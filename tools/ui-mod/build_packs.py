@@ -21858,11 +21858,12 @@ def edits(dev: bool):
     property QObjProperty pRecordingDevices: Planck.getProperty("/Client/Librarian/DevicesController/RecordingDevices")
     property int scPrevRecState: -1
     property bool scSaveCommitted: false
-    property bool scSaveExpected: false
+    property bool scNotSaved: false
     property string scSaveDevice: ""
 
     function scCurrentDevice() {
-        return pRecordingDevices && pRecordingDevices.translator ? (pRecordingDevices.translator.string || "") : ""
+        const dev = pRecordingDevices && pRecordingDevices.translator ? (pRecordingDevices.translator.string || "") : ""
+        return dev === "NO DEVICE" ? "" : dev
     }
 
     function scTrackState() {
@@ -21870,24 +21871,23 @@ def edits(dev: bool):
         const dev = scCurrentDevice()
         if (scPrevRecState === -1) {
             scPrevRecState = cur
-            scSaveDevice = dev
+            scNotSaved = false
             return
         }
         if (cur === scPrevRecState) return
-        const destLost = scSaveDevice !== "" && dev !== scSaveDevice
         if (cur === RecordingViewStateController.Result) {
-            const fromSave = (scPrevRecState === RecordingViewStateController.FilenamePrompt && scSaveCommitted)
-                || scPrevRecState === RecordingViewStateController.Normalising
-            scSaveExpected = fromSave && !destLost
+            const directInterrupt = scPrevRecState === RecordingViewStateController.Recording
+                || scPrevRecState === RecordingViewStateController.Paused
+                || scPrevRecState === RecordingViewStateController.Stopped
+                || (scPrevRecState === RecordingViewStateController.FilenamePrompt && !scSaveCommitted)
+            const destLost = scSaveDevice !== "" && dev !== scSaveDevice
+            scNotSaved = directInterrupt || destLost
         } else {
-            if (cur === RecordingViewStateController.Normalising) {
-                scSaveCommitted = true
-                if (scSaveDevice === "") scSaveDevice = dev
-            } else {
+            if (cur !== RecordingViewStateController.Normalising) {
                 scSaveCommitted = false
-                scSaveDevice = dev
+                scSaveDevice = ""
             }
-            scSaveExpected = false
+            scNotSaved = false
         }
         scPrevRecState = cur
     }
@@ -21913,18 +21913,19 @@ def edits(dev: bool):
         '            readonly property bool success: errorMessage === ""\n'
         '            readonly property bool wasCanceled: Planck.recordingViewController.wasNormalisationCanceled()\n',
         '''            id: scRecordingResult
+            readonly property string scNotSavedText:
+                "Recording was not saved."
             property string errorMessage: ""
             property bool wasCanceled: false
-            readonly property bool success: errorMessage === "" && !wasCanceled
+            readonly property bool success: errorMessage === ""
 
             function scRefreshResult() {
                 const controller = Planck.recordingViewController
                 recordingView.scTrackState()
                 if (controller.state !== RecordingViewStateController.Result) return
                 const rawError = controller.errorMessage() || ""
-                const canceled = !!controller.wasNormalisationCanceled()
-                wasCanceled = canceled
-                errorMessage = rawError || (!canceled && !recordingView.scSaveExpected ? "Recording was not saved." : "")
+                errorMessage = rawError || (recordingView.scNotSaved ? scNotSavedText : "")
+                wasCanceled = !!controller.wasNormalisationCanceled()
             }
 
             Component.onCompleted: {
@@ -21945,9 +21946,6 @@ def edits(dev: bool):
                 function onVisibleChanged() { if (recordingView.visible) scRecordingResult.scRefreshResult() }
             }
 ''',
-    ), (
-        '            message: success ? "Your recording was saved to the destination" : errorMessage\n',
-        '            message: success ? "Your recording was saved to the destination" : (errorMessage || "Canceled")\n',
     )]
     out[v + "RecordingView/RecMainView.qml"] = [(
         "    readonly property bool isBlockedByStreaming: pBlockedByStreaming && pBlockedByStreaming.translator\n"

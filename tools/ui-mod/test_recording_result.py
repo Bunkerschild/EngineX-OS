@@ -20,7 +20,7 @@ const assert = require('node:assert/strict')
 const [source, title, cases, checks] = JSON.parse(process.argv[1])
 const make = new Function('Planck', 'Qt', 'RecordingViewStateController', 'recordingView', 'pRecordingDevices', 'titleCode', source)
 const states = {DriveSelect: 1, Ready: 2, Recording: 3, Paused: 4, Stopped: 5,
-    FilenamePrompt: 7, Result: 8, Normalising: 10, OK: 6}
+    FilenamePrompt: 7, Result: 8, Blocked: 9, Normalising: 10, OK: 6}
 for (const [name, start, events, expected] of cases) {
     const controller = {state: states[start], error: '', canceled: false,
         errorMessage() { return this.error }, wasNormalisationCanceled() { return this.canceled },
@@ -29,9 +29,13 @@ for (const [name, start, events, expected] of cases) {
     const device = {translator: {string: '/media/REC'}}
     const page = make({recordingViewController: controller},
         {resolvedUrl: x => x, callLater: fn => later.push(fn)}, states, view, device, title)
-    let result
+    let result = controller.state === states.Result ? page.result() : undefined
+    while (later.length) later.shift()()
     for (const [signal, error, canceled, state, path] of events) {
-        if (signal === 'OK') { page.save(); continue }
+        if (signal === 'OK') {
+            if (path !== undefined) device.translator.string = path
+            page.save(); continue
+        }
         const before = controller.state
         controller.error = error; controller.canceled = canceled; controller.state = states[state]
         if (path !== undefined) device.translator.string = path
@@ -54,24 +58,25 @@ def result_js(text):
     dialog = text.split("id: resultComponent", 1)[1].split("id: resultTimer", 1)[0]
 
     def binding(name):
-        return re.search(r"\b" + name + r": ([^\n]+)", dialog)[1]
+        return re.search(r"\b" + name + r":\s*([^\n]+)", dialog)[1]
 
     patched = HEAD in dialog
     j = []
     if patched:
         for head in ('function scCurrentDevice()', 'function scTrackState()', 'function fireEvent(event)'):
             j.append(head + block_after(text, head))
-        j.extend(('let scPrevRecState = -1, scSaveCommitted = false, scSaveExpected = false, scSaveDevice = ""',
-                  'const recState = Planck.recordingViewController.state',
+        j.extend(('let scPrevRecState = -1, scSaveCommitted = false, scNotSaved = false, scSaveDevice = ""',
+                  'let recState = Planck.recordingViewController.state',
                   'recordingView.scTrackState = scTrackState',
-                  'Object.defineProperty(recordingView, "scSaveExpected", { get: () => scSaveExpected })',
+                  'Object.defineProperty(recordingView, "scNotSaved", { get: () => scNotSaved })',
                   'scTrackState()'))
-    j.append('return {stateChanged() {' + ('scTrackState()' if patched else '') + '}, save() {'
+    j.append('return {stateChanged() {' + ('recState = Planck.recordingViewController.state; scTrackState()' if patched else '') + '}, save() {'
              + ('fireEvent(RecordingViewStateController.OK)' if patched else '') + '}, result() {')
     j.extend(('let errorMessage = ' + binding('errorMessage'),
               'let wasCanceled = ' + binding('wasCanceled'), 'const events = {}'))
     if patched:
-        j.extend((HEAD + block_after(dialog, HEAD), 'const scRecordingResult = {scRefreshResult}'))
+        j.extend(('const scNotSavedText = ' + binding('scNotSavedText'),
+                  HEAD + block_after(dialog, HEAD), 'const scRecordingResult = {scRefreshResult}'))
         for name in ('RecordingFailed', 'NormalisationFailed', 'NormalisationCanceled', 'StateChanged',
                      'IsProcessingEventChanged', 'ShownChanged', 'VisibleChanged'):
             j.append(f'events.{name} = () => ' + block_after(dialog, f'function on{name}()'))
@@ -88,6 +93,7 @@ class RecordingResultTest(unittest.TestCase):
         cls.stock = (QRC / REL).read_text(encoding='utf-8')
         bp = pack_module('5.4.0')
         bp.ROOT = 'Skins/Embedded/'
+        cls.bp = bp
         cls.page = cls.stock
         for old, new in bp.edits(False).get(REL, ()):
             cls.page = bp.patch(cls.page, old, new, REL)
@@ -128,10 +134,17 @@ class RecordingResultTest(unittest.TestCase):
             ['successful normalisation', 'FilenamePrompt', [['OK'], normalise, landed], good],
             ['late normalisation error', 'Normalising', [landed,
               ['NormalisationFailed', 'Could not normalise.', False, 'Result']], failed('Could not normalise.')],
-            ['normalisation canceled', 'Normalising', [landed,
-              ['NormalisationCanceled', '', True, 'Result']], failed('Canceled', 'Info')],
-            ['normalisation canceled with a message', 'Normalising', [landed,
-              ['NormalisationCanceled', 'Stopped.', True, 'Result']], failed('Stopped.', 'Info')],
+            ['normalisation canceled', 'Normalising',
+             [['NormalisationCanceled', '', True, 'Result']], good],
+            ['normalisation canceled with a message', 'Normalising',
+             [['NormalisationCanceled', 'Stopped.', True, 'Result']], failed('Stopped.', 'Info')],
+            ['first look at an existing result', 'Result', [], good],
+            ['unknown transition before result', 'FilenamePrompt',
+             [['StateChanged', '', False, 'Blocked'], landed], good],
+            ['empty destination at OK is not proof', 'FilenamePrompt',
+             [['OK', '', False, 'FilenamePrompt', ''], normalise, landed], good],
+            ['no device at OK is not proof', 'FilenamePrompt',
+             [['OK', '', False, 'FilenamePrompt', 'NO DEVICE'], normalise, landed], good],
             ['late error seen when Record opens', 'Recording', [lost,
               ['ShownChanged', write_error, False, 'Result']], failed(write_error)],
             ['error still shown on reopen', 'Recording', [lost, late_error,
@@ -139,6 +152,16 @@ class RecordingResultTest(unittest.TestCase):
             ['leaving Result preserves the outgoing error', 'Recording', [lost, late_error,
               ['StateChanged', '', False, 'DriveSelect']], failed(write_error)],
         ])
+
+    def test_not_saved_text_is_translated(self):
+        english = 'Recording was not saved.'
+        row = self.bp.load_dict()[english]
+        for lang in ('zh-Hans', 'zh-Hant', 'es'):
+            with self.subTest(lang=lang):
+                self.assertNotEqual(row[lang], english)
+                page = self.bp.translate(self.page, {english: row[lang]}, set())
+                self.assertRegex(page, r'scNotSavedText:\s*' + re.escape(json.dumps(row[lang], ensure_ascii=False)))
+                self.assertNotIn(english, page)
 
 
 if __name__ == '__main__':
