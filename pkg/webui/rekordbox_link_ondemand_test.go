@@ -1200,6 +1200,44 @@ func TestRekordboxLinkOnDemandAnswerBudgetTimeoutAndNoRedirect(t *testing.T) {
 	}
 }
 
+func TestDiscoverEngineLinkTCPPeersSkipsFDScanWhenNoCandidates(t *testing.T) {
+	previous := engineSocketInodesFn
+	t.Cleanup(func() { engineSocketInodesFn = previous })
+	var fdScans int
+	engineSocketInodesFn = func(context.Context) map[string]bool {
+		fdScans++
+		return map[string]bool{"42424": true}
+	}
+	ctx := context.Background()
+	s := &Server{}
+	t.Run("no eligible LAN sockets", func(t *testing.T) {
+		s.rbLinkProcReadFile = func(path string) ([]byte, error) {
+			if path != "/proc/net/tcp" {
+				return nil, nil
+			}
+			return []byte("0: 0100007F:6000 0100007F:6001 01 0 0 0 0 0 42424\n" + // loopback
+				"1: 1201EF0A:6000 1301EF0A:6001 0A 0 0 0 0 0 42424\n" + // not established
+				"2: 1201EF0A:1F90 1301EF0A:6001 01 0 0 0 0 0 42424\n"), nil // stream-sync
+		}
+		if got := s.discoverEngineLinkTCPPeers(ctx); len(got) != 0 || fdScans != 0 {
+			t.Fatalf("with no eligible LAN sockets: peers=%v, FD scans=%d; want none", got, fdScans)
+		}
+	})
+	t.Run("eligible LAN sockets still require ownership", func(t *testing.T) {
+		fdScans = 0
+		s.rbLinkProcReadFile = func(path string) ([]byte, error) {
+			if path != "/proc/net/tcp" {
+				return nil, nil
+			}
+			return []byte("0: 1201EF0A:6000 1301EF0A:6001 01 0 0 0 0 0 42424\n" +
+				"1: 1201EF0A:6000 1401EF0A:6002 01 0 0 0 0 0 99999\n"), nil
+		}
+		if got := s.discoverEngineLinkTCPPeers(ctx); len(got) != 1 || got[0] != "10.239.1.19" || fdScans != 1 {
+			t.Fatalf("with eligible LAN sockets: peers=%v, FD scans=%d; want [10.239.1.19] and one scan", got, fdScans)
+		}
+	})
+}
+
 // Fails on c76b2ede: /proc discovery had no ctx deadline check, and owner LAN handler had no server-side deadline.
 func TestRekordboxLinkOnDemandDiscoveryAndServerDeadlines(t *testing.T) {
 	// 1. Cancelled context stops /proc reads immediately (0 reads).

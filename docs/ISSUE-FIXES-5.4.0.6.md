@@ -146,6 +146,12 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **With Stems that are still being made a muted part came back at every pass of a loop (#606)** | `internal/stems/live_scheduler.go` (`seek`) | 1523 | ff16140d5, f4c0aed27 | found by the play test on SC LIVE 4 and PRIME 4 G2 software: 269 and 284 ms at every pass of four beats; not on a unit |
 | **Hold Echo went on after it was switched off (#606, official)** | `tools/ui-mod/hold_echo_off.h`, `install_hold_echo_off()`; switch `hold-echo-off` | 1524 | ef47d6d2e | the official software does it too; PRIME 4's software before and after; not on a unit |
 | **Engine's own filter clicked after it had stood at its far end (#606, official)** | `tools/ui-mod/filter_endstop.h`, `install_filter_endstop()`; switch `filter-endstop` | 1525 | 7e06aec48, 2daa9efb9 | the official software does it too; two models' software before and after; not on a unit |
+| **An effect switched on during a LOAD was switched off by FX Off on Track Load (#606)** | `tools/ui-mod/build_packs.py` (`scFxHandEnabledInLoad`) | 1526 | fd82de689 | SC LIVE 4's software before and after; not on a unit |
+| **Work at rest without a linked player (#606, final round)** | `pkg/webui/rekordbox_link_ondemand.go` | 1527 | 7d883a7de | counted in PRIME 4's software: 414 file names in 20 s before, none after |
+| **Long loops over Stems that are being made (#606, final round)** | `internal/stems/live_scheduler.go`, `internal/stems/live_shm.go`, `pkg/webui/stems_live.go`, `pkg/webui/stems_live_wiring.go`, `tools/ui-mod/build_packs.py` | 1528 | e672bf842 | tests on the code before and after; played on the bench by the tester |
+| **SYNC beside a CDJ and loops (#579)** | `tools/ui-mod/build_packs.py` | 1529 | e672bf842 | page test before and after |
+| **Stems that are being made and a deck in reverse (#606, final round)** | `tools/ui-mod/engine_ui_hook.c` | 1530 | 790421b22 | hook test before and after on the 64-bit and the 32-bit build; played on the bench by the tester |
+| **Work after a LOAD (#606, final round)** | `pkg/webui/track_gain_backfill.go`, `pkg/webui/track_gain.go`, `pkg/webui/stream_overview.go` | 1531 | 4b3b4a9b6 | counted in PRIME 4's software: 11 openings of a library before, 7 after |
 
 ## 1b. Deferred to the next update
 

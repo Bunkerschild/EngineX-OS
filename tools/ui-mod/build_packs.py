@@ -4269,6 +4269,10 @@ SERVICES_MAIN = """
 			sync: root.scTr(prefix + "/SyncMode") || scShadowEmptyObject,
 			position: root.scTr(prefix + "/Track/TrackPosition") || scShadowEmptyObject,
 			rate: root.scTr(prefix + "/Track/SampleRate") || scShadowEmptyObject,
+			loop: root.scTr(prefix + "/Track/LoopEnableState") || scShadowEmptyObject,
+			loopStatus: root.scTr(prefix + "/Track/CurrentLoopStatus") || scShadowEmptyObject,
+			loopIn: root.scTr(prefix + "/Track/CurrentLoopInPosition") || scShadowEmptyObject,
+			loopOut: root.scTr(prefix + "/Track/CurrentLoopOutPosition") || scShadowEmptyObject,
 			touch: root.scTr(prefix + "/ExternalScratchWheelTouch") || scShadowEmptyObject,
 			platter: root.scTr(prefix + "/PlatterUserAction") || scShadowEmptyObject
 		}
@@ -4376,8 +4380,15 @@ SERVICES_MAIN = """
 			const path = !loaded || typeof scDeckClockNetCache === "undefined" ? null : scDeckClockNetCache[d]
 			o.streamUri = path ? path.uri || "" : ""
 			o.sampleRate = sr; o.totalFrames = trackLen; o.frame = trackFrame
+			// A deck that follows a CDJ is not moved out of its loop (#579). Where the loop lies is told for Stems that are made while the song plays:
+			// the pieces it begins with stay in memory from the moment it is set, or IN is pressed (#606).
+			o.loop = loaded && !!g.loop.state
+			const live = loaded && sr > 0 && typeof scLiveStemsMask !== "undefined" && !!(scLiveStemsMask & (1 << (d - 1)))
+			o.loopStatus = live ? g.loopStatus.unnormalized | 0 : undefined
+			o.loopIn = live && (o.loop || o.loopStatus === 1) ? Math.max(0, g.loopIn.value || 0) / sr * 1000 : undefined
+			o.loopOut = live && o.loop ? Math.max(0, g.loopOut.value || 0) / sr * 1000 : undefined
 			count++
-			sig += d + ":" + (playing ? 1 : 0) + ":" + (scratch ? 1 : 0) + ":" + (loading ? 1 : 0) + ":" + (master ? 1 : 0) + ":" + o.masterPress + ":" + Math.round(currentBpm * 100) + ":" + Math.round(beat * 1000) + ":" + o.net + ":" + trackFrame + ";"
+			sig += d + ":" + (playing ? 1 : 0) + ":" + (scratch ? 1 : 0) + ":" + (loading ? 1 : 0) + ":" + (master ? 1 : 0) + ":" + o.masterPress + ":" + Math.round(currentBpm * 100) + ":" + Math.round(beat * 1000) + ":" + o.net + ":" + trackFrame + ":" + (o.loop ? 1 : 0) + ":" + o.loopIn + ":" + o.loopOut + ";"
 		}
 		out.length = count
 		const rate = (anyPlaying || anyLoading) ? 100 : 500
@@ -12944,10 +12955,21 @@ SERVICES_MAIN = """
                 const t = root.scHasMixer && root.scTr("/Engine/Deck" + deckIdx + "/Track/SongLoading")
                 return !!(t && t.state)
             }
-            onScFxLoadingChanged: if (scFxReady && scFxLoading) root.scFxMarkTrackLoad()
+            readonly property bool scFxDeckActive: {
+                const t = root.scHasMixer && root.scTr("/Engine/Mixer/Channel" + deckIdx + "/DJFx/Active")
+                return !!(t && t.state)
+            }
+            property bool scFxHandEnabledInLoad: false
+            onScFxLoadingChanged: if (scFxReady && scFxLoading) {
+                scFxHandEnabledInLoad = false
+                root.scFxMarkTrackLoad()
+            }
+            // The previous song can still report Loaded when the DJ enables FX during this load.
+            onScFxDeckActiveChanged: if (scFxReady && scFxLoading && scFxDeckActive) scFxHandEnabledInLoad = true
             onScFxLoadedChanged: if (scFxReady && scFxLoaded) {
                 root.scFxMarkTrackLoad()
-                root.scClearLoadedFx(deckIdx)
+                if (!scFxHandEnabledInLoad) root.scClearLoadedFx(deckIdx)
+                scFxHandEnabledInLoad = false
             }
 			// Pads stay in Engine's own mode (HOT CUE) when a track loads (#71): they
 			// used to jump to STEMS for every stemmed track, which is every track.

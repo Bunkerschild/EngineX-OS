@@ -3845,6 +3845,77 @@ console.log('FX481 group PASS');
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("FX481 group PASS", res.stdout)
 
+    @unittest.skipUnless(shutil.which("node"), "needs Node for the QML handlers")
+    def test_fx_enabled_by_hand_during_load_is_not_cleared(self):
+        main = bp.SERVICES_MAIN
+
+        def handler(name):
+            mark = name + ":"
+            m = re.search(r"(?m)^\s*" + re.escape(mark) + r"[ \t]*([^\n]+)", main)
+            if not m:
+                return ""  # no Active handler on the old page
+            line = m[1]
+            if line.endswith("{"):
+                return line[:-1] + extract_qml_js_block(main, mark)
+            return line
+
+        script = r"""
+const assert = require('node:assert/strict');
+for (const mask of [0, 31]) {
+    const members = mask ? ['Channel1', 'Channel2', 'Channel3', 'Channel4', 'Main'] : ['Channel1'];
+    const deckIdx = 1, scFxReady = true;
+    let scFxDeckActive, scFxLoaded, scFxLoading, scFxHandEnabledInLoad;
+    const active = new Map(members.map(n => [n, false]));
+    const all = state => members.every(n => active.get(n) === state);
+    function activeChanged() { @ACTIVE@ }
+    function triggerLoading(state) { if (state !== scFxLoading) { scFxLoading = state; @LOADING@ } }
+    function triggerLoaded(state) { if (state !== scFxLoaded) { scFxLoaded = state; @LOADED@ } }
+    function setActive(name, state) {
+        if (active.get(name) === state) return;
+        active.set(name, state);
+        if (name === 'Channel1') { scFxDeckActive = state; activeChanged(); }
+    }
+    const enable = state => members.forEach(n => setActive(n, state));
+    const root = {
+        scFxOffOnLoad: true, scUiLoaded: true, scHasMixer: true, scFxGroup: mask,
+        scFxMarkTrackLoad() {}, scRequestFxLedReplay() {},
+        scFxGroupPaths(group) @PATHS@,
+        scTr(p) {
+            const name = p.split('/')[3];
+            if (!active.has(name)) return null;
+            if (p.endsWith('/Assigned')) return { state: name === 'Channel1' };
+            return { get state() { return active.get(name); }, set state(v) { setActive(name, v); } };
+        },
+        scClearLoadedFx(deck) @CLEAR@
+    };
+    function reset(oldTrack, oldFx) {
+        scFxLoaded = oldTrack; scFxLoading = false; scFxHandEnabledInLoad = false;
+        enable(oldFx);
+    }
+    reset(false, true); triggerLoading(true); triggerLoaded(true); triggerLoading(false);
+    assert.ok(all(false), 'FX already on when load begins is still cleared, mask ' + mask);
+    reset(false, false); triggerLoading(true); enable(true); triggerLoaded(true); triggerLoading(false);
+    assert.ok(all(true), 'mid-load FX enable must survive on an empty deck, mask ' + mask);
+    reset(true, false); triggerLoading(true); enable(true); triggerLoaded(false); triggerLoaded(true); triggerLoading(false);
+    assert.ok(all(true), 'mid-load FX enable must survive while the old track still says loaded, mask ' + mask);
+    triggerLoading(true); triggerLoaded(false); triggerLoaded(true); triggerLoading(false);
+    assert.ok(all(false), 'the next untouched load must clear FX again, mask ' + mask);
+    reset(true, true); triggerLoading(true); enable(false); enable(true); triggerLoaded(false);
+    triggerLoading(false); triggerLoaded(true);
+    assert.ok(all(true), 'off/on and loading falling before new loaded are both preserved, mask ' + mask);
+}
+"""
+        for key, value in {
+            "ACTIVE": handler("onScFxDeckActiveChanged"),
+            "LOADING": handler("onScFxLoadingChanged"),
+            "LOADED": handler("onScFxLoadedChanged"),
+            "PATHS": extract_qml_js_block(main, "function scFxGroupPaths("),
+            "CLEAR": extract_qml_js_block(main, "function scClearLoadedFx("),
+        }.items():
+            script = script.replace("@" + key + "@", value)
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_djfx_activate_replay_never_repeats_a_value_the_panel_has_issue481(self):
         # The stock FX Enable LED sends every ledValue change itself; the r5 replay pulse made it send the same value
         # a second time. The trace after FX Off on Track Load must equal the trace after a press of the FX button.
@@ -12988,6 +13059,77 @@ assert.equal(scDeckClockTimer.interval, 100);
 '''
             res = subprocess.run(["node"], input=script, text=True, capture_output=True)
             self.assertEqual(res.returncode, 0, res.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed")
+    def test_deck_clock_tells_the_loop_of_a_deck(self):
+        # Without a linked player the page said nothing of loops: a deck that follows a CDJ was moved out of its loop (#579), and the Stems a computer
+        # makes while the song plays were gone at the turn of a longer loop (#606).
+        m = bp.SERVICES_MAIN
+        fn = m.split("function scDeckClockDeckProps(", 1)[1].split("\t// 25 Hz around every edge", 1)[0]
+        tr_fn = m.split("function scTr(path) {", 1)[1].split("// #151:", 1)[0]
+        script = r'''
+const assert = require('node:assert/strict');
+const root = globalThis;
+var scPropCache = {}, scDeckClock = true, scFourDeckRole = "", scShadowEmptyObject = {}, scDeckClockRequest = null, scDeckClockProps = {},
+    scDeckClockProbeAt = {}, scDeckClockPrevPos = {}, scDeckClockPrevCue = {}, scDeckClockPrevLoaded = {}, scDeckClockPrevLen = {},
+    scDeckClockOut = [], scDeckClockPostAt = 0, scDeckClockSig = "", scLiveStemsMask = 0;
+const scDeckClockTimer = { interval: 100 };
+let posts = [];
+const props = {}, set = (d, p, v) => { props["/Engine/Deck" + d + p] = v; };
+for (const d of [1, 2]) {
+    set(d, "/PlayState", { state: false });
+    set(d, "/Track/SongLoaded", { state: true });
+    set(d, "/Track/TrackLength", { unnormalized: 8820000 });
+    set(d, "/Track/TrackPosition", { unnormalized: 740000 });
+    set(d, "/Track/SampleRate", { value: 44100 });
+    set(d, "/Track/LoopEnableState", { state: false });
+    set(d, "/Track/CurrentLoopStatus", { unnormalized: 0 });
+    set(d, "/Track/CurrentLoopInPosition", { value: -1 });
+    set(d, "/Track/CurrentLoopOutPosition", { value: -1 });
+}
+const Planck = { getProperty(p) { return props[p] ? { translator: props[p] } : null; } };
+class XMLHttpRequest {
+    constructor() { this.readyState = 0; }
+    open(m, u) { this.readyState = 1; }
+    send(body) { this.readyState = 4; posts.push(JSON.parse(body)); }
+    abort() { this.readyState = 0; }
+}
+function scTr(path) {''' + tr_fn + "\nfunction scDeckClockDeckProps(" + fn + r'''
+root.scTr = scTr;
+const said = () => { const n = posts.length; scDeckClockTick(); assert.equal(posts.length, n + 1, "nothing is said"); return posts[n]; };
+let [one, two] = said();
+assert.equal(one.loop, false);
+assert.ok(!("loopIn" in one) && !("loopOut" in one) && !("loopStatus" in one));
+// Both decks stand still, and a loop is set: that alone is news. Where it lies only the deck says whose Stems are being made.
+scLiveStemsMask = 2;
+for (const d of [1, 2]) {
+    props["/Engine/Deck" + d + "/Track/LoopEnableState"].state = true;
+    props["/Engine/Deck" + d + "/Track/CurrentLoopStatus"].unnormalized = 3;
+    props["/Engine/Deck" + d + "/Track/CurrentLoopInPosition"].value = 734511;
+    props["/Engine/Deck" + d + "/Track/CurrentLoopOutPosition"].value = 1068224;
+}
+[one, two] = said();
+assert.equal(one.loop, true);
+assert.ok(!("loopIn" in one));
+assert.equal(two.loop, true);
+assert.equal(two.loopStatus, 3);
+assert.ok(Math.abs(two.loopIn - 16655.578) < 0.01 && Math.abs(two.loopOut - 24222.766) < 0.01, JSON.stringify(two));
+// Left: Engine keeps its ends, the loop is over.
+props["/Engine/Deck2/Track/LoopEnableState"].state = false;
+[one, two] = said();
+assert.equal(two.loop, false);
+assert.equal(two.loopStatus, 3);
+assert.ok(!("loopIn" in two) && !("loopOut" in two));
+// IN is pressed, OUT is still to come.
+props["/Engine/Deck2/Track/CurrentLoopStatus"].unnormalized = 1;
+props["/Engine/Deck2/Track/CurrentLoopOutPosition"].value = -1;
+[one, two] = said();
+assert.equal(two.loop, false);
+assert.equal(two.loopStatus, 1);
+assert.ok(Math.abs(two.loopIn - 16655.578) < 0.01 && !("loopOut" in two));
+'''
+        res = subprocess.run(["node"], input=script, text=True, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
 
     def test_deck_clock_and_shadow_report_song_loading_and_wake_immediately(self):
         m = bp.SERVICES_MAIN
