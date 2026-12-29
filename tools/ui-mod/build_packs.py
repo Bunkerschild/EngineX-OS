@@ -6657,6 +6657,7 @@ SERVICES_MAIN = """
 	// holds it with an exclusive lock and its own page cache; a write broke it).
 	function scShadowCues(d, at, e, now) {
 		if (((scShadowEngineMask >> d) & 1) === 0) return
+		if (e.ownFile) { scShadowOwnCues(d, e); return }
 		if (!Array.isArray(e.cues)) return // a CDJ: no cues sent
 		const sig = JSON.stringify(e.cues) + "/" + e.cuePos
 		if (sig === at.cueSig && (at.cuePasses || 0) >= 2) return
@@ -6681,12 +6682,43 @@ SERVICES_MAIN = """
 		}
 		if (isFinite(e.cuePos) && e.cuePos >= 0 && Math.abs(t("CuePosition").value - e.cuePos) > 0.5) t("CuePosition").value = e.cuePos
 	}
+	// The other player has a song of this player's own drive: this deck then holds the DJ's own file, no copy, and what is set on it goes into the
+	// drive's library. Engine brings the cues of such a song from one player to the other by itself, until the cable was out once. The list as the
+	// other player has it is not the truth here: a cue that was set while the cable was out is not in it, and the list took that cue off the drive
+	// again (#606). So nothing is taken off here, and only what the other player has set or moved since its last list is brought over, where the
+	// library still has what that list said.
+	property var scShadowCueSeen: ({}) // per slot the last list: {id, cues: {number: cue}, pos}. It stays while the other player is away.
+	function scShadowOwnCues(d, e) {
+		if (!Array.isArray(e.cues)) { delete scShadowCueSeen[d]; return } // a CDJ, or a song that is being loaded
+		const seen = scShadowCueSeen[d], list = {}
+		for (const c of e.cues)
+			if (c && c.i >= 1 && c.i <= 8 && isFinite(c.p) && c.p >= 0) list[c.i] = {p: c.p, n: String(c.n || "").slice(0, 64), c: String(c.c || "")}
+		const pos = isFinite(e.cuePos) && e.cuePos >= 0 ? e.cuePos : -1
+		scShadowCueSeen[d] = {id: e.id, cues: list, pos: pos}
+		if (!seen || seen.id !== e.id) return
+		const t = p => root.scTr("/Engine/Deck" + d + "/Track/" + p), other = (a, b) => Math.abs(a - b) > 0.5
+		for (let i = 1; i <= 8; i++) {
+			const q = "QuickCue" + i, w = list[i], o = seen.cues[i]
+			if (!w || o && !other(w.p, o.p) && w.n === o.n && w.c === o.c) continue
+			const mine = t(q + "Exists").state ? t(q + "Position").value : -1
+			if (other(mine, w.p)) {
+				if (other(mine, o ? o.p : -1)) continue // set, moved or taken off here meanwhile
+				t(q + "SetPosition").value = w.p
+			}
+			if (t(q + "Name").string !== w.n) t(q + "Name").string = w.n
+			if (/^#[0-9a-f]{6,8}$/i.test(w.c) && String(t(q + "Color").color) !== w.c) t(q + "Color").color = w.c
+		}
+		if (pos < 0 || seen.pos < 0 || !other(pos, seen.pos)) return
+		const cue = t("CuePosition")
+		if (other(cue.value, pos) && !other(cue.value, seen.pos)) cue.value = pos
+	}
 	// The shadow deck's grid is Engine's own analysis of the copy. A whole beat
 	// off (another downbeat) is fixed with Engine's OffsetPhase buttons, one
 	// press per check: Forward moves BeatNumber back by one (measured on a
 	// JP07). Part of a beat has no control short of the on-screen grid editor.
 	function scShadowBeat(d, at, e, drift, now) {
 		if (((scShadowEngineMask >> d) & 1) === 0) return
+		if (e.ownFile) return // no copy: a press would shift the grid of the song on this player's own drive
 		if ((at.beatTries || 0) >= 4 || !(e.bpm > 0) || e.beat === undefined || Math.abs(drift) > 15 || now < (at.beatAt || 0)) return
 		const local = (root.scTr("/Engine/Deck" + d + "/BeatNumber") || {}).unnormalized
 		// Before the first grid marker BeatNumber is below 0: no bar phase there. A CUE set in a

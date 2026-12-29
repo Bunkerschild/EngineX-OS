@@ -69,6 +69,7 @@ type deckState struct {
 	Deck         int     `json:"deck"`
 	Src          int     `json:"src,omitempty"`          // shadow deck in another slot than the source's own deck number (#160): that number, by which stock's position mirror names it
 	Path         string  `json:"path,omitempty"`         // a file on this deck
+	OwnFile      bool    `json:"ownFile,omitempty"`      // to the QML: Path is this player's own file, no copy: what is set on that deck goes into the DJ's own library
 	Net          string  `json:"net,omitempty"`          // Engine's TrackNetworkPath, posted by the QML
 	Key          string  `json:"key,omitempty"`          // changes with the track
 	DisplayTrack string  `json:"displayTrack,omitempty"` // to the QML, beside a Key that changes with the source's grid too: the same track keeps its picture meanwhile
@@ -4364,6 +4365,7 @@ func (s *Server) shadowLegacy(role string, now time.Time, all bool, lines ...[]i
 			if held = s.ownFileHeldLocked(deck, p, own); held {
 				d.Path, d.Error = "", shadowAnalysing
 			}
+			d.OwnFile = !held
 		} else if d.Key != "" {
 			// Not by address (eth0+wlan0), and keyed by the source's file identity
 			// without the per-load session suffix so reloading the same track reuses
@@ -4455,7 +4457,7 @@ func (s *Server) shadowLegacy(role string, now time.Time, all bool, lines ...[]i
 		}
 		d.At = now.UnixMilli()
 		if f := exported[dev.TrackID]; f != "" && dev.SourcePlayer == export.Number {
-			d.Path = f // the CDJ plays from this deck's own drive (#63): no copy
+			d.Path, d.OwnFile = f, true // the CDJ plays from this deck's own drive (#63): no copy
 			d.ID = fmt.Sprintf("cdj:own:%d", dev.TrackID)
 		} else if dev.TrackID != 0 {
 			host := sourceHostForDevice(export, devices, dev)
