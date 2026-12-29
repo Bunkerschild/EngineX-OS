@@ -21,7 +21,7 @@ report() {
 }
 
 echo 'Checking German UI, login, language selectors and Gen-2 packer'
-report go go test -buildvcs=false -count=1 -v -run '^Test(ConsoleIsFullyTranslated|ConsoleDeckLanguageSwitchesLive|DeckNoticesFollowTheDecksLanguage|EveryPhoneTextHasEveryLanguage|PhonePagesDefaultToEnglishAndSwitchLanguage|ConsoleLoginScriptShowsTheMessageForEachRefusal|OwnListNamesFollowTheLanguage|SignInRowFollowsTheLanguage|BootNoticePollerOnceAndWordingShared|ConsoleBroadcastCardOffersIcecastWAVAndShoutcastAAC|ConsolePerformanceModeConfirmAndPausedHints|ConsoleSongsWithoutStems_549|WebConsoleSingleProlinkSwitch|ConsoleStemsBulk_546|ConsoleSafeModeAndStorageFullNotices|ViewLayouts)$' ./pkg/webui ./pkg/bridge
+report go go test -buildvcs=false -count=1 -v -run '^Test(ConsoleIsFullyTranslated|ConsoleDeckLanguageSwitchesLive|DeckNoticesFollowTheDecksLanguage|EveryPhoneTextHasEveryLanguage|PhonePagesDefaultToEnglishAndSwitchLanguage|ConsoleLoginScriptShowsTheMessageForEachRefusal|OwnListNamesFollowTheLanguage|SignInRowFollowsTheLanguage|BootNoticePollerOnceAndWordingShared|ConsoleBroadcastCardOffersIcecastWAVAndShoutcastAAC|ConsolePerformanceModeConfirmAndPausedHints|ConsoleSongsWithoutStems_549|WebConsoleSingleProlinkSwitch|ConsoleStemsBulk_546|ConsoleSafeModeAndStorageFullNotices|GermanKeyboardJC11S|ViewLayouts)$' ./pkg/webui ./pkg/bridge ./pkg/mods
 (cd "$packer" && report console python3 -m unittest -v test_german_console test_german_sandbox test_lang_switch_compare test_gen2_gate_tool.ImageTests)
 (cd tools/buildhost && report bundle python3 -m unittest -v test_jc11s)
 
@@ -72,7 +72,7 @@ python3 "$packer/build-data-bundle.py" "$version" --prefix PRIME4PLUS --release-
     --suite "$work/enginex-suite" --hook "$work/libengine-ui-hook.so" --fsck-hfsplus "$work/fsck.hfsplus" \
     --require-lklfuse --ui-packs "$work/packs.tar.gz" --out "$work/bundle"
 python3 tools/buildhost/jc11s.py verify "$work/bundle/$image" "$work/packs" | tee "$work/reports/image.json"
-cp "$work/bundle/$image" docs/mods/packages/keyboard-german-1.0.0.tar.gz "$work/files/"
+cp "$work/bundle/$image" docs/mods/local/keyboard-german-1.0.0.tar.gz "$work/files/"
 printf 'Unsigned JC11S test build, Engine OS 5.4.0 only. No hardware boot test.\nSource: %s\nUpstream base: %s\n' \
     "$SOURCE_COMMIT" "$tag" > "$work/files/BUILD.txt"
 (cd "$work/reports" && python3 -m zipfile -c "$work/files/test-results.zip" ./*.log image.json)

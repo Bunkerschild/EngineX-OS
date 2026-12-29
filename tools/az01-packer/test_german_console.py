@@ -50,7 +50,7 @@ for (const [locale, saved, query, expected] of [
     def test_keyboard_archive(self):
         root = ROOT / "docs/mods/src/keyboard-german"
         manifest = json.loads((root / "mod.json").read_text())
-        archive = ROOT / "docs/mods/packages" / (manifest["id"] + "-" + manifest["version"] + ".tar.gz")
+        archive = ROOT / "docs/mods/local" / (manifest["id"] + "-" + manifest["version"] + ".tar.gz")
         with tarfile.open(archive) as tar:
             self.assertEqual(tar.extractfile("mod.json").read(), (root / "mod.json").read_bytes())
             for source, target in manifest["qmlFiles"].items():
