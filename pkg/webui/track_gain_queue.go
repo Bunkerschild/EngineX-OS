@@ -328,9 +328,7 @@ func (q *trackGainQueue) urgentWaiting() bool {
 	return len(q.urgent) > 0
 }
 
-// waitIdle blocks until no deck needs the disk for a job (bulk: one of the backfill's), and until the drive its file lies
-// on is not being ejected. ok is false when the queue is closing; preempted is true when a preemptible job stopped waiting
-// because a load's job came in (that one must not wait behind a backfill that waits).
+// isBulk reports whether job is one of the backfill's now: a load of the same song makes it urgent while it waits.
 func (q *trackGainQueue) isBulk(job *trackGainJob) bool {
 	if job == nil {
 		return true
@@ -340,6 +338,9 @@ func (q *trackGainQueue) isBulk(job *trackGainJob) bool {
 	return job.bulk
 }
 
+// waitIdle blocks until no deck needs the disk for a job (bulk: one of the backfill's), and until the drive its file lies
+// on is not being ejected. ok is false when the queue is closing; preempted is true when a preemptible job stopped waiting
+// because a load's job came in (that one must not wait behind a backfill that waits).
 func (q *trackGainQueue) waitIdle(job *trackGainJob, file string, preemptible bool) (ok, preempted bool) {
 	for {
 		bulk := q.isBulk(job)
