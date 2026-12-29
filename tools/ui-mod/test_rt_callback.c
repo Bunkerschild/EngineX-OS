@@ -109,6 +109,12 @@ enum { MAX_FRAMES = 1024, WAVE = 1024 };
 static float wave[WAVE], buffers[8][MAX_FRAMES];
 static float *out[8], *pair[2] = {buffers[0], buffers[1]};
 static unsigned char sender_self[128], owner[0x400], handler[64], event[64];
+static uintptr_t rt_dual_filter[400 / sizeof(uintptr_t)];
+
+static void rt_filter_target(void *smoother, float target) {
+    unsigned char *df = (unsigned char *)smoother - filter_endstop_layout.out_smoother;
+    memcpy(df + filter_endstop_layout.out_target, &target, sizeof target);
+}
 static unsigned long long clock_ns = 1;
 static unsigned phase;
 static int trip; /* selftest: make one banned call inside an audio block */
@@ -925,6 +931,12 @@ static void audio_block(int channels, int frames) {
     rt_sfx_block(frames);
 #endif
     hook_fx_common_chain(owner, pair, pair, (uint32_t)frames);
+    unsigned char *df = (unsigned char *)rt_dual_filter;
+    const float mute = 0.0f;
+    memcpy(df + filter_endstop_layout.out_target, &mute, sizeof mute);
+    df[filter_endstop_layout.bypass] = df[filter_endstop_layout.wet_settled] = 1;
+    hook_fx_common_chain(df, pair, pair, (uint32_t)frames);
+    assert(df[filter_endstop_layout.bypass] && sc_filter_endstop_float(df, filter_endstop_layout.out_target) == 1.0f);
     hook_fx_turn_off(handler, event); hook_fx_turn_on(handler, event); hook_fx_switch(handler, event);
     hook_fx_change(handler, event); hook_fx_enable(handler, event);
     dsp_fx_mapped = 1; /* BH-O55-6: an event that names its chains, then one of them renders */
@@ -1058,6 +1070,8 @@ int main(int argc, char **argv) {
     for (int ch = 0; ch < 8; ch++) out[ch] = buffers[ch];
     for (int slot = 0; slot < DSP_HOOK_COUNT; slot++) dsp_originals[slot] = (void *)fake_event;
     dsp_originals[DSP_AUTOGATE] = dsp_originals[DSP_COMMON] = dsp_originals[DSP_DUB_ECHO] = (void *)fake_process;
+    rt_dual_filter[0] = filter_endstop_vtable = (uintptr_t)rt_dual_filter;
+    filter_endstop_set_target = rt_filter_target;
     dsp_originals[DSP_WASH] = dsp_originals[DSP_FLANGER] = (void *)fake_process;
     dsp_originals[DSP_MASTER] = (void *)fake_master;
     fx_channel_init();

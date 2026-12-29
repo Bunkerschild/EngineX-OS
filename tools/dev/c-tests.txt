@@ -27,6 +27,8 @@ hook-static-memory any echo 'static char big_table[3 << 20]; void *f(int i) { re
 
 hold-echo-off any gcc -std=c11 -O2 -Wall -Wextra -Werror tools/ui-mod/test_hold_echo_off.c -o $O && $O
 hold-echo-off-armhf arm32 $A32 -std=c11 -O2 -Wall -Wextra -Werror tools/ui-mod/test_hold_echo_off.c -o $O && $O
+filter-endstop any gcc -std=c11 -O2 -Wall -Wextra -Werror tools/ui-mod/test_filter_endstop.c -o $O && $O
+filter-endstop-armhf arm32 $A32 -std=c11 -O2 -Wall -Wextra -Werror tools/ui-mod/test_filter_endstop.c -o $O && $O
 
 # --- audio thread rules and budgets
 rt-budget any,alone gcc -std=c11 -O2 -Wall -Wextra -Werror -pthread tools/ui-mod/test_rt_budget.c -lm -o $O && $O

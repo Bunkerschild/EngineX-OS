@@ -72,6 +72,7 @@ var hookFeatures = []hookFeature{
 	{Name: "flush-zero", Group: "audio", About: "#506: numbers too small to hear (below 1e-38) count as zero in every calculation, so silence costs no more than music; Engine tests for it at its start and, as the official software, only writes that it is missing"},
 	{Name: "lean-mix", Group: "audio", About: "#506: the same sound to the last bit with less work, 32-bit models: Engine's conversions for the place in the song, 2,800 a block and deck, by the processor in place of a library; the mixer's sends added four values at a time and cleared only where they were written; the effects' parameters asked for changes with one look instead of a library call and four memory barriers"},
 	{Name: "hold-echo-off", Group: "audio", About: "Hold Echo returns to dry when switched off instead of continuing until another Beat FX is chosen"},
+	{Name: "filter-endstop", Group: "audio", About: "Engine's own filter knob restores output gain at center so jumping out after standing at an end-stop does not click"},
 	{Name: "alsa-timestamp", Group: "audio", About: "ALSA time stamps GETTIMEOFDAY -> MONOTONIC_RAW"},
 	{Name: "thread-tuning", Group: "audio", About: "Engine background threads and OfflineAnalyzer at lower priority, off CPU 1/2"},
 	{Name: "sqlite-tuning", Group: "data", About: "busy_timeout, synchronous=NORMAL, temp_store=MEMORY, cache_size for every Engine database; the job that saves a tempo waits while the song itself is being saved"},

@@ -90,6 +90,7 @@
 #include "tap4.h"
 #include "reverb_time.h"
 #include "hold_echo_off.h"
+#include "filter_endstop.h"
 #include "jog_nudge.h"
 #include "src_mode.h"
 #include "flac_guard.h"
@@ -5764,6 +5765,8 @@ struct engine_build {
     uint32_t mic_echo_vtable, mic_echo_on_fn, mic_echo_off_fn, mic_echo_inner_vtable, mic_echo_list_vtable;
     uint32_t djdelay_mix_gains_fn;
     uint32_t djdelay_mix_gains_prefix[4];
+    uint32_t dual_filter_vtable, dual_filter_set_target_fn;
+    uint32_t dual_filter_set_target_prefix[4];
     // #336 S5: zoomed waveform builder & tile render guards (HF_DSP_GUARDS).
     // LibrarianTrackData::startWaveformBuilder and RMSNodeCache::populateNode vtable
     // slots, target function offsets, and 8-byte code prefixes.
@@ -7822,6 +7825,26 @@ static int dsp_buffers_overlap(const float *a, const float *b, uint32_t frames) 
     return (uint64_t)(x > y ? x - y : y - x) < (uint64_t)frames * sizeof(float);
 }
 
+static uintptr_t filter_endstop_vtable;
+static sc_smoother_set_target_fn filter_endstop_set_target;
+static dsp_process_fn filter_endstop_standalone_orig;
+#if defined(__aarch64__)
+static const struct sc_filter_endstop_layout filter_endstop_layout = SC_FILTER_ENDSTOP_ARM64;
+#else
+static const struct sc_filter_endstop_layout filter_endstop_layout = SC_FILTER_ENDSTOP_ARMHF;
+#endif
+
+static inline int filter_endstop_before(void *common, uint32_t frames) {
+    return frames && filter_endstop_set_target && common && *(const uintptr_t *)common == filter_endstop_vtable
+        ? sc_filter_endstop_before(common, &filter_endstop_layout, filter_endstop_set_target) : 0;
+}
+
+static void hook_filter_endstop_only(void *common, float *const *input, float *const *output, uint32_t frames) {
+    const int restore_bypass = filter_endstop_before(common, frames);
+    filter_endstop_standalone_orig(common, input, output, frames);
+    sc_filter_endstop_after(common, &filter_endstop_layout, restore_bypass);
+}
+
 static void hook_fx_common_chain(void *common, float *const *input, float *const *output, uint32_t frames) {
     // This runs on several RR49 render threads, one common per effect. Each has
     // its own ramp slot, owned (try-acquire only, never waiting) from enter to
@@ -7845,7 +7868,9 @@ static void hook_fx_common_chain(void *common, float *const *input, float *const
         memcpy(dry_r, input[1], (size_t)snap * sizeof(float));
         saved_dry = 1;
     }
+    const int restore_bypass = filter_endstop_before(common, frames);
     ((dsp_process_fn)dsp_originals[DSP_COMMON])(common, input, output, frames);
+    sc_filter_endstop_after(common, &filter_endstop_layout, restore_bypass);
     // This is the input to the common tail; upstream FX may already have changed
     // it. An aliased block with nothing saved has no dry source.
     float *const *dry = saved_dry ? dry_pair : (aliases ? NULL : input);
@@ -11070,6 +11095,8 @@ static const struct engine_build engine_builds[] = {
     {.name = "5.4.0-az04",
      .id = "\xaa\x7f\x6c\xc4\xb0\x63\x96\xd6\x9a\x49\x8e\x5e\x02\x28\x64\x9a\xd5\x8f\x97\x29",
      .djdelay_mix_gains_fn = 0x18998a0, .djdelay_mix_gains_prefix = {0xd503233f, 0xa9bc7bfd, 0x910003fd, 0xa90153f3},
+     .dual_filter_vtable = 0x2e61ad0, .dual_filter_set_target_fn = 0x18624ec,
+     .dual_filter_set_target_prefix = {0xd503233f, 0xa9bd7bfd, 0x910003fd, 0xa90153f3},
      .dsp = {0xfea9d0, 0xfeaa00, 0xfeaaa8, 0xfeaad0, 0xfeab00, 0xfeaa28, 0xfeaa80, 0x18ba4f0, 0x18bc860,
              0x18bc6e0, 0x18bae68, 0xf737b0, 0xecd3f0, 0xecd420, 0xecd448, 0x10c30a0, 0x1861ce0, 0x109ad90,
              0x10aa02c, 0x10a6c28, 0xddf900},
@@ -11315,6 +11342,8 @@ static const struct engine_build engine_builds[] = {
      {"\xf4\x42\x6d\xe1\xf8\x60\xcd\xe1", "\xf4\x42\x6d\xe1\x20\xe0\x8d\xe5", ""}, 0x55c, 0x102d830,
      0x2cd5e40, 0x589b98,
      .djdelay_mix_gains_fn = 0x1824b54, .djdelay_mix_gains_prefix = {0xe16d41f8, 0xe58db010},
+     .dual_filter_vtable = 0x2ca81d0, .dual_filter_set_target_fn = 0x17d5a9c,
+     .dual_filter_set_target_prefix = {0xe590300c, 0xee073a90, 0xeeb40a67, 0xeef1fa10},
      .shadow_vtable_a = 0x2cbe560, .shadow_vtable_b = 0x2cbf740,
      .shadow_vtable_slot = 0xbc, .shadow_position_fn = 0x4f72dc,
      .shadow_array_offset = 0x248, .shadow_position_prefix_size = 8,
@@ -11396,6 +11425,8 @@ static const struct engine_build engine_builds[] = {
      {"\xf4\x42\x6d\xe1\xf8\x60\xcd\xe1", "\xf4\x42\x6d\xe1\x20\xe0\x8d\xe5", ""}, 0x55c, 0x103d1d4,
      0x2d579d8, 0x59585c,
      .djdelay_mix_gains_fn = 0x189c560, .djdelay_mix_gains_prefix = {0xe16d41f8, 0xe58db010},
+     .dual_filter_vtable = 0x2d29b64, .dual_filter_set_target_fn = 0x186043c,
+     .dual_filter_set_target_prefix = {0xe590300c, 0xee073a90, 0xeeb40a67, 0xeef1fa10},
      .shadow_vtable_a = 0x2d3fe40, .shadow_vtable_b = 0x2d41020,
      .shadow_vtable_slot = 0xbc, .shadow_position_fn = 0x5004f4,
      .shadow_array_offset = 0x248, .shadow_position_prefix_size = 8,
@@ -13204,6 +13235,32 @@ static void hook_djdelay_mix_gains(void *self) {
     sc_hold_echo_off_apply(self, &hold_echo_layout);
 }
 
+static int install_filter_endstop(uintptr_t base, size_t page, int dsp_ready) {
+    if (!hf_on(HF_FILTER_ENDSTOP)) return 1;
+    if (!build || !build->dual_filter_vtable || !build->dual_filter_set_target_fn || !dsp_hooks[DSP_COMMON].offset)
+        return 0;
+    const uintptr_t table = base + build->dual_filter_vtable;
+    const uintptr_t process = base + dsp_hooks[DSP_COMMON].offset;
+    const uintptr_t target = base + build->dual_filter_set_target_fn;
+    if (((const uintptr_t *)table)[3] != process ||
+        memcmp((const void *)target, build->dual_filter_set_target_prefix, sizeof build->dual_filter_set_target_prefix))
+        return 0;
+    if (!dsp_ready) {
+#if defined(__aarch64__)
+        filter_endstop_standalone_orig = (dsp_process_fn)a64_dsp_original(DSP_COMMON, process, page);
+#else
+        if (memcmp((const void *)process, dsp_common_prefix, sizeof dsp_common_prefix)) return 0;
+        filter_endstop_standalone_orig = (dsp_process_fn)function_trampoline(process, page);
+#endif
+        if (!filter_endstop_standalone_orig) return 0;
+    }
+    filter_endstop_vtable = table;
+    filter_endstop_set_target = (sc_smoother_set_target_fn)target;
+    if (!dsp_ready) redirect_function(HF_FILTER_ENDSTOP, process, hook_filter_endstop_only, page);
+    fprintf(stderr, "engine-ui-hook: DualFilter end-stop output gain reset active\n");
+    return 1;
+}
+
 static int install_hold_echo_off(uintptr_t base, size_t page) {
     if (!hf_on(HF_HOLD_ECHO_OFF)) return 1;
     if (!build || !build->djdelay_mix_gains_fn) return 0;
@@ -13352,6 +13409,10 @@ __attribute__((constructor)) static void edit_engine(void) {
     install_mic_echo(base, page); // before the thread that reads the settings
 #endif
     int dsp_ready = hf_on(HF_DSP_GUARDS) && install_dsp_hooks(base, page);
+    if (!install_filter_endstop(base, page, dsp_ready)) {
+        hf_runtime_off(HF_FILTER_ENDSTOP);
+        hf_publish();
+    }
     dsp_fx_mapped = dsp_ready; // BuildID and prologues verified: FX events can be mapped to their chains
     if (!dsp_ready && tg.player_mode && __atomic_load_n(&tg.installed, __ATOMIC_RELAXED)) {
         __atomic_store_n(&tg.installed, 0, __ATOMIC_RELEASE);
