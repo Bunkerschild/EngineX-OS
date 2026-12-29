@@ -21849,6 +21849,106 @@ def edits(dev: bool):
     # The stock "Stems Support" row downloads Denon's stems-child-process; EngineX OS ships
     # and mounts its own, and an Install there could replace that mount.
     out[prefs + "Entries/StemsDownload.qml"] = [("active: manager && manager.canModifyInstall", "active: false")]
+    # Result can open before the error text arrives. The controller's invokable
+    # getters do not notify QML bindings, so ask again on its recorder events.
+    out[v + "RecordingView/RecordingView.qml"] = [(
+        '''    property QObjProperty pFileName: Planck.getProperty("/Engine/Mixer/Recorder/FileName")
+''',
+        '''    property QObjProperty pFileName: Planck.getProperty("/Engine/Mixer/Recorder/FileName")
+    property QObjProperty pRecordingDevices: Planck.getProperty("/Client/Librarian/DevicesController/RecordingDevices")
+    property int scPrevRecState: -1
+    property bool scSaveCommitted: false
+    property bool scSaveExpected: false
+    property string scSaveDevice: ""
+
+    function scCurrentDevice() {
+        return pRecordingDevices && pRecordingDevices.translator ? (pRecordingDevices.translator.string || "") : ""
+    }
+
+    function scTrackState() {
+        const cur = Planck.recordingViewController.state
+        const dev = scCurrentDevice()
+        if (scPrevRecState === -1) {
+            scPrevRecState = cur
+            scSaveDevice = dev
+            return
+        }
+        if (cur === scPrevRecState) return
+        const destLost = scSaveDevice !== "" && dev !== scSaveDevice
+        if (cur === RecordingViewStateController.Result) {
+            const fromSave = (scPrevRecState === RecordingViewStateController.FilenamePrompt && scSaveCommitted)
+                || scPrevRecState === RecordingViewStateController.Normalising
+            scSaveExpected = fromSave && !destLost
+        } else {
+            if (cur === RecordingViewStateController.Normalising) {
+                scSaveCommitted = true
+                if (scSaveDevice === "") scSaveDevice = dev
+            } else {
+                scSaveCommitted = false
+                scSaveDevice = dev
+            }
+            scSaveExpected = false
+        }
+        scPrevRecState = cur
+    }
+
+    Component.onCompleted: scTrackState()
+    onRecStateChanged: scTrackState()
+''',
+    ), (
+        '''    function fireEvent(event) {
+        Planck.recordingViewController.processEvent(event)
+    }
+''',
+        '''    function fireEvent(event) {
+        if (recState === RecordingViewStateController.FilenamePrompt && event === RecordingViewStateController.OK) {
+            scSaveCommitted = true
+            scSaveDevice = scCurrentDevice()
+        }
+        Planck.recordingViewController.processEvent(event)
+    }
+''',
+    ), (
+        '            readonly property string errorMessage: Planck.recordingViewController.errorMessage()\n'
+        '            readonly property bool success: errorMessage === ""\n'
+        '            readonly property bool wasCanceled: Planck.recordingViewController.wasNormalisationCanceled()\n',
+        '''            id: scRecordingResult
+            property string errorMessage: ""
+            property bool wasCanceled: false
+            readonly property bool success: errorMessage === "" && !wasCanceled
+
+            function scRefreshResult() {
+                const controller = Planck.recordingViewController
+                recordingView.scTrackState()
+                if (controller.state !== RecordingViewStateController.Result) return
+                const rawError = controller.errorMessage() || ""
+                const canceled = !!controller.wasNormalisationCanceled()
+                wasCanceled = canceled
+                errorMessage = rawError || (!canceled && !recordingView.scSaveExpected ? "Recording was not saved." : "")
+            }
+
+            Component.onCompleted: {
+                scRefreshResult()
+                Qt.callLater(scRefreshResult)
+            }
+            Connections {
+                target: Planck.recordingViewController
+                function onRecordingFailed() { scRecordingResult.scRefreshResult() }
+                function onNormalisationFailed() { scRecordingResult.scRefreshResult() }
+                function onNormalisationCanceled() { scRecordingResult.scRefreshResult() }
+                function onStateChanged() { scRecordingResult.scRefreshResult() }
+                function onIsProcessingEventChanged() { scRecordingResult.scRefreshResult() }
+            }
+            Connections {
+                target: recordingView
+                function onShownChanged() { if (recordingView.shown) scRecordingResult.scRefreshResult() }
+                function onVisibleChanged() { if (recordingView.visible) scRecordingResult.scRefreshResult() }
+            }
+''',
+    ), (
+        '            message: success ? "Your recording was saved to the destination" : errorMessage\n',
+        '            message: success ? "Your recording was saved to the destination" : (errorMessage || "Canceled")\n',
+    )]
     out[v + "RecordingView/RecMainView.qml"] = [(
         "    readonly property bool isBlockedByStreaming: pBlockedByStreaming && pBlockedByStreaming.translator\n"
         "        ? pBlockedByStreaming.translator.state\n"
