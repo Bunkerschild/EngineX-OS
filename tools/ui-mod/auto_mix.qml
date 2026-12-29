@@ -53,11 +53,16 @@
 	// How long each deck has played the song it holds, also while Auto Mix is off. Chosen in the middle of a set it finds the song that was mixed out before
 	// still on the other deck; on a unit with two decks it had no free deck then until that song was taken off by hand (#590). Counted at PLAY, at a stop and
 	// at a load, nothing runs for it. A minute, and not scAmPlayedMs: who listens to the next song in the headphones has not played it. Or to its end.
-	// What the looks of a running Auto Mix have seen with the fader down does not count at all (shut).
+	// What was played with the fader down does not count at all (shut): a running Auto Mix sees it with its looks, else a fader that shuts or opens tells it.
 	property var scAmBefore: ({})
-	function scAmBeforeTold(d, now) {
+	function scAmBeforeTold(d, now, was) { // was: whether Auto Mix was on until now
 		const look = scAmLook(d), b = scAmBefore[d] || (scAmBefore[d] = {song: "", ms: 0, heard: 0, shut: 0, since: 0, open: false}), open = scAmOpen(d)
-		if (b.since) { b.ms += Math.max(0, now - b.since); if (b.open || open) b.heard += Math.max(0, now - b.since) } // heard: the room could, not the headphones alone
+		if (b.since) {
+			const ms = Math.max(0, now - b.since), on = was === undefined ? scAutoMixOn : was
+			b.ms += ms
+			if (b.open || on && open) b.heard += ms // the room could hear it, not the headphones alone
+			else if (!on) b.shut += ms
+		}
 		if (b.song !== look.song) {
 			b.song = look.song; b.ms = 0; b.heard = 0; b.shut = 0; b.place = -1
 			if (typeof scAmPlaceTimer !== "undefined") scAmPlaceTimer.restart()
@@ -71,6 +76,15 @@
 		else if (!b.since && look.plays) b.asLoaded = !(b.place >= 0) || Math.abs(look.pos - b.place) < 500
 		b.since = look.plays ? now : 0; b.open = open
 	}
+	function scAmFaderTold(d) {
+		const b = scAmBefore[d]
+		if (b && b.since && !scAutoMixOn && scAmOpen(d) !== b.open) scAmBeforeTold(d, Date.now())
+	}
+	Connections { target: root.scTr("/Engine/Mixer/Channel1/Volume/Level"); ignoreUnknownSignals: true; function onValueChanged() { root.scAmFaderTold(1) } }
+	Connections { target: root.scTr("/Engine/Mixer/Channel2/Volume/Level"); ignoreUnknownSignals: true; function onValueChanged() { root.scAmFaderTold(2) } }
+	Connections { target: root.scTr("/Engine/Mixer/Channel3/Volume/Level"); ignoreUnknownSignals: true; function onValueChanged() { root.scAmFaderTold(3) } }
+	Connections { target: root.scTr("/Engine/Mixer/Channel4/Volume/Level"); ignoreUnknownSignals: true; function onValueChanged() { root.scAmFaderTold(4) } }
+	Connections { target: root.scTr("/Engine/Mixer/CrossfaderPosition"); ignoreUnknownSignals: true; function onValueChanged() { for (let d = 1; d <= 4; d++) root.scAmFaderTold(d) } }
 	// Where a LOAD has left a song is said nowhere: CuePosition is 0 also for a song with a saved Cue, and one without a Cue comes to stand on its
 	// first beat (both seen in the real Engine). So it is read once, a moment after the load or after the analysis of a new song. A song that stands
 	// somewhere else when this first looks at it was put there by the DJ, also before Auto Mix was chosen.
@@ -164,6 +178,7 @@
 			theirs: false, bring: "", chosen: 0, sought: -1, soughtAt: 0, hush: null}
 	}
 	function scAmSwitched() {
+		for (const d in scAmBefore) if (scAmBefore[d].since) scAmBeforeTold(Number(d), Date.now(), !scAutoMixOn)
 		if (scAutoMixOn) return
 		if (scAm.phase === "mix" || scAm.phase === "close") scAmLetGo("off")
 		else if (scAm.phase !== "wait") scAmLeave("off") // Continue goes on from here

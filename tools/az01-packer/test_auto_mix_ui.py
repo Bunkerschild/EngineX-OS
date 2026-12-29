@@ -1050,6 +1050,32 @@ assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
 u = set(down, 65000, {player: true}); assert.equal(u.root.scAmWasPlayed(2, u.root.scAmLook(2).song), true)
 """)
 
+    def test_the_headphones_do_not_count_while_auto_mix_is_off_either(self):
+        # Listened to for over a minute with the fader down, Auto Mix chosen after that: it counted as played, and the next song of the list was loaded over it.
+        self.sim(self.LIST + """
+const long = [song(1, 120, 400000), ...list.slice(1)], mine = () => song(50, 120, 300000, {cue: 2000})
+const down = u => u.touchMixer(2, "Volume/Level", 0), up = u => u.touchMixer(2, "Volume/Level", 0.8)
+const away = u => { u.mixer["2Crossfader/SendRight"] = true; u.touchMixer(0, "x", 0.02) }, back = u => u.touchMixer(0, "x", 0.5)
+const set = (opts) => { const u = make(Object.assign({decks: 2, list: long, others: [mine()]}, opts)); u.root.scAutoMixOn = false; u.begin(1, 0); u.run(1000); return u }
+const put = u => { u.load(2, u.mine = mine(), false); u.run(4000) }, play = (u, ms) => { u.deck[2].plays = true; u.run(ms) }, stop = u => { u.deck[2].plays = false; u.run(1000) }
+const on = u => { u.root.scAutoMixOn = true; u.root.scAmSwitched(); u.run(1000) }, played = u => u.root.scAmWasPlayed(2, u.root.scAmLook(2).song)
+for (const [shut, open] of [[down, up], [away, back]]) {
+  const u = set(); shut(u); put(u); play(u, 65000); stop(u); open(u); on(u); assert.equal(played(u), false)
+  u.until(x => x.starts.some(e => e[3] === "mix")); assert.deepEqual(u.starts.filter(e => e[3] === "mix")[0].slice(1), [2, 50, "mix"]); assert.equal(u.said("press Track/NextTrack").length, 0)
+}
+// chosen in the middle of it, and switched off and on again in the middle
+let u = set(); down(u); put(u); play(u, 50000); on(u); u.run(20000); stop(u); assert.equal(played(u), false, "switched on meanwhile")
+u = set(); down(u); put(u); on(u); play(u, 40000); u.root.scAutoMixOn = false; u.root.scAmSwitched(); u.run(40000); stop(u); on(u); assert.equal(played(u), false, "switched off meanwhile")
+// How a DJ mixes by hand: started with the fader down, brought in, taken out again, stopped. The room has heard it: played, and its deck is free
+u = set(); down(u); put(u); play(u, 10000); up(u); u.run(80000); down(u); u.run(5000); stop(u); on(u); assert.equal(played(u), true, "mixed by hand")
+u = set(); away(u); put(u); play(u, 10000); back(u); u.run(80000); away(u); u.run(5000); stop(u); on(u); assert.equal(played(u), true, "by the crossfader")
+// ... also when the fader was up for half a minute only and the rest was heard in the headphones: neither played nor new
+u = set(); down(u); put(u); play(u, 50000); up(u); u.run(30000); down(u); u.run(2000); stop(u); on(u); assert.equal(played(u), false); assert.equal(u.root.scAmPrepared(2, u.root.scAmLook(2)), false)
+""")
+        page = PAGE.read_text()
+        for deck in "1234":
+            self.assertIn('Connections { target: root.scTr("/Engine/Mixer/Channel%s/Volume/Level"); ignoreUnknownSignals: true; function onValueChanged() { root.scAmFaderTold(%s) } }' % (deck, deck), page)
+
     def test_a_hand_on_the_pitch_fader_right_after_a_mix_keeps_its_tempo(self):
         # The way back began a second after the mix and noted the tempo only then: what the DJ had set meanwhile was where it began, and it went back.
         self.sim("""
