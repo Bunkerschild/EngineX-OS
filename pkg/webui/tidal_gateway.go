@@ -135,7 +135,9 @@ func sourceFailedTitle(lang, provider string, err error) string {
 	if provider == "netease" && lang == "zh-Hant" {
 		label = "網易雲音樂"
 	}
-	say := func(en, hans, hant, es, de string) string { return label + ": " + inLanguage(lang, en, hans, hant, es, de) }
+	say := func(en, hans, hant, es, de string) string {
+		return label + ": " + inLanguage(lang, en, hans, hant, es, de)
+	}
 	if errors.Is(err, providers.ErrNotWebDAV) {
 		return say("not a WebDAV address (try /dav/)", "不是 WebDAV 地址（试试 /dav/）", "不是 WebDAV 位址（試試 /dav/）", "no es una dirección WebDAV (prueba /dav/)", "keine WebDAV-Adresse (versuche /dav/)")
 	}
