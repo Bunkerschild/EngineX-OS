@@ -542,6 +542,15 @@ static void test_player_smoother_and_master_hook(void) {
     tg_level = SC_TG_OFF;
     for (int i = 0; i < 200; i++) hook_master_output(NULL, NULL, 0, NULL, 2, out, 256);
     assert(m0[255] > 0.08f);
+    /* Track Gain switched on in the middle of a song: Auto-Gain's boost goes back without a step (it was gone from one sample to the next), and then nothing of it is left. */
+    float last = m0[255];
+    tg_level = 0;
+    for (int i = 0; i < 400; i++) {
+        hook_master_output(NULL, NULL, 0, NULL, 2, out, 256);
+        assert(fabsf(m0[0] - last) < 0.002f);
+        last = m0[255];
+    }
+    assert(fabsf(m0[255] - 0.05f) < 1e-6f);
 
     if (tg_status_fd >= 0) { close(tg_status_fd); tg_status_fd = -1; }
     unlink(SC_TG_APPLIED_PATH);

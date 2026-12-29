@@ -7100,6 +7100,8 @@ static void hook_flanger(void *self, float *const *input, float *const *output, 
 typedef uint32_t (*audio_callback_fn)(void *, void *, int, const float *const *, int, float *const *, int);
 static struct sc_lim master_lim[8];
 static struct sc_gain master_gain[8];
+static uint8_t gain_heard[8]; // Auto-Gain is in this pair's sound: switched on, or on its way back to unity
+static int gain_handed;       // the block before was one of a mixer's hand-over
 // #49: in the 4-deck layout a player's 4-channel device (two stereo pairs) leaves
 // decks 3 and 4 without output buffers, and Engine skips rendering them ("Mixer
 // skipped ... unassigned output buffer"): their playheads stand still. All four
@@ -7685,7 +7687,8 @@ static uint32_t hook_master_output(void *host, void *context, int in_channels, c
     int tg_active = tg_inst && __atomic_load_n(&tg_level, __ATOMIC_RELAXED) != SC_TG_OFF;
     // While a PRIME 4 hands CH3 over (mixer_inputs.h) the master gets 14 dB on its way out. Auto-Gain ahead of that would only press it into the
     // limiter there: 7 dB of it, all the time. It rests, and changes over in the same silence.
-    int gain = !tg_active && __atomic_load_n(&gain_enabled, __ATOMIC_ACQUIRE) && !MI_GET(mi.now);
+    const int handed = MI_GET(mi.now) != 0;
+    int gain = !tg_active && __atomic_load_n(&gain_enabled, __ATOMIC_ACQUIRE) && !handed;
     // Auto-Gain (#64) always runs into the limiter, so a boost never clips.
     // So does the Output EQ, on the pairs it plays on.
     int lim_all = gain || __atomic_load_n(&lim_enabled, __ATOMIC_RELAXED);
@@ -7695,18 +7698,26 @@ static uint32_t hook_master_output(void *host, void *context, int in_channels, c
     if (out && frames > 0)
         for (int ch = 0; ch < out_channels && ch < 16; ch += 2) {
             float *r = ch + 1 < out_channels ? out[ch + 1] : NULL;
-            if (gain) {
+            struct sc_gain *g = &master_gain[ch / 2];
+            // Its switch in the middle of a song: up to 9 dB would come or go from one sample to the next. Switched on it begins at unity and rises as
+            // for any quiet song; switched off (Track Gain switched on, too) it goes back as for a louder one. Not across a mixer's hand-over, which has
+            // its own silence.
+            if (gain && !gain_heard[ch / 2] && !gain_handed) g->gain = 0.0f;
+            const int boosted = gain_heard[ch / 2] = gain || (gain_heard[ch / 2] && !handed && g->gain > 1.0f);
+            if (boosted) {
                 const uint32_t full = __atomic_load_n(&gain_full_bits[ch / 2], __ATOMIC_RELAXED);
-                memcpy(&master_gain[ch / 2].full, &full, sizeof full);
-                master_gain[ch / 2].full *= knob_open[ch / 2];
-                sc_gain_set_rate(&master_gain[ch / 2], rate);
-                sc_gain_planar(&master_gain[ch / 2], out[ch], r, (unsigned)frames);
+                memcpy(&g->full, &full, sizeof full);
+                g->full *= knob_open[ch / 2];
+                g->leaving = !gain;
+                sc_gain_set_rate(g, rate);
+                sc_gain_planar(g, out[ch], r, (unsigned)frames);
             }
             const int loud = phones && ch == phones * 2 && hp_gain_block(phones, out[ch], r, (unsigned)frames, rate);
-            if (!lim_all && !loud && !(ch < 4 && oeq_limit[ch / 2])) continue;
+            if (!lim_all && !boosted && !loud && !(ch < 4 && oeq_limit[ch / 2])) continue;
             sc_lim_set_rate(&master_lim[ch / 2], rate);
             sc_lim_planar(&master_lim[ch / 2], out[ch], r, (unsigned)frames);
         }
+    gain_handed = handed;
     // Final master-bus finiteness barrier before live tap, BT capture, and DAC.
     if (out && frames > 0) sc_dsp_sanitize_master_planar(out, out_channels, frames);
     uint64_t callback_generation = __atomic_add_fetch(&live_capture_callback_generation, 1u, __ATOMIC_RELAXED);
