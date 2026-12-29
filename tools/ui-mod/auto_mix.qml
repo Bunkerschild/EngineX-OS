@@ -57,10 +57,33 @@
 	function scAmBeforeTold(d, now) {
 		const look = scAmLook(d), b = scAmBefore[d] || (scAmBefore[d] = {song: "", ms: 0, heard: 0, since: 0, open: false}), open = scAmOpen(d)
 		if (b.since) { b.ms += Math.max(0, now - b.since); if (b.open || open) b.heard += Math.max(0, now - b.since) } // heard: the room could, not the headphones alone
-		if (b.song !== look.song) { b.song = look.song; b.ms = 0; b.heard = 0 }
+		if (b.song !== look.song) {
+			b.song = look.song; b.ms = 0; b.heard = 0; b.place = -1
+			if (typeof scAmPlaceTimer !== "undefined") scAmPlaceTimer.restart()
+		}
 		// A stop at its end. A song that has just been loaded stands where the last one ended for a moment, and it has not been played.
 		else if (b.since && !look.plays && look.len > 0 && look.len - look.pos < 1000) b.ms = 60000
 		b.since = look.plays ? now : 0; b.open = open
+	}
+	// Where a LOAD has left a song is said nowhere: CuePosition is 0 also for a song with a saved Cue, and one without a Cue comes to stand on its
+	// first beat (both seen in the real Engine). So it is read once, a moment after the load or after the analysis of a new song. A song that stands
+	// somewhere else when this first looks at it was put there by the DJ, also before Auto Mix was chosen.
+	Timer { id: scAmPlaceTimer; interval: root.scAmLoadedMs; onTriggered: root.scAmPlaces() }
+	function scAmPlaces() {
+		for (let d = 1; d <= 4; d++) {
+			const b = scAmBefore[d]
+			if (!b || !b.song || b.place >= 0) continue
+			const look = scAmLook(d)
+			if (look.song === b.song && look.analysed && !look.loading && !look.plays) b.place = look.pos
+		}
+	}
+	function scAmMovedSinceLoad(d, look) {
+		const b = scAmBefore[d]
+		return !!b && b.song === look.song && b.place >= 0 && Math.abs(look.pos - b.place) > 50
+	}
+	function scAmJustLoaded(d, look) { // its load is not noted yet: it may still say the last song's place
+		const b = scAmBefore[d]
+		return !!b && b.song === look.song && b.place < 0
 	}
 	function scAmWasPlayed(d, song) {
 		const b = scAmBefore[d]
@@ -74,6 +97,10 @@
 	Connections { target: root.scTr("/Engine/Deck2/Track/SongLoaded"); ignoreUnknownSignals: true; function onStateChanged() { root.scAmBeforeTold(2, Date.now()) } }
 	Connections { target: root.scTr("/Engine/Deck3/Track/SongLoaded"); ignoreUnknownSignals: true; function onStateChanged() { root.scAmBeforeTold(3, Date.now()) } }
 	Connections { target: root.scTr("/Engine/Deck4/Track/SongLoaded"); ignoreUnknownSignals: true; function onStateChanged() { root.scAmBeforeTold(4, Date.now()) } }
+	Connections { target: root.scTr("/Engine/Deck1/Track/SongAnalyzed"); ignoreUnknownSignals: true; function onStateChanged() { scAmPlaceTimer.restart() } }
+	Connections { target: root.scTr("/Engine/Deck2/Track/SongAnalyzed"); ignoreUnknownSignals: true; function onStateChanged() { scAmPlaceTimer.restart() } }
+	Connections { target: root.scTr("/Engine/Deck3/Track/SongAnalyzed"); ignoreUnknownSignals: true; function onStateChanged() { scAmPlaceTimer.restart() } }
+	Connections { target: root.scTr("/Engine/Deck4/Track/SongAnalyzed"); ignoreUnknownSignals: true; function onStateChanged() { scAmPlaceTimer.restart() } }
 	property int scAmKeepSpeed: 0 // "Restore BPM on Sync Off" (#289) leaves this deck alone once: its SYNC is switched off here, and a jump of the tempo would be heard
 	property var scAmPitch: ({}) // decks whose tempo a transition has changed: {was: the deck's own pitch, now: what we have left there}
 	property bool scAmQuick: false // a transition is near or runs, or a tempo glides
@@ -249,12 +276,12 @@
 		for (let d = 1; d <= 4; d++) {
 			const look = looks[d]
 			if (!look) continue
-			const h = scAm.heard[d] || (scAm.heard[d] = {song: look.song, ms: 0, at: now, touched: 0, ownUntil: 0, ownLooks: 0, tempoLooks: 0, seekLooks: 0, pos: look.pos, loaded: 0, moved: false, analysed: look.analysed, fresh: 0})
+			const h = scAm.heard[d] || (scAm.heard[d] = {song: look.song, ms: 0, at: now, touched: 0, ownUntil: 0, ownLooks: 0, tempoLooks: 0, seekLooks: scAmJustLoaded(d, look) ? scAmSureLooks : 0, pos: look.pos, loaded: 0, moved: scAmMovedSinceLoad(d, look), analysed: look.analysed, fresh: 0})
 			let touched = false
 			// While a deck loads nothing it says about its song counts: the new path stands beside the old song's "loaded", and then it has none for a moment.
 			if (look.loading) { h.at = now; h.pos = look.pos; continue }
 			if (h.song !== look.song) {
-				h.song = look.song; h.ms = 0; h.loaded = now; h.moved = false; h.seekLooks = scAmSureLooks // Engine says the last song's place for a moment
+				h.song = look.song; h.ms = 0; h.loaded = now; h.moved = scAmMovedSinceLoad(d, look); h.seekLooks = scAmSureLooks // Engine says the last song's place for a moment
 				delete scAm.played[d]; delete scAm.ours[d] // also when it is the same one again: somebody has loaded it
 				// The song we have asked for, also when it comes after we have given up waiting (a slow stream): it is not the DJ's.
 				if (scAm.coming && scAm.coming.deck === d && look.song && look.song !== scAm.coming.before && now - scAm.coming.at < 180000) {

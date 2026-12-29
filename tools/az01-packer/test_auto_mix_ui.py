@@ -999,6 +999,30 @@ for (const more of [0, 700, 2000]) {
 }
 """)
 
+    def test_a_song_the_dj_has_cued_before_choosing_auto_mix_comes_in_from_there(self):
+        # It came in from its Cue point: the page began its book of the deck with the first look, when the DJ's move was over.
+        self.sim(self.LIST + """
+const long = [song(1, 120, 170000), ...list.slice(1)], mine = more => song(50, 120, 200000, Object.assign({cue: 2000}, more))
+const seeks = u => u.said("seek 2").map(x => Number(x.split(" ")[2]))
+const set = (s, before) => { const u = make({decks: 2, list: long, others: [s]}); u.begin(1, 0); u.root.scAutoMixOn = false; u.run(1000); if (before) before(u); return u }
+const on = u => { u.root.scAutoMixOn = true; u.root.scAmSwitched(); u.until(x => x.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]) }
+// loaded and cued with the jog wheel while Auto Mix was off
+let s = mine(), u = set(s); u.load(2, s, false); u.run(5000); u.deck[2].pos = 30130; u.run(10000); on(u); assert.equal(seeks(u).pop(), 30200)
+// left where the load has put it: its Cue point, and nobody is told of a place
+u = set(s = mine()); u.load(2, s, false); u.run(15000); on(u); assert.equal(seeks(u).pop(), 2000); assert.equal(u.asked, undefined)
+// chosen at once, while the deck still says the last song's place
+u = set(s = mine()); u.deck[2].pos = 90000; u.load(2, s, false); u.until(x => x.deck[2].song === s); on(u); assert.equal(u.asked, undefined)
+// a new song: it stands on its first beat only when its analysis has ended, which is no hand; a move after that is one
+u = set(s = mine({cue: 0, fresh: 6000})); u.load(2, s, false); u.run(12000); on(u); assert.equal(u.asked, undefined)
+u = set(s = mine({cue: 0, fresh: 6000})); u.load(2, s, false); u.run(12000); u.deck[2].pos = 30130; u.run(1000); on(u); assert.equal(seeks(u).pop(), 30200)
+// Auto Mix was on before, switched off, another song loaded and cued, on again
+u = set(s = mine()); u.root.scAutoMixOn = true; u.run(1000); u.root.scAutoMixOn = false; u.root.scAmSwitched()
+u.load(2, s, false); u.run(5000); u.deck[2].pos = 30130; u.run(5000); on(u); assert.equal(seeks(u).pop(), 30200)
+""")
+        page = PAGE.read_text()
+        for deck in "1234":
+            self.assertIn('Connections { target: root.scTr("/Engine/Deck%s/Track/SongAnalyzed"); ignoreUnknownSignals: true; function onStateChanged() { scAmPlaceTimer.restart() } }' % deck, page)
+
     def test_the_three_choices_and_the_official_switch(self):
         self.sim("""
 const u = make({list: []}), r = u.root, calls = () => u.log.splice(0).map(l => l[1])
