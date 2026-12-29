@@ -13060,6 +13060,77 @@ assert.equal(scDeckClockTimer.interval, 100);
             res = subprocess.run(["node"], input=script, text=True, capture_output=True)
             self.assertEqual(res.returncode, 0, res.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "node is needed")
+    def test_deck_clock_tells_the_loop_of_a_deck(self):
+        # Without a linked player the page said nothing of loops: a deck that follows a CDJ was moved out of its loop (#579), and the Stems a computer
+        # makes while the song plays were gone at the turn of a longer loop (#606).
+        m = bp.SERVICES_MAIN
+        fn = m.split("function scDeckClockDeckProps(", 1)[1].split("\t// 25 Hz around every edge", 1)[0]
+        tr_fn = m.split("function scTr(path) {", 1)[1].split("// #151:", 1)[0]
+        script = r'''
+const assert = require('node:assert/strict');
+const root = globalThis;
+var scPropCache = {}, scDeckClock = true, scFourDeckRole = "", scShadowEmptyObject = {}, scDeckClockRequest = null, scDeckClockProps = {},
+    scDeckClockProbeAt = {}, scDeckClockPrevPos = {}, scDeckClockPrevCue = {}, scDeckClockPrevLoaded = {}, scDeckClockPrevLen = {},
+    scDeckClockOut = [], scDeckClockPostAt = 0, scDeckClockSig = "", scLiveStemsMask = 0;
+const scDeckClockTimer = { interval: 100 };
+let posts = [];
+const props = {}, set = (d, p, v) => { props["/Engine/Deck" + d + p] = v; };
+for (const d of [1, 2]) {
+    set(d, "/PlayState", { state: false });
+    set(d, "/Track/SongLoaded", { state: true });
+    set(d, "/Track/TrackLength", { unnormalized: 8820000 });
+    set(d, "/Track/TrackPosition", { unnormalized: 740000 });
+    set(d, "/Track/SampleRate", { value: 44100 });
+    set(d, "/Track/LoopEnableState", { state: false });
+    set(d, "/Track/CurrentLoopStatus", { unnormalized: 0 });
+    set(d, "/Track/CurrentLoopInPosition", { value: -1 });
+    set(d, "/Track/CurrentLoopOutPosition", { value: -1 });
+}
+const Planck = { getProperty(p) { return props[p] ? { translator: props[p] } : null; } };
+class XMLHttpRequest {
+    constructor() { this.readyState = 0; }
+    open(m, u) { this.readyState = 1; }
+    send(body) { this.readyState = 4; posts.push(JSON.parse(body)); }
+    abort() { this.readyState = 0; }
+}
+function scTr(path) {''' + tr_fn + "\nfunction scDeckClockDeckProps(" + fn + r'''
+root.scTr = scTr;
+const said = () => { const n = posts.length; scDeckClockTick(); assert.equal(posts.length, n + 1, "nothing is said"); return posts[n]; };
+let [one, two] = said();
+assert.equal(one.loop, false);
+assert.ok(!("loopIn" in one) && !("loopOut" in one) && !("loopStatus" in one));
+// Both decks stand still, and a loop is set: that alone is news. Where it lies only the deck says whose Stems are being made.
+scLiveStemsMask = 2;
+for (const d of [1, 2]) {
+    props["/Engine/Deck" + d + "/Track/LoopEnableState"].state = true;
+    props["/Engine/Deck" + d + "/Track/CurrentLoopStatus"].unnormalized = 3;
+    props["/Engine/Deck" + d + "/Track/CurrentLoopInPosition"].value = 734511;
+    props["/Engine/Deck" + d + "/Track/CurrentLoopOutPosition"].value = 1068224;
+}
+[one, two] = said();
+assert.equal(one.loop, true);
+assert.ok(!("loopIn" in one));
+assert.equal(two.loop, true);
+assert.equal(two.loopStatus, 3);
+assert.ok(Math.abs(two.loopIn - 16655.578) < 0.01 && Math.abs(two.loopOut - 24222.766) < 0.01, JSON.stringify(two));
+// Left: Engine keeps its ends, the loop is over.
+props["/Engine/Deck2/Track/LoopEnableState"].state = false;
+[one, two] = said();
+assert.equal(two.loop, false);
+assert.equal(two.loopStatus, 3);
+assert.ok(!("loopIn" in two) && !("loopOut" in two));
+// IN is pressed, OUT is still to come.
+props["/Engine/Deck2/Track/CurrentLoopStatus"].unnormalized = 1;
+props["/Engine/Deck2/Track/CurrentLoopOutPosition"].value = -1;
+[one, two] = said();
+assert.equal(two.loop, false);
+assert.equal(two.loopStatus, 1);
+assert.ok(Math.abs(two.loopIn - 16655.578) < 0.01 && !("loopOut" in two));
+'''
+        res = subprocess.run(["node"], input=script, text=True, capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+
     def test_deck_clock_and_shadow_report_song_loading_and_wake_immediately(self):
         m = bp.SERVICES_MAIN
         self.assertIn("onScDeckClockChanged:", m)

@@ -182,14 +182,14 @@ func TestLiveSchedulerSlideCancelThenCue(t *testing.T) {
 		t.Fatal("old request not cancelled")
 	}
 	next := schedulerTake(t, calls)
-	if next.Generation != q.Generation+1 || next.StartFrame != 2000000 || next.PadLeft != 8000 || s.Coverage(1).Active {
+	if next.Generation != q.Generation+1 || next.StartFrame != 2000000-2000 || next.PadLeft != 8000 || s.Coverage(1).Active { // a quarter of a second before the place
 		t.Fatalf("intermediate/stale slide %+v", next)
 	}
 	if err := s.OnSeek(1, 2999950); err != nil {
 		t.Fatal(err)
 	}
 	cue := schedulerTake(t, calls)
-	if cue.Generation != next.Generation+1 || cue.StartFrame != 2999950 || cue.CoreFrames != 50 || cue.PadRight != 0 {
+	if cue.Generation != next.Generation+1 || cue.StartFrame != 2999950-2000 || cue.CoreFrames != 2050 || cue.PadRight != 0 {
 		t.Fatalf("end cue %+v", cue)
 	}
 	s.OnTrackUnload(1)
@@ -366,6 +366,172 @@ func TestLiveSchedulerLoopOverSeveralPieces(t *testing.T) {
 	}
 }
 
+// liveDeckPlay plays a song of 60 pieces on a deck whose place comes in ten times a second, as the unit tells it: a jump is heard of a moment later,
+// one time more than the next. Every place has to have its piece before the deck is heard of there.
+type liveDeckPlay struct {
+	t     *testing.T
+	s     *LiveScheduler
+	at    int64
+	turns int
+}
+
+func newLiveDeckPlay(t *testing.T, slots int, calls func(LiveSegmentRequest)) *liveDeckPlay {
+	o := schedulerOpts(t, 60*32000, func(ctx context.Context, q LiveSegmentRequest) (*http.Response, error) {
+		if calls != nil {
+			calls(q)
+		}
+		return schedulerResponse(q)
+	})
+	o.NumSlots, o.DebounceWindow = slots, time.Millisecond
+	p := &liveDeckPlay{t: t, s: NewLiveScheduler(o)}
+	t.Cleanup(func() { p.s.Close() })
+	if err := p.s.OnTrackLoad(1, TrackLoadSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	p.settle()
+	return p
+}
+
+// settle waits until the one worker has nothing to do but the background's work.
+func (p *liveDeckPlay) settle() {
+	p.t.Helper()
+	for until := time.Now().Add(5 * time.Second); ; time.Sleep(200 * time.Microsecond) {
+		p.s.mu.Lock()
+		tr := p.s.decks[0].track
+		rest := !tr.due.After(time.Now()) && tr.pick(PriorityImmediate) < 0 && tr.pick(PriorityLookahead) < 0
+		p.s.mu.Unlock()
+		if rest {
+			return
+		}
+		if time.Now().After(until) {
+			p.t.Fatalf("never at rest: %+v", p.s.Coverage(1))
+		}
+	}
+}
+
+// missing says how much of the stretch has no piece.
+func (p *liveDeckPlay) missing(from, to int64) (frames int64) {
+	ready := p.s.Coverage(1).ReadyRanges
+	for at := from; at < to; at += 40 { // 5 ms
+		if !slices.ContainsFunc(ready, func(r FrameRange) bool { return r.StartFrame <= at && at < r.EndFrame }) {
+			frames += 40
+		}
+	}
+	return frames
+}
+
+// play goes on to a place and returns how much of the way had no piece when the deck was there.
+func (p *liveDeckPlay) play(to int64) (missing int64) {
+	for p.at < to {
+		next := min(p.at+800, to)
+		missing += p.missing(p.at, next)
+		p.at = next
+		p.s.OnPlayheadAdvance(1, p.at)
+		p.settle()
+	}
+	return missing
+}
+
+// jump goes to another place, of which we hear 5 to 95 ms later, and plays that bit.
+func (p *liveDeckPlay) jump(to int64) (missing int64) {
+	p.turns++
+	late := int64(40 + p.turns*13%19*40)
+	missing = p.missing(to, to+late)
+	p.at = to + late
+	if err := p.s.OnSeekOrSlide(1, p.at); err != nil {
+		p.t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond) // past the pause after a jump
+	p.settle()
+	return missing
+}
+
+// The deck tells its loop as soon as it is set (OnLoop). From then on no pass of it, not even the first one, has to wait for a piece, however long
+// the loop is and wherever it begins, with the four pieces of a four-deck model and the eight of the others.
+func TestLiveSchedulerLoopToldByTheDeck(t *testing.T) {
+	const beat = 3784 // 126.9 BPM at 8000 Hz
+	for _, slots := range []int{4, 8} {
+		for _, beats := range []int64{1, 4, 8, 16, 32, 64} {
+			for _, in := range []int64{133245, 159900, 190000} { // early, at the very end and late in a piece
+				t.Run(fmt.Sprintf("%d pieces, %d beats at %d", slots, beats, in), func(t *testing.T) {
+					p := newLiveDeckPlay(t, slots, nil)
+					out := in + beats*beat
+					if n := p.play(in + 400); n != 0 {
+						t.Fatalf("before the loop: %d frames without a piece", n)
+					}
+					if !p.s.OnLoop(1, FrameRange{in, out}) {
+						t.Fatal("no song here")
+					}
+					for pass := range 4 {
+						if n := p.play(out); n != 0 {
+							t.Fatalf("pass %d: %d frames without a piece", pass, n)
+						}
+						if pass == 3 {
+							break
+						}
+						if n := p.jump(in); n != 0 {
+							t.Fatalf("turn %d: %d frames without a piece: %+v", pass, n, p.s.Coverage(1).ReadyRanges)
+						}
+					}
+					p.s.OnLoop(1, FrameRange{}) // out of the loop, and on
+					if n := p.play(out + 4*32000); n != 0 {
+						t.Fatalf("after the loop: %d frames without a piece", n)
+					}
+				})
+			}
+		}
+	}
+	p := newLiveDeckPlay(t, 4, nil)
+	if p.s.OnLoop(2, FrameRange{1, 2}) || p.s.OnLoop(5, FrameRange{1, 2}) {
+		t.Fatal("a loop on a deck without a song")
+	}
+}
+
+// IN is pressed, and OUT sixteen beats later: the first turn, too, finds its piece.
+func TestLiveSchedulerLoopSetByHand(t *testing.T) {
+	const in, out = 133245, 133245 + 16*3784
+	p := newLiveDeckPlay(t, 4, nil)
+	p.play(in + 400)
+	p.s.OnLoop(1, FrameRange{StartFrame: in})
+	if n := p.play(out); n != 0 {
+		t.Fatalf("%d frames without a piece before OUT", n)
+	}
+	p.s.OnLoop(1, FrameRange{in, out})
+	if n := p.jump(in); n != 0 {
+		t.Fatalf("first turn: %d frames without a piece", n)
+	}
+}
+
+// A page that says nothing of loops, and a cue pressed again: we hear of the second jump earlier than of the first one, and the pieces made after the
+// first one have to begin before both.
+func TestLiveSchedulerSameJumpAgain(t *testing.T) {
+	var made atomic.Int32
+	p := newLiveDeckPlay(t, 4, func(LiveSegmentRequest) { made.Add(1) })
+	p.play(20000)
+	const cue = 40*32000 + 5000
+	if n := p.jump(cue); n == 0 {
+		t.Fatal("a place nobody has been at has its piece")
+	}
+	for press := range 6 {
+		p.play(cue + 6000)
+		whole := schedulerWait(t, p.s, func(c DeckLiveCoverage) bool { return c.Progress == 1 })
+		was, gen := made.Load(), whole.Generation
+		if n := p.jump(cue); n != 0 {
+			t.Fatalf("press %d: %d frames without a piece: %+v", press, n, p.s.Coverage(1).ReadyRanges)
+		}
+		if made.Load() != was || p.s.Coverage(1).Generation != gen {
+			t.Fatalf("press %d: the pieces are made again", press)
+		}
+	}
+	const out = cue + 16*3784 // three pieces: gone at the first turn, there from the second one on
+	for turn := range 6 {
+		p.play(out)
+		if n := p.jump(cue); n != 0 && turn > 0 {
+			t.Fatalf("turn %d: %d frames without a piece: %+v", turn, n, p.s.Coverage(1).ReadyRanges)
+		}
+	}
+}
+
 // A place without its piece is a new beginning as before: a new partition from there on, and no piece of the old one.
 func TestLiveSchedulerJumpAwayBeginsAnew(t *testing.T) {
 	const core = 32000
@@ -386,7 +552,7 @@ func TestLiveSchedulerJumpAwayBeginsAnew(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := schedulerWait(t, s, func(c DeckLiveCoverage) bool {
-		return slices.Contains(c.ReadyRanges, FrameRange{30*core + 77, 31*core + 77})
+		return slices.Contains(c.ReadyRanges, FrameRange{30*core + 77 - 2000, 31*core + 77 - 2000})
 	})
 	if c.Generation == before.Generation || slices.Contains(c.ReadyRanges, FrameRange{0, core}) {
 		t.Fatalf("after the jump %+v, before %+v", c, before)

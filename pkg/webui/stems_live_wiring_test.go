@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -386,6 +387,24 @@ func TestLiveStemsDeckTelemetryFeedEndToEnd(t *testing.T) {
 		return false
 	})
 
+	// A loop of sixteen beats, told with the deck's place as soon as it is set: the piece it begins with is still there at its end, two pieces on.
+	writeSilentWAV(t, filepath.Join(mediaDir, "USB1", "Music", "loop-wav.wav"), 40)
+	inLoop := func(c stems.DeckLiveCoverage, sec float64) bool {
+		at := int64(sec * 44100)
+		return slices.ContainsFunc(c.ReadyRanges, func(r stems.FrameRange) bool { return r.StartFrame <= at && at < r.EndFrame })
+	}
+	for sec := 0.0; sec < 24.2; sec += 0.5 {
+		loop := ""
+		if sec > 16.6556 {
+			loop = `,"loop":true,"loopStatus":3,"loopIn":16655.6,"loopOut":24222.8`
+		}
+		postLoopback("/v1/enginex/clock", fmt.Sprintf(`[{"deck":1,"playing":true,"net":"net://unit/USB1/Music/loop-wav.wav","sampleRate":44100,"totalFrames":1764000,"frame":%d,"positionMs":%g%s}]`, int64(sec*44100), sec*1000, loop))
+		waitCoverage(fmt.Sprintf("the pieces from %g s on", sec), func(c stems.DeckLiveCoverage) bool { return inLoop(c, sec) && inLoop(c, sec+4) })
+	}
+	if c := fetchStatus()[1]; !inLoop(c, 16.6556) || !inLoop(c, 20.6556) {
+		t.Fatalf("at the end of the loop the pieces it begins with are gone: %+v", c.ReadyRanges)
+	}
+
 	// Feed unload via /v1/enginex/clock.
 	if mask := postLoopback("/v1/enginex/clock", `[{"deck":1,"playing":false,"scratch":false,"loading":false,"net":"","sampleRate":44100,"totalFrames":0,"frame":0,"positionMs":0}]`); mask != 0 {
 		t.Fatalf("/v1/enginex/clock unload liveStemsMask = %#x, want 0", mask)
@@ -572,6 +591,28 @@ func TestLiveStemsDecksPerBoard(t *testing.T) {
 		}
 		if slots := stems.LiveSlotsForDecks(liveStemsDecks(board)); slots != wantSlots {
 			t.Errorf("%s = %d slots/deck, want %d", board, slots, wantSlots)
+		}
+	}
+}
+
+func TestLiveStemsLoopOfADeck(t *testing.T) {
+	status := func(n int) *int { return &n }
+	for _, c := range []struct {
+		d    deckState
+		want stems.FrameRange
+	}{
+		{deckState{}, stems.FrameRange{}},
+		{deckState{Loop: true, LoopIn: 1000, LoopOut: 3000}, stems.FrameRange{StartFrame: 44100, EndFrame: 132300}},
+		{deckState{Loop: true, LoopIn: 0, LoopOut: 500, LoopStatus: status(3)}, stems.FrameRange{StartFrame: 0, EndFrame: 22050}},
+		{deckState{Loop: true}, stems.FrameRange{}},                                                                             // a page that does not know where it lies
+		{deckState{LoopIn: 1000, LoopOut: 3000, LoopStatus: status(3)}, stems.FrameRange{}},                                     // left: its ends stay to be seen
+		{deckState{LoopIn: 1000, LoopStatus: status(1)}, stems.FrameRange{StartFrame: 44100}},                                   // IN is pressed
+		{deckState{LoopIn: 1000, LoopOut: 900, Loop: true, LoopStatus: status(3)}, stems.FrameRange{}},                          // no loop at all
+		{deckState{LoopStatus: status(1)}, stems.FrameRange{}},                                                                  // IN at the very beginning: nothing to keep
+		{deckState{Loop: true, LoopIn: 16655.578, LoopOut: 24222.766}, stems.FrameRange{StartFrame: 734511, EndFrame: 1068224}}, // to the frame
+	} {
+		if got := liveStemsLoop(c.d, 44100); got != c.want {
+			t.Errorf("%+v: %+v, want %+v", c.d, got, c.want)
 		}
 	}
 }
