@@ -975,3 +975,28 @@ func TestTrackGainBusyReadsTheTickAndTheDeckActivity(t *testing.T) {
 	clock.add(trackGainStateTTL + time.Second) // the tick has gone quiet: not known, so not blocking
 	check("old state", false, false)
 }
+
+func TestTrackGainJobDoneUpdatesWhenPeakChanges(t *testing.T) {
+	tgResetState()
+	oldNow := trackGainNow
+	oldFeed := trackGainFeedPath
+	now := time.Now()
+	trackGainNow = func() time.Time { return now }
+	trackGainFeedPath = filepath.Join(t.TempDir(), "track-gain")
+	t.Cleanup(func() { trackGainNow = oldNow; trackGainFeedPath = oldFeed; tgResetState() })
+	job := &trackGainJob{key: trackGainKey{uuid: tgLibUUID, id: 1}}
+	trackGainState.Lock()
+	trackGainState.key[0] = job.key
+	trackGainState.play[0] = trackGainStopped
+	trackGainState.playAt[0] = now
+	trackGainState.stopAt[0] = now.Add(-2 * trackGainSettle)
+	trackGainState.loud[0] = &analyzer.TrackLoudness{Source: analyzer.LoudnessBS1770, LUFS: -12, PeakDB: -6, PeakKnown: true}
+	trackGainState.Unlock()
+	(&Server{}).trackGainJobDone(job, &analyzer.TrackLoudness{Source: analyzer.LoudnessBS1770, LUFS: -12, PeakDB: -0.5, PeakKnown: true})
+	trackGainState.Lock()
+	got := trackGainState.loud[0].PeakDB
+	trackGainState.Unlock()
+	if got != -0.5 {
+		t.Fatalf("peak stayed %.2f", got)
+	}
+}
