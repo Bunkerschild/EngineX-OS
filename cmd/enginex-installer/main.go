@@ -754,7 +754,13 @@ func localBundle(dir, prefix string) string {
 	if len(local) == 0 {
 		local, _ = filepath.Glob(filepath.Join(dir, prefix+"-*"+bundleSuffix))
 	}
-	sort.Slice(local, func(i, j int) bool { return mtime(local[i]).After(mtime(local[j])) })
+	sort.Slice(local, func(i, j int) bool {
+		a, b := mtime(local[i]), mtime(local[j])
+		if a.Equal(b) { // unpacked re-releases can have the same timestamp
+			return revisionOf(local[i]) > revisionOf(local[j])
+		}
+		return a.After(b)
+	})
 	return ofKeptRelease(dir, local)
 }
 
