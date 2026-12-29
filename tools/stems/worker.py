@@ -180,7 +180,14 @@ def header_read(stream):
 
 
 def write_all(stream, data):
-    view = memoryview(data)
+    if not data:
+        return
+    n = stream.write(data)
+    if n == len(data):
+        return
+    if not n or n < 0:
+        raise BrokenPipeError('short write')
+    view = memoryview(data)[n:]
     while view:
         n = stream.write(view)
         if not n or n < 0:
@@ -1377,7 +1384,10 @@ def serve_engine_native(native_bin, src, dst, hv=None, pv=None):
             fields, raw = _header_raw(proc.stdout)
             if fields is None:
                 break
-            is_done = fields.get(b'done') in (b'1', b'true', b'done')
+            is_done = b'done' in fields
+            if (b'error' in fields or fields.get(b'preparing') == b'failed'
+                    or fields.get(b'done') in (b'0', b'false', b'failed')):
+                raise ValueError('native processor rejected')
             has_width = b'numReturnChannels' in fields
             if has_width:
                 if not state['init_ready'].wait(30):
