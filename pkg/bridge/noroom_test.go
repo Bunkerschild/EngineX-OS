@@ -224,7 +224,7 @@ func TestRoomMoveDoesNotSweepOtherDatabaseFiles(t *testing.T) {
 		`CREATE TABLE Track(id INTEGER PRIMARY KEY AUTOINCREMENT)`, `CREATE TABLE Playlist(id INTEGER)`)
 	sqlFile(t, filepath.Join(dbDir(mount), "hm.db"), `CREATE TABLE HistorylistEntity(id INTEGER)`)
 	for _, name := range []string{"sm.db", "stm.db"} {
-		sqlFile(t, filepath.Join(dbDir(mount), name), `CREATE TABLE Track(id INTEGER)`)
+		sqlFile(t, filepath.Join(dbDir(mount), name), `CREATE TABLE Track(id INTEGER)`, `CREATE TABLE Playlist(id INTEGER)`)
 	}
 	// Stock Engine leaves these four databases, their empty journals and sometimes OverviewData.
 	for _, name := range []string{"m.db-journal", "hm.db-journal", "sm.db-journal", "stm.db-journal"} {
@@ -245,6 +245,30 @@ func TestRoomMoveDoesNotSweepOtherDatabaseFiles(t *testing.T) {
 	if a := askRoom(t, mount, kept); a != RoomMove {
 		t.Errorf("empty library with SQLite sidecars and our notes: got %d, want %d", a, RoomMove)
 	}
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, string)
+	}{
+		{"populated sm.db", func(t *testing.T, dir string) {
+			sqlFile(t, filepath.Join(dir, "sm.db"), `CREATE TABLE Track(id INTEGER)`, `INSERT INTO Track VALUES(1)`)
+		}},
+		{"populated stm.db", func(t *testing.T, dir string) {
+			sqlFile(t, filepath.Join(dir, "stm.db"), `CREATE TABLE Track(id INTEGER)`, `CREATE TABLE Playlist(id INTEGER)`, `INSERT INTO Track VALUES(1)`, `INSERT INTO Playlist VALUES(1)`)
+		}},
+		{"corrupt stm.db", func(t *testing.T, dir string) {
+			testfixture.Write(t, dir, "stm.db", []byte("corrupt"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := stick(t)
+			tc.setup(t, dbDir(m))
+			was := stickTree(t, m)
+			if a := askRoom(t, m, kept); a != RoomOwn {
+				t.Errorf("secondary library: got %d, want %d", a, RoomOwn)
+			}
+			wantTree(t, "secondary library preserved", was, stickTree(t, m))
+		})
+	}
 	for _, name := range []string{asideName, asideName + "-2", asideState, "m.db.bak", "m.db.bak.beatgrid", "enginex-pending.json", "notes.txt"} {
 		t.Run(name, func(t *testing.T) {
 			mount := stick(t)
@@ -263,6 +287,40 @@ func TestRoomMoveDoesNotSweepOtherDatabaseFiles(t *testing.T) {
 			}
 			wantTree(t, "the drive with a recovery or data file", was, stickTree(t, mount))
 		})
+	}
+}
+
+// TestLocalStageNoSpaceIsNotStickErrNoRoom keeps a full deck-side staging filesystem
+// distinct from a full removable volume. The stick itself has ample room.
+func TestLocalStageNoSpaceIsNotStickErrNoRoom(t *testing.T) {
+	noRoomNotes(t)
+	mount := stick(t)
+	stageVol := t.TempDir()
+	if err := syscall.Mount("tmpfs", stageVol, "tmpfs", 0, "size=64k"); err != nil {
+		t.Skipf("needs the right to mount: %v", err)
+	}
+	t.Cleanup(func() { _ = syscall.Unmount(stageVol, syscall.MNT_DETACH) })
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(stageVol, &fs); err != nil {
+		t.Fatal(err)
+	}
+	free := int64(fs.Bavail) * int64(fs.Bsize)
+	if err := os.WriteFile(filepath.Join(stageVol, "filler"), make([]byte, free), 0o600); err != nil && !errors.Is(err, syscall.ENOSPC) {
+		t.Fatal(err)
+	}
+	t.Setenv(rbstate.StageEnv, filepath.Join(stageVol, "stage"))
+	_, err := ConvertAtMount(context.Background(), mount, MountOptions{OnDemand: true})
+	if err == nil {
+		t.Fatal("expected local staging failure")
+	}
+	var sqliteFull interface{ Code() int }
+	space := errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) ||
+		errors.As(err, &sqliteFull) && sqliteFull.Code()&0xff == 13
+	if !space {
+		t.Fatalf("got %v, want local space error", err)
+	}
+	if errors.Is(err, ErrNoRoom) {
+		t.Fatalf("local staging failure was classified as stick-full: %v", err)
 	}
 }
 
