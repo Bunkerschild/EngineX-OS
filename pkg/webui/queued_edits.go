@@ -133,13 +133,17 @@ func (s *Server) queueDiscard(w http.ResponseWriter, r *http.Request) {
 	fail(w, http.StatusNotFound, errors.New("drive not found"))
 }
 
-// saveQueuedTime is how long an Eject waits for the edits that go into the library. The mount hook waits a little longer (SAVE_EDITS_MS).
-const saveQueuedTime = 3 * time.Second
+const (
+	// saveQueuedTime is how long an Eject waits for the edits that go into the library. The mount hook waits a little longer (SAVE_EDITS_MS).
+	saveQueuedTime = 3 * time.Second
+	// saveQueuedRelease is how much of it Engine gets to close the library: it asks for the unmount when some of its threads still have it open.
+	saveQueuedRelease = 800 * time.Millisecond
+)
 
 // saveQueued answers POST /v1/enginex/library/save-queued?drive=<name>, which the mount hook asks for at an Eject, between Engine's
 // release of the library and the unmount (tools/edisksd-hook: save_waiting_edits). A genre typed on the unit used to wait for the next
 // insertion into a unit, and Engine DJ on a computer showed the old one until then (#606). 200: what was written and what is left;
-// 400: nothing could be written, for a library that Engine still has open too: the hook is asked again with its next try.
+// 400: nothing could be written, for a library that Engine keeps open too: the unmount is refused then, and Engine's next try asks again.
 func (s *Server) saveQueued(w http.ResponseWriter, r *http.Request) {
 	if !writeBackFromDeck(r) {
 		fail(w, http.StatusForbidden, errors.New("only the unit itself may ask for this"))
@@ -152,7 +156,12 @@ func (s *Server) saveQueued(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), saveQueuedTime)
 	defer cancel()
+	asked := time.Now()
 	res, err := enginedb.ApplyPendingEdits(ctx, root)
+	for errors.Is(err, enginedb.ErrLibraryInUse) && time.Since(asked) < saveQueuedRelease && ctx.Err() == nil {
+		time.Sleep(20 * time.Millisecond)
+		res, err = enginedb.ApplyPendingEdits(ctx, root)
+	}
 	if left := res.Left.Total(); left > 0 && !errors.Is(err, enginedb.ErrLibraryInUse) {
 		_ = enginedb.NotePending(r.Context(), root, res.Why, res.Detail) // the page says why they still wait
 	}
