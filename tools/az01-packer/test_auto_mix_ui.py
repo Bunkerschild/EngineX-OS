@@ -1005,7 +1005,7 @@ for (const more of [0, 700, 2000]) {
 const long = [song(1, 120, 170000), ...list.slice(1)], mine = more => song(50, 120, 200000, Object.assign({cue: 2000}, more))
 const seeks = u => u.said("seek 2").map(x => Number(x.split(" ")[2]))
 const set = (s, before) => { const u = make({decks: 2, list: long, others: [s]}); u.begin(1, 0); u.root.scAutoMixOn = false; u.run(1000); if (before) before(u); return u }
-const on = u => { u.root.scAutoMixOn = true; u.root.scAmSwitched(); u.until(x => x.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]) }
+const on = u => { u.starts.length = 0; u.root.scAutoMixOn = true; u.root.scAmSwitched(); u.until(x => x.starts.length === 1); assert.deepEqual(u.starts[0].slice(1), [2, 50, "mix"]) }
 // loaded and cued with the jog wheel while Auto Mix was off
 let s = mine(), u = set(s); u.load(2, s, false); u.run(5000); u.deck[2].pos = 30130; u.run(10000); on(u); assert.equal(seeks(u).pop(), 30200)
 // left where the load has put it: its Cue point, and nobody is told of a place
@@ -1015,6 +1015,13 @@ u = set(s = mine()); u.deck[2].pos = 90000; u.load(2, s, false); u.until(x => x.
 // a new song: it stands on its first beat only when its analysis has ended, which is no hand; a move after that is one
 u = set(s = mine({cue: 0, fresh: 6000})); u.load(2, s, false); u.run(12000); on(u); assert.equal(u.asked, undefined)
 u = set(s = mine({cue: 0, fresh: 6000})); u.load(2, s, false); u.run(12000); u.deck[2].pos = 30130; u.run(1000); on(u); assert.equal(seeks(u).pop(), 30200)
+// listened to and paused, Auto Mix off all the while: a preview puts no song anywhere, its Cue point as with Auto Mix on
+const preview = (u, ms) => { u.deck[2].plays = true; u.run(ms); u.deck[2].plays = false; u.run(3000) }
+for (const after of [3000, 100]) { u = set(s = mine()); u.load(2, s, false); u.until(x => x.deck[2].song === s); u.run(after); preview(u, 12000); on(u); assert.equal(seeks(u).pop(), 2000, "PLAY " + after + " ms after the load"); assert.equal(u.asked, undefined) }
+// and moved after that: the DJ's
+u = set(s = mine()); u.load(2, s, false); u.run(3000); preview(u, 12000); u.deck[2].pos = 30130; u.run(3000); on(u); assert.equal(seeks(u).pop(), 30200)
+// moved first and listened to from there: from where it was paused
+u = set(s = mine()); u.load(2, s, false); u.run(3000); u.deck[2].pos = 30130; u.run(2000); preview(u, 10000); on(u); assert.equal(seeks(u).pop(), 40200)
 // Auto Mix was on before, switched off, another song loaded and cued, on again
 u = set(s = mine()); u.root.scAutoMixOn = true; u.run(1000); u.root.scAutoMixOn = false; u.root.scAmSwitched()
 u.load(2, s, false); u.run(5000); u.deck[2].pos = 30130; u.run(5000); on(u); assert.equal(seeks(u).pop(), 30200)

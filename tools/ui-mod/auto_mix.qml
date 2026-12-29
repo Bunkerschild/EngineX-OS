@@ -62,8 +62,13 @@
 			b.song = look.song; b.ms = 0; b.heard = 0; b.shut = 0; b.place = -1
 			if (typeof scAmPlaceTimer !== "undefined") scAmPlaceTimer.restart()
 		}
-		// A stop at its end. A song that has just been loaded stands where the last one ended for a moment, and it has not been played.
-		else if (b.since && !look.plays && look.len > 0 && look.len - look.pos < 1000) { b.ms = 60000; b.shut = 0 }
+		else if (b.since && !look.plays) {
+			// A stop at its end. A song that has just been loaded stands where the last one ended for a moment, and it has not been played.
+			if (look.len > 0 && look.len - look.pos < 1000) { b.ms = 60000; b.shut = 0 }
+			// Played from where its load had left it, and no hand before that: where it stops is that place now (a preview moves no song).
+			if (b.asLoaded && typeof scAmPlaceTimer !== "undefined") { b.place = -1; scAmPlaceTimer.restart() }
+		}
+		else if (!b.since && look.plays) b.asLoaded = !(b.place >= 0) || Math.abs(look.pos - b.place) < 500
 		b.since = look.plays ? now : 0; b.open = open
 	}
 	// Where a LOAD has left a song is said nowhere: CuePosition is 0 also for a song with a saved Cue, and one without a Cue comes to stand on its
