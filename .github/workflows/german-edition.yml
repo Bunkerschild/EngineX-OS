@@ -2,49 +2,25 @@ name: Build EngineX German Edition
 run-name: PRIME 4+ German Edition · ${{ github.run_number }}
 
 on:
-  workflow_dispatch:
-    inputs:
-      model:
-        description: Target deck (Gen 2, JC11S)
-        required: true
-        type: choice
-        options:
-          - PRIME4PLUS
-      recipient:
-        description: Public age1… recipient for download. Leave empty to build and verify only.
-        required: false
-        type: string
+  push:
+    branches: [feature/german-localization]
+    paths: ['.github/workflows/german-edition.yml']
 
 permissions:
   contents: read
 
-concurrency:
-  group: enginex-german-jc11s
-  cancel-in-progress: false
-
 jobs:
-  build:
-    if: github.repository == 'Bunkerschild/EngineX-OS' && inputs.model == 'PRIME4PLUS'
+  check:
+    if: github.repository == 'Bunkerschild/EngineX-OS'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
-    env:
-      RECIPIENT: ${{ inputs.recipient }}
+    timeout-minutes: 20
     steps:
-      - name: Validate optional public key
-        if: inputs.recipient != ''
-        shell: bash
-        run: |
-          [[ "$RECIPIENT" =~ ^age1[0-9a-z]{58}$ ]] || { echo 'Expected a public age recipient'; exit 1; }
-          sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends age
-          age -r "$RECIPIENT" </dev/null >/dev/null
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: feature/german-localization
+          ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Build ARMv7 components and check the JC11S image
+      - name: Check search labels and reference architectures
         shell: bash
         run: |
           set -euo pipefail
@@ -55,24 +31,74 @@ jobs:
           docker build -t enginex-jc11s tools/buildhost
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          docker run --rm --security-opt=no-new-privileges \
+          docker run --rm -i --security-opt=no-new-privileges \
             -v "$GITHUB_WORKSPACE:/src:ro" -v "$work:/output" \
             -e SOURCE_COMMIT="$commit" -e PYTHONDONTWRITEBYTECODE=1 \
-            enginex-jc11s bash tools/buildhost/german-edition.sh
-          test -s "$work/JC11S.zip"
-          echo 'Image and pack checks passed. No hardware boot test.' >> "$GITHUB_STEP_SUMMARY"
-          if [[ -n "$RECIPIENT" ]]; then
-            age -r "$RECIPIENT" -o "$RUNNER_TEMP/JC11S.zip.age" "$work/JC11S.zip"
-          else
-            echo 'Verification only. No artifact requested.' >> "$GITHUB_STEP_SUMMARY"
-          fi
+            enginex-jc11s bash -s <<'CHECK'
+          #!/usr/bin/env bash
+          # JC11S only. Run at /src inside the project's buildhost container with /output mounted.
+          set -euo pipefail
+          version=$(cat rootfs-overlay/etc/enginex/version.txt)
+          [[ $version == 5.4.0.5 && ${SOURCE_COMMIT:?} =~ ^[0-9a-f]{40}$ ]]
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          export ENGINEX_LAB="$work/lab"
+          qrc="$ENGINEX_LAB/5.4.0/qrc"
+          mkdir -p "$(dirname "$qrc")" "$work/reports" "$work/files"
+          ui=tools/ui-mod
+          packer=tools/az01-packer
+          tag=v5.4.0.5-r10
+          image="PRIME4PLUS-$version-EngineX-OS-Denon-PRIME-4-Plus-JC11S-Update.img"
+          stock=SC5000-5.4.0-Update.img
+          get() { curl --fail --location --silent --show-error --retry 3 --max-time 600 --proto '=https' -o "$2" "$1"; }
+          report() {
+              local name=$1
+              shift
+              "$@" 2>&1 | tee "$work/reports/$name.log"
+          }
 
-      - name: Upload encrypted test build
-        if: success() && inputs.recipient != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: EngineX-JC11S-DE-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/JC11S.zip.age
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3
+          get "https://public.inmusiccdn.com/Engine/5.4.0/RELEASE/dfc200413d8b1d63/$stock" "$work/$stock"
+          sum=$(awk -v path="fw-5.4.0/$stock" '$2 == path {print $1}' tools/buildhost/firmware.sha256)
+          [[ $sum =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "$sum" "$work/$stock" | sha256sum -c -
+          arm-linux-gnueabihf-gcc -O2 -shared -fPIC -o "$work/qrc_dump.so" "$ui/qrc_dump.c" -ldl
+          python3 -I "$ui/extract_qrc.py" --image "$work/$stock" --preload "$work/qrc_dump.so" --out "$qrc"
+          test -s "$qrc/Skins/Embedded/EmbeddedMain.qml"
+
+          python3 - "$qrc" <<'EOT'
+          from pathlib import Path
+          import sys,re
+          q=Path(sys.argv[1])
+          for f in sorted(q.rglob("*.qml")):
+              txt=f.read_text(errors="replace")
+              for n,line in enumerate(txt.splitlines(),1):
+                  if '"Cancel"' in line or ("cancelButtonTitle" in line and "earch" in str(f)):
+                      print("LABEL",f.relative_to(q),n,line.split(':')[0].strip()[:40] if ':' in line else "value", "search" in txt.lower())
+          EOT
+          get "https://github.com/Cd1s/EngineX-OS/releases/download/$tag/SC5000-5.4.0.5-EngineX-OS-Denon-SC5000-Prime-JP07-Update.img" "$work/ref.img"
+          echo "7a5b9e7698bba1daf7ad4f5579f3ea1eaa3760f30b1ee0bd90118ada79e05e85  $work/ref.img" | sha256sum -c -
+
+          python3 -I "$packer/az01_packer.py" unpack "$work/ref.img" --output "$work/gen1" >/dev/null
+          debugfs -R 'ls -p /usr/lib/modules' "$work/gen1/rootfs.ext2"
+          debugfs -R 'ls -p /usr/share/enginex' "$work/gen1/rootfs.ext2"
+          get "https://github.com/Cd1s/EngineX-OS/releases/download/$tag/SYSTEMONE-5.4.0.5-EngineX-OS-Rane-SYSTEM-ONE-RMZ2-Update.img" "$work/ref.img"
+          echo "1452a11a239635a7224576d03eb4105dcf6008c1b41ff56025128b80b25815b9  $work/ref.img" | sha256sum -c -
+
+          PYTHONPATH=$packer python3 - "$work/ref.img" <<'EOT'
+          from pathlib import Path
+          import gen2_gate_tool as g,sys
+          h,p=g.read_image(Path(sys.argv[1]))
+          files,top=g.bundle_files(p)
+          print('BINS',top,sorted(n for n in files if n.startswith(('bin/', 'lib/'))))
+          EOT
+          get "https://github.com/Cd1s/EngineX-OS/releases/download/$tag/PRIME4G2-5.4.0.5-EngineX-OS-Denon-PRIME-4-G2-JP24-Update.img" "$work/ref.img"
+          echo "281e58da33613081afa448f9509f2c79cec6a5f5babec64d263af924273b21a2  $work/ref.img" | sha256sum -c -
+
+          PYTHONPATH=$packer python3 - "$work/ref.img" <<'EOT'
+          from pathlib import Path
+          import gen2_gate_tool as g,sys
+          h,p=g.read_image(Path(sys.argv[1]))
+          files,top=g.bundle_files(p)
+          print('BINS',top,sorted(n for n in files if n.startswith(('bin/', 'lib/'))))
+          EOT
+          CHECK
