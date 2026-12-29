@@ -163,7 +163,7 @@ enum { SC_RBB_AHEAD = 32 };
 static struct { uint64_t gen; int64_t id; int slot; } sc_rbb_ahead[SC_RBB_AHEAD];
 static unsigned sc_rbb_ahead_in, sc_rbb_ahead_out;
 static pthread_cond_t sc_rbb_ahead_cv = PTHREAD_COND_INITIALIZER;
-static void (*sc_rbb_ahead_begin)(void); // set by the hook: starts sc_rbb_ahead_run as it starts its threads
+static int (*sc_rbb_ahead_begin)(void); // set by the hook: starts sc_rbb_ahead_run as it starts its threads
 static int sc_rbb_ahead_thread;          // 1 once started
 // Set by rekordbox_list_link.h: one row's picture from this deck's service, and a library's own id from its connection.
 static int (*sc_rbb_link_ask)(const char *db, const char *uuid, uint64_t epoch, int64_t id, uint8_t raw[SC_RBB_RAW_LEN]);
@@ -1369,9 +1369,9 @@ static int sc_rbb_peek_link(int slot, uint64_t gen, int64_t id, uint8_t dst[SC_R
     for (unsigned q = sc_rbb_ahead_out; !known && q != sc_rbb_ahead_in; q++)
         known = sc_rbb_ahead[q % SC_RBB_AHEAD].id == id && sc_rbb_ahead[q % SC_RBB_AHEAD].gen == gen;
     if (!known && sc_rbb_links[slot].gen == gen && sc_rbb_ahead_begin) {
-        if (!sc_rbb_ahead_thread) {
-            sc_rbb_ahead_thread = 1;
-            sc_rbb_ahead_begin();
+        if (!sc_rbb_ahead_thread && !(sc_rbb_ahead_thread = sc_rbb_ahead_begin())) {
+            pthread_mutex_unlock(&sc_rbb_mu);
+            return 0; // no worker took the row; the next screen read may retry
         }
         if (sc_rbb_ahead_in - sc_rbb_ahead_out == SC_RBB_AHEAD) sc_rbb_ahead_out++; // the oldest is off the screen
         const unsigned at = sc_rbb_ahead_in++ % SC_RBB_AHEAD;

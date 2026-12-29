@@ -175,9 +175,12 @@ static void same_picture_as_the_service(void) {
     printf("list-link: the hook's picture and the service's are held to the same files: PASS\n");
 }
 
-static void begin_ahead(void) {
+static int starts_ahead;
+static int begin_ahead(void) {
+    if (++starts_ahead == 1) return 0; // first pthread_create would fail
     pthread_t t;
     assert(!pthread_create(&t, NULL, sc_rbb_ahead_run, NULL) && !pthread_detach(t));
+    return 1;
 }
 
 // The screen thread's read of a row: answered from memory only. 1: it has its picture.
@@ -271,12 +274,21 @@ int main(void) {
     // Engine's screen thread gets to a row first: it is answered at once from memory, the row is fetched by a thread of
     // ours, and the screen's next read has it. A row the list's thread fetched is the screen's too, without a question.
     sc_rbb_ahead_begin = begin_ahead;
+    uint64_t start_gen = 0;
+    const int start_slot = sc_rbb_link_known(net, &start_gen);
+    uint8_t start_blob[SC_RBB_BLOB_LEN];
+    assert(start_slot >= 0 && !sc_rbb_peek_link(start_slot, start_gen, 16, start_blob));
+    if (starts_ahead != 1 || sc_rbb_ahead_thread || sc_rbb_ahead_in != sc_rbb_ahead_out) {
+        fprintf(stderr, "a failed worker start marked the queue ready: calls=%d started=%d queued=%u\n",
+                starts_ahead, sc_rbb_ahead_thread, sc_rbb_ahead_in - sc_rbb_ahead_out);
+        return 1;
+    }
     answer(SLOW);
     struct screen_read first = on_screen(16, net);
     assert(!first.got && first.ms < 30);
     assert(!on_screen(16, net).got); // queued once, however often the screen reads it
     for (int i = 0; i < 100 && !on_screen(16, net).got; i++) usleep(5000);
-    assert(on_screen(16, net).got && count() == 5);
+    assert(on_screen(16, net).got && count() == 5 && starts_ahead == 2);
     answer(PICTURE);
     assert(on_screen(15, net).got && on_screen(10, net).got && count() == 5);
     // The newer models read rows on the drawing thread: it has what the screen thread has, from memory.

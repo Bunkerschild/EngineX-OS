@@ -19191,7 +19191,7 @@ A32_ONLY static void install_sqlite_hooks(uintptr_t base, size_t page) {
 #endif
 
 // A linked list's rows the screen thread asked for first are fetched on a thread of their own.
-static void rbb_ahead_begin(void) { start_thread(sc_rbb_ahead_run); }
+static int rbb_ahead_begin(void) { return start_thread_arg(sc_rbb_ahead_run, NULL); }
 
 // Engine's column reads of a rekordbox stick's list rows (rekordbox_browse.h).
 static void install_rekordbox_browse(uintptr_t base, size_t page) {
