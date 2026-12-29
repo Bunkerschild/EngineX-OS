@@ -11675,9 +11675,17 @@ SERVICES_MAIN = """
 	// (library slot << 48) | the library's own number, and a slot changes between starts: the slot is the one where this number is a song
 	// of this library. Engine answers for every song of the slots 0 to 31; above them it takes the song's file (scHighRowId).
 	function scStemRowId(uuid, tid, file) {
+		let wantedRoot = ""
+		if (typeof file === "string") {
+			const m = /^\/media\/([^/]+)\//.exec(file)
+			if (m) wantedRoot = "/media/" + m[1] + "/Engine Library"
+		} else if (Array.isArray(file)) {
+			const place = file.find(p => p && typeof p.root === "string" && /^\/media\/[^/]+\/Engine Library$/.test(p.root))
+			if (place) wantedRoot = place.root
+		}
 		for (let slot = 0; slot < 32; slot++) {
 			const uid = String(slot * 281474976710656 + tid), pin = scReParse(uid)
-			if (pin && pin.tid === tid && pin.uuid === uuid) return {uid: uid, pin: pin}
+			if (pin && pin.tid === tid && pin.uuid === uuid && (!wantedRoot || pin.root === wantedRoot)) return {uid: uid, pin: pin}
 		}
 		return file ? scHighRowId(uuid, tid, file) : null
 	}
