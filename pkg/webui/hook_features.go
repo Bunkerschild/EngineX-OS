@@ -76,6 +76,7 @@ var hookFeatures = []hookFeature{
 	{Name: "alsa-timestamp", Group: "audio", About: "ALSA time stamps GETTIMEOFDAY -> MONOTONIC_RAW"},
 	{Name: "thread-tuning", Group: "audio", About: "Engine background threads and OfflineAnalyzer at lower priority, off CPU 1/2"},
 	{Name: "sqlite-tuning", Group: "data", About: "busy_timeout, synchronous=NORMAL, temp_store=MEMORY, cache_size for every Engine database; the job that saves a tempo waits while the song itself is being saved"},
+	{Name: "unicode-search", Group: "data", About: "Library search matches case variants in accented Latin, Greek, Cyrillic, Armenian and full-width Latin. Off: stock search"},
 	{Name: "telemetry-block", Group: "data", About: "PostHog/events databases in RAM, crash reports to /tmp, no Crashpad"},
 	{Name: "vendor-update-block", Group: "data", About: "autoupdate.airmusictech.com is not resolved (no inMusic firmware offers)"},
 	{Name: "stagelinq-wlan", Group: "data", About: "SC LIVE 2 / SC LIVE 4: StageLinQ beacons and connections over WLAN (Engine allows only wired interfaces; the deck has no wired port)"},

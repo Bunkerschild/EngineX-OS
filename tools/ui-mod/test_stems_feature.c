@@ -2375,10 +2375,11 @@ static void test_analysis_dispatch(const char *off, int gateway, int shadow, int
     sqlite_exec_original = real_sqlite_exec;
 
     install_rekordbox_analysis(base, page);
-    assert(!!rbx_prepare_original == gateway);
+    const int usearch = hf_on(HF_UNICODE_SEARCH);
+    assert(!!rbx_prepare_original == (gateway || usearch));
     assert(!!rbx_bind_original == (gateway || shadow || stage));
     assert(!!rbx_bind_text_original == stage);
-    assert((memcmp(image + lock, lock_code, sizeof lock_code) != 0) == gateway);
+    assert((memcmp(image + lock, lock_code, sizeof lock_code) != 0) == (gateway || usearch));
     install_shadow_analysis(base, page);
     // Offline Library copies fill with the gateway alone; peer copies need four-deck.
     assert(shadow_analysis_enabled == (shadow || gateway));
@@ -3464,6 +3465,7 @@ int main(int argc, char **argv) {
         {"", 1, 1, 1}, {"gateway", 0, 1, 1}, {"four-deck", 1, 0, 1}, {"gateway,four-deck", 0, 0, 1},
         {"rb-bridge", 1, 1, 0}, {"gateway,rb-bridge", 0, 1, 0}, {"four-deck,rb-bridge", 1, 0, 0},
         {"gateway,four-deck,rb-bridge", 0, 0, 0},
+        {"gateway,four-deck,rb-bridge,unicode-search", 0, 0, 0},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         fflush(NULL);
