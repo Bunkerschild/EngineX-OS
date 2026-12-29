@@ -575,8 +575,8 @@ func TestWebConsoleSingleProlinkSwitch(t *testing.T) {
 	if strings.Contains(html, `data-toggle="prolinkExport"`) {
 		t.Fatal("legacy prolinkExport toggle still present in index.html")
 	}
-	if !strings.Contains(html, `tShare:['Pro DJ Link','Pro DJ Link','Pro DJ Link','Pro DJ Link']`) {
-		t.Fatal("tShare must be named Pro DJ Link in all 4 languages")
+	if !strings.Contains(html, `tShare:['Pro DJ Link','Pro DJ Link','Pro DJ Link','Pro DJ Link','Pro DJ Link']`) {
+		t.Fatal("tShare must be named Pro DJ Link in all 5 languages")
 	}
 }
 

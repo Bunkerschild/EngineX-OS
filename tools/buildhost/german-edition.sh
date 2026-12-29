@@ -21,7 +21,7 @@ report() {
 }
 
 echo 'Checking German UI, login, language selectors and Gen-2 packer'
-report go go test -buildvcs=false -count=1 -v -run '^Test(ConsoleIsFullyTranslated|ConsoleDeckLanguageSwitchesLive|DeckNoticesFollowTheDecksLanguage|EveryPhoneTextHasEveryLanguage|PhonePagesDefaultToEnglishAndSwitchLanguage|ConsoleLoginScriptShowsTheMessageForEachRefusal|OwnListNamesFollowTheLanguage|SignInRowFollowsTheLanguage|BootNoticePollerOnceAndWordingShared|ConsoleBroadcastCardOffersIcecastWAVAndShoutcastAAC|ConsolePerformanceModeConfirmAndPausedHints|ConsoleSongsWithoutStems_549|ViewLayouts)$' ./pkg/webui ./pkg/bridge
+report go go test -buildvcs=false -count=1 -v -run '^Test(ConsoleIsFullyTranslated|ConsoleDeckLanguageSwitchesLive|DeckNoticesFollowTheDecksLanguage|EveryPhoneTextHasEveryLanguage|PhonePagesDefaultToEnglishAndSwitchLanguage|ConsoleLoginScriptShowsTheMessageForEachRefusal|OwnListNamesFollowTheLanguage|SignInRowFollowsTheLanguage|BootNoticePollerOnceAndWordingShared|ConsoleBroadcastCardOffersIcecastWAVAndShoutcastAAC|ConsolePerformanceModeConfirmAndPausedHints|ConsoleSongsWithoutStems_549|WebConsoleSingleProlinkSwitch|ConsoleStemsBulk_546|ConsoleSafeModeAndStorageFullNotices|ViewLayouts)$' ./pkg/webui ./pkg/bridge
 (cd "$packer" && report console python3 -m unittest -v test_german_console test_german_sandbox test_lang_switch_compare test_gen2_gate_tool.ImageTests)
 (cd tools/buildhost && report bundle python3 -m unittest -v test_jc11s)
 
@@ -57,6 +57,7 @@ python3 -I tools/splash/splash_tool.py render --preset enginex-logo --stock "$wo
 (cd "$ui" && report languages python3 -m unittest -v test_german test_pack_delta test_layout_notes)
 (cd "$packer" && PYTHONPATH=../ui-mod report live-ui python3 -m unittest -v \
     test_ui_mod.UiModSourceTest.test_i18n_translations_keep_english_lookups \
+    test_ui_mod.EngineXChoiceRowsTest.test_language_is_a_row_of_buttons_and_copy_logins_keeps_its_label \
     test_ui_mod.UiModSourceTest.test_sd_high_speed_switch_rk3288_only_and_five_languages \
     test_ui_mod.UiModSourceTest.test_remote_access_toggle_and_about_console_qr_five_languages \
     test_ui_mod.LanguagePackSelectionTest test_ui_mod.LanguageRowSwitchesEveryTextTest \

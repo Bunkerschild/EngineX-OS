@@ -18503,7 +18503,7 @@ class LanguageRowSwitchesEveryTextTest(unittest.TestCase):
         fallback = re.compile(r'Math\.scI18n\.(?:t\((?:"(?:[^"\\]|\\.)*"|`[^`]*`)(?:,\s*"(?:[^"\\]|\\.)*")?\)|pick\(\{[^}]*\}\))\s*:\s*$')
         for pack in ("zh-Hans", "zh-Hant", "es", "de"):
             spellings = {self.spelling(en, pack) for en in self.rows if self.spelling(en, pack) != en}
-            spellings -= {"简体中文", "繁體中文", "English", "Español"}
+            spellings -= {"简体中文", "繁體中文", "English", "Español", "Deutsch"}
             spellings -= set(self.rows)  # also an English row: not pack-language text
             bad = []
             for f in sorted((self.packs / pack).rglob("*.qml")):
@@ -31080,7 +31080,8 @@ assert.equal(shown(), '100%%');
 
     @unittest.skipUnless(shutil.which("node"), "Node is required to run the row rule")
     def test_language_is_a_row_of_buttons_and_copy_logins_keeps_its_label(self):
-        # Widths from the real Engine (px at 100 %). The maintainer named Language: its four names need 91, 106, 106 and 98, the longest label is
+        # Allow 120 px for Deutsch as a test budget until measured on a deck.
+        # Widths from the real Engine (px at 100 %). The maintainer named Language: the original four names need 91, 106, 106 and 98, the longest label is
         # "Language", 87. The narrowest row is the 800 px SYSTEM ONE's at UI Scale 110 %, 679 px. On that page, in Spanish, "Copiar inicios de
         # sesión de otro deck" (326) lost its end beside a forced 305 px stepper with nothing to step through: its one value needs 197.
         shared = "\n".join(new for _, new in bp.edits(False)[self.LIST_ENTRY])
@@ -31097,13 +31098,13 @@ const rule = (row, width, label, scNeed, narrow) => new Function('scEngineXStepp
     forced[row], {width, rightMargin: 24, spacing: 0, entryWidth: narrow ? 128 : 136, scLabelWidth: label}, narrow, scNeed, scNeed.length, Math.max(...scNeed));
 for (const [width, narrow] of [[679, true], [752, true], [1003, true], [976, false], [1104, false], [1472, false]]) {
     for (const label of [40, 61, 87])
-        assert.deepEqual(rule('Language', width, label, [91, 106, 106, 98], narrow), {spin: false, stacked: false, cut: false}, `Language, ${width} px, label ${label}`);
+        assert.deepEqual(rule('Language', width, label, [91, 106, 106, 98, 120], narrow), {spin: false, stacked: false, cut: false}, `Language, ${width} px, label ${label}`);
     assert.deepEqual(rule('Copy logins from another deck', width, 326, [197], narrow), {spin: false, stacked: false, cut: false}, `Copy logins, ${width} px`);
 }
 """ % (json.dumps(forced), json.dumps(code))
         result = subprocess.run(["node", "-"], input=script, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(bp.LANGUAGE_ENTRY, r'values: \["English", "简体中文", "繁體中文", "Español"\]')
+        self.assertRegex(bp.LANGUAGE_ENTRY, r'values: \["English", "简体中文", "繁體中文", "Español", "Deutsch"\]')
 
     @classmethod
     def list_rows(cls):
