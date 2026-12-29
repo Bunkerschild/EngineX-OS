@@ -1828,7 +1828,7 @@ def case_hand(names, ends):
         ui(q)
     one, two = long_song(50, 96), long_song(52, 101)
     panel = a.board in PITCH_FADER
-    for after in (0.0, 0.5):
+    for after in (None, 0.0, 0.5):  # None: hands off, the way back as ever, also with a fader that the panel has reported
         fresh_decks()
         if panel:  # the panel has said where the fader stands, as a unit's does at its start
             fader_move(0.45, 0.5)
@@ -1846,6 +1846,13 @@ def case_hand(names, ends):
             if v:
                 hurry(v, state, 8.0)
             time.sleep(0.02)
+        if after is None:
+            before = deck(2)
+            back = until(lambda: deck(2), lambda x: abs(x[1] - 0.5) < 0.0005, 30, 0.3)
+            w.stop = True
+            check(abs(before[1] - 0.5) > 0.02 and abs(back[1] - 0.5) < 0.0005 and abs(back[4] - 101) < 0.05, "hand, hands off: back at its own 101 BPM",
+                  "[Speed, softValue, BPM] after the mix %s, then %s" % ([before[1], before[2], before[4]], [back[1], back[2], back[4]]))
+            continue
         time.sleep(after)
         before = deck(2)
         theirs = max(0.0, before[1] - 0.06)
