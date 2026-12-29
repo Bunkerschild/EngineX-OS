@@ -222,6 +222,9 @@ func (r alongReader) next(p []byte) (int, error) {
 			}
 			a.proved = turn
 		}
+		if errors.Is(err, errAlongOther) {
+			return 0, err
+		}
 		if size > 0 && a.at == size {
 			return 0, io.EOF
 		}
