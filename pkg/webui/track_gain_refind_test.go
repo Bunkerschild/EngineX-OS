@@ -226,11 +226,23 @@ func TestTrackGainReadingsComeBackAfterANewExport(t *testing.T) {
 			if n, want := d.measured()-30, c.loads+2; n != want || left() != 0 {
 				t.Fatalf("%d songs measured after the export (want %d: the loads and the new songs), %d without a reading", n, want, left())
 			}
-			// Another unit gets them with the card.
+			// Another unit gets every measured current reading, but no unverified guess.
 			d.s.loudnessDrivePassOver(t.Context(), nil, d.s.loudnessDriveLibraries())
 			m, st, err := analyzer.ReadDriveLoudness(analyzer.DriveLoudnessPath(vol, c.uuid), c.uuid)
-			if err != nil || st != analyzer.DriveOK || len(m) != len(now) {
-				t.Fatalf("the card's copy: %v %v, %d readings of %d songs", st, err, len(m), len(now))
+			if err != nil || st != analyzer.DriveOK {
+				t.Fatalf("the card's copy: %v %v", st, err)
+			}
+			for i := range now {
+				id := c.first + int64(i)
+				local, ok := analyzer.LookupLoudnessEntry(c.uuid, id)
+				if !ok {
+					t.Fatalf("lost local reading for song %d", id)
+				}
+				portable, present := m[id]
+				if portable.Guess || local.Guess && present && portable.Stamp == local.Stamp ||
+					!local.Guess && (!present || !analyzer.SameLoudness(portable, local)) {
+					t.Fatalf("song %d: local %+v, card %+v", id, local, portable)
+				}
 			}
 		})
 	}
@@ -618,5 +630,52 @@ func TestTrackGainRefindDropsOldNegativeCache(t *testing.T) {
 	d.s.loudnessFilesLocked()
 	if len(r.nothing) != 0 {
 		t.Fatalf("refreshed readings still retain %d negative results from the old index", len(r.nothing))
+	}
+}
+
+func TestTrackGainRefindDoesNotGuessBetweenEqualSizeSongs(t *testing.T) {
+	for _, n := range []int{1000, 5000} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			media := t.TempDir()
+			vol := filepath.Join(media, "CARD")
+			wav := tgTone(-11, 0.025, false)
+			names, songs := make([]string, n), make(map[string][]byte, n)
+			for i := range names {
+				name := fmt.Sprintf("take-%05d", i)
+				names[i], songs[name] = name, wav
+			}
+			at := time.Unix(1_800_000_000, 0)
+			rfCard(t, vol, rfUUID2, 1, at, names, songs)
+			d := newRfDeck(t, media)
+			d.s.refind.nothing = map[string]bool{}
+			if err := analyzer.RecordFileLoudness(rfUUID, 1, analyzer.FileLoudness{LUFS: -11, PeakDB: -1}, analyzer.FileStamp{Size: int64(len(wav)), MTime: at.AddDate(0, -1, 0).Unix()}); err != nil {
+				t.Fatal(err)
+			}
+			d.s.trackGainRefindPass(t.Context(), func() bool { return true }, rfUUID2)
+			if idx, err := analyzer.LoadLoudnessIndex(rfUUID2); err != nil || len(idx) != 0 {
+				t.Fatalf("%d equal-size takes: %d guesses, error %v", n, len(idx), err)
+			}
+		})
+	}
+}
+
+func TestTrackGainBackfillCanceledWhenLastTrackIsPulled(t *testing.T) {
+	media := t.TempDir()
+	vol, away := filepath.Join(media, "CARD"), filepath.Join(t.TempDir(), "CARD")
+	names, songs := rfSongs(1)
+	rfCard(t, vol, rfUUID, 1, time.Unix(1_800_000_000, 0), names, songs)
+	d := newRfDeck(t, media)
+	quick := d.q.measure
+	d.q.measure = func(p string, tk analyzer.Ticker) (analyzer.FileLoudness, error) {
+		fl, err := quick(p, tk)
+		if err := os.Rename(vol, away); err != nil {
+			t.Error(err)
+		}
+		return fl, err
+	}
+	d.s.startBackfill(d.q)
+	d.rest(t)
+	if st := d.q.backfillStatus(); st.State != "canceled" || st.Failed != 0 || st.Queued != 0 || d.measured() != 1 {
+		t.Errorf("after the last track was pulled: state=%s failed=%d queued=%d measured=%d", st.State, st.Failed, st.Queued, d.measured())
 	}
 }
