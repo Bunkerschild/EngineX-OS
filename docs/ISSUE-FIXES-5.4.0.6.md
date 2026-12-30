@@ -297,6 +297,8 @@ The user-visible text is in the GitHub Release notes for `v5.4.0.6`. Row numbers
 | **#610 No. 200: A cue point and a beat grid that the** | `pkg/webui/stems_carry_pairs.go` | 1674 | 06745b1cd | - |
 | **#613, the way back to the official firmware finds the unit** | `cmd/enginex-installer/main.go` | 1675 | 6ae81d922, 09abdbee8, f891df884 | the reporter's own network |
 | **#610 No. 201: an address that nobody can find** | `internal/stemsd/tunnel.go` | 1676 | 95d1feba8 | - |
+| **#610 No. 156: the place and the server of a network drive** | `pkg/webui/system_admin.go` | 1677 | a896f84c6, 425f84107 | - |
+| **#610 No. 159: the address of a unit on the relay's page** | `cmd/enginex-relay/decks.go` | 1678 | 836a5cf3d | - |
 
 ## 1b. Deferred to the next update
 
