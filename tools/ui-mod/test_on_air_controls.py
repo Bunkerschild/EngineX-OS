@@ -48,16 +48,19 @@ class OnAirControls(unittest.TestCase):
         rows = bp.SERVICES_ENTRIES
         live = bp.switch_entry("Live Stream", "scBroadcastOn", "broadcast",
             '\t\t\tobjectName: "ControlCenter_LiveStream"\n\t\t\tvisible: !root.scOff("dsp-guards")\n')
-        shortcut = bp.switch_entry("Show Live Stream Controls", "scBroadcastQuickAccess", "broadcastQuickAccess",
+        shortcut = bp.switch_entry("Live Stream Quick Access", "scBroadcastQuickAccess", "broadcastQuickAccess",
             '\t\t\tobjectName: "EngineX_BroadcastQuickAccess"\n\t\t\tvisible: root.scHasMixer && !root.scOff("dsp-guards")\n')
         self.assertEqual(rows.count('objectName: "ControlCenter_LiveStream"'), 1)
         self.assertEqual(rows.count('text: "Live Stream"'), 1)
-        self.assertEqual(rows.count('text: "Show Live Stream Controls"'), 1)
+        self.assertEqual(rows.count('text: "Live Stream Quick Access"'), 1)
         self.assertIn(live + shortcut, rows)
         self.assertNotIn("EngineX_LocalStream", rows)
 
     def test_shared_controls(self):
-        labels = bp.load_dict()["Show Live Stream Controls"]
+        labels = bp.load_dict()["Live Stream Quick Access"]
+        self.assertEqual(labels["zh-Hans"], "直播快速访问")
+        self.assertEqual(labels["zh-Hant"], "直播快速存取")
+        self.assertEqual(labels["es"], "Acceso rápido al directo")
         for lang in bp.LANGUAGES:
             if lang != "en":
                 self.assertTrue(labels[lang].strip(), lang)

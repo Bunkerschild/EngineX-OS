@@ -3278,7 +3278,7 @@ assert.strictEqual(vfx.enabled, false);
         rows = {
             "Instant Stems": ("scInstantStems", "instantStems", bp.SERVICES_ENTRIES),
             "SoundSwitch Quick Access": ("scSoundSwitchQuickAccess", "soundSwitchQuickAccess", bp.SERVICES_ENTRIES),
-            "Show Live Stream Controls": ("scBroadcastQuickAccess", "broadcastQuickAccess", bp.SERVICES_ENTRIES),
+            "Live Stream Quick Access": ("scBroadcastQuickAccess", "broadcastQuickAccess", bp.SERVICES_ENTRIES),
             "Live Stream": ("scBroadcastOn", "broadcast", bp.SERVICES_ENTRIES),
             "Pro DJ Link": ("scProlinkShare", "prolinkShare", bp.SERVICES_ENTRIES),
             "Remote Load (LAN API)": ("scRemoteLoad", "remoteLoad", bp.SERVICES_ENTRIES),
