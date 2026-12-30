@@ -106,7 +106,7 @@ Item {
             if (!splashLoader && o.objectName === "SplashScreenLoader") splashLoader = o
             if (o.objectName === "Version")
                 console.warn("SCPROBE version|" + String(o.text).replace(/<[^>]*>/g, "") + "|")
-            if (o.objectName === "ControlCenter_LiveStream")
+            if (o.objectName === "ControlCenter_LiveStream" || o.objectName === "EngineX_LocalStream")
                 console.warn("SCPROBE tile|" + o.objectName + "|" + (o.visible ? 1 : 0) + "|")
             if (isSection(o))
                 entries(o, function (c) { console.warn("SCPROBE entry|" + o.label + "|" + c.text + "|" + (c.visible ? 1 : 0) + "|") })
