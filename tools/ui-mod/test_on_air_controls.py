@@ -44,13 +44,24 @@ class OnAirControls(unittest.TestCase):
             self.fail("No direct Quantize slot found in LegacyStatusBar")
         self.assertIn("QuantizeButton", result.split(bp.ON_AIR_BUTTON)[0])
 
+    def test_stream_switch_stays_and_quick_access_is_independent(self):
+        rows = bp.SERVICES_ENTRIES
+        live = bp.switch_entry("Live Stream", "scBroadcastOn", "broadcast",
+            '\t\t\tobjectName: "ControlCenter_LiveStream"\n\t\t\tvisible: !root.scOff("dsp-guards")\n')
+        shortcut = bp.switch_entry("Show Live Stream Controls", "scBroadcastQuickAccess", "broadcastQuickAccess",
+            '\t\t\tobjectName: "EngineX_BroadcastQuickAccess"\n\t\t\tvisible: root.scHasMixer && !root.scOff("dsp-guards")\n')
+        self.assertEqual(rows.count('objectName: "ControlCenter_LiveStream"'), 1)
+        self.assertEqual(rows.count('text: "Live Stream"'), 1)
+        self.assertEqual(rows.count('text: "Show Live Stream Controls"'), 1)
+        self.assertIn(live + shortcut, rows)
+        self.assertNotIn("EngineX_LocalStream", rows)
+
     def test_shared_controls(self):
         labels = bp.load_dict()["Show Live Stream Controls"]
         for lang in bp.LANGUAGES:
             if lang != "en":
                 self.assertTrue(labels[lang].strip(), lang)
         self.assertIn('scCall("broadcastQuickAccess="', bp.SERVICES_ENTRIES)
-        self.assertIn('!root.scHasMixer || root.scBroadcastState === "unconfigured"', bp.SERVICES_ENTRIES)
         for qml in (bp.ON_AIR_BUTTON, bp.ON_AIR_TILE):
             for token in ("root.scOnAirColor", "root.scToggleOnAir()", "root.scShowOnAir"):
                 self.assertIn(token, qml)

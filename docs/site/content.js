@@ -1799,9 +1799,9 @@
         { k: "h", id: "features", x: L("常用功能与 Mod 扩展", "常用功能與 Mod 擴充", "What you can do") },
         { k: "ul", x: [
           L("**Wi-Fi 传歌**：点首页的 **传歌**，选择手机里的歌曲，或在电脑上把文件拖进页面，再选目标盘；无需拔插 U 盘。", "**Wi-Fi 傳歌**：點首頁的 **傳歌**，選擇手機裡的歌曲，或在電腦上把檔案拖進頁面，再選目標磁碟；無須拔插隨身碟。", "**Wi-Fi Music Drop**: tap **Drop music** on the first screen and choose songs on your phone, or drag files into the page on a computer, then pick the drive. The stick stays in the unit."),
-          L("**直播推流（一体机）**：在网页控制台的 **直播** 页面配置 Icecast（WAV）或 Shoutcast（AAC）。音乐和麦克风声音都会发送。局域网内可通过 `http://<碟机IP>:8080/live.wav` 收听。",
-            "**直播推流（一體機）**：在網頁主控台的 **直播** 頁面設定 Icecast（WAV）或 Shoutcast（AAC）。音樂與麥克風聲音都會送出。區域網路內可透過 `http://<播放機IP>:8080/live.wav` 收聽。",
-            "**Live Stream (all-in-ones)** sends music and microphone audio. Configure Icecast (WAV) or Shoutcast (AAC) under **Live** in the Web Console. Local listeners can open `http://<deck-ip>:8080/live.wav`."),
+          L("**直播推流（一体机）**：在 `设置 → 服务 → 直播推流` 中开始或停止推流。下方的开关仅控制 ON AIR 按钮的显示。在网页控制台的 **直播** 页面配置 Icecast（WAV）或 Shoutcast（AAC）。音乐和麦克风声音都会发送。局域网内可通过 `http://<碟机IP>:8080/live.wav` 收听。",
+            "**直播推流（一體機）**：在 `設定 → 服務 → 直播推流` 中開始或停止推流。下方的開關僅控制 ON AIR 按鈕的顯示。在網頁主控台的 **直播** 頁面設定 Icecast（WAV）或 Shoutcast（AAC）。音樂與麥克風聲音都會送出。區域網路內可透過 `http://<播放機IP>:8080/live.wav` 收聽。",
+            "**Live Stream (all-in-ones)** sends music and microphone audio. Start or stop it in `Settings → Services → Live Stream`. The separate switch below only shows or hides the ON AIR controls. Configure Icecast (WAV) or Shoutcast (AAC) under **Live** in the Web Console. Local listeners can open `http://<deck-ip>:8080/live.wav`."),
           L("**ON AIR**：在 `设置 → 服务 → 显示直播控制` 中显示按钮。点击量化旁的 ON AIR 或控制中心内的按钮即可开始或停止推流。控制中心有空位时才显示此按钮。灰色表示关闭，黄色表示正在连接，绿色表示已发送音频，红色表示错误或中断。",
             "**ON AIR**：在 `設定 → 服務 → 顯示直播控制` 中顯示按鈕。點選量化旁的 ON AIR 或控制中心內的按鈕即可開始或停止推流。控制中心有空位時才顯示此按鈕。灰色表示關閉，黃色表示連線中，綠色表示已送出音訊，紅色表示錯誤或中斷。",
             "**ON AIR** appears when you enable `Settings → Services → Show Live Stream Controls`. Tap ON AIR next to Quantize to start or stop streaming. The same button appears in Control Center when there is room. Grey means off, yellow means connecting, green means audio has been sent and red signals a failure or interruption."),
