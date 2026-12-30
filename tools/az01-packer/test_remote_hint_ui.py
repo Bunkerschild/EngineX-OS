@@ -314,7 +314,7 @@ class RemoteHintSourceTest(unittest.TestCase):
         texts = re.findall(r'"([A-Z][^"]+ [^"]+)"', layer[layer.index("text: ["):])
         self.assertEqual(len(texts), 2)
         for text in texts:
-            self.assertEqual(known[text].count("\t"), 3, text)
+            self.assertEqual(known[text].count("\t"), len(bp.LANGUAGES) - 1, text)
 
     ROTATEABLE = ("import QtQuick 2.0\n\nRectangle {\n    id: rotateableSlipWaveform\n"
                   "    SlipWaveform {\n        id: slipWaveform\n\n        width: 10\n    }\n}\n")

@@ -487,8 +487,8 @@ assert.equal(u.root.scAmWhy, "")
         self.assertIn('y: parent.width > parent.height ? 18 :', banner)
         rows = {line.split("\t")[0]: line.rstrip("\n").split("\t") for line in (HERE.parent / "ui-mod/i18n.tsv").read_text(encoding="utf-8").splitlines()}
         for text in ("Auto Mix: raise the fader of Deck %1", "Auto Mix: move the crossfader toward Deck %1"):
-            self.assertEqual(len(rows[text]), 4, text)
-            self.assertEqual(len(set(rows[text])), 4, text)
+            self.assertEqual(len(rows[text]), len(bp.LANGUAGES), text)
+            self.assertEqual(len(set(rows[text])), len(bp.LANGUAGES), text)
 
     def test_a_dj_who_scrolls_is_not_pulled_away(self):
         self.sim(self.LIST + """

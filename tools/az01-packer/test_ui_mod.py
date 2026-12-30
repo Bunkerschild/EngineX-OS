@@ -32007,7 +32007,7 @@ class DvsSettingsAndFollowerTest(unittest.TestCase):
 
     def test_a_deck_beside_a_turning_record_says_why(self):
         """#506: a PRIME 4 owner's Deck 4 stood for nine minutes beside a turning control record, and nothing on the unit said why. The record service has a word for it
-        (one side of the record does not arrive, a record it does not know, sound that is none), and the screen has a sentence for each, in four languages, with the deck."""
+        (one side of the record does not arrive, a record it does not know, sound that is none), and the screen has a sentence for each, in all supported languages, with the deck."""
         repo = Path(__file__).resolve().parents[2]
         src = (repo / "tools/ui-mod/build_packs.py").read_text(encoding="utf-8")
         rows = {l.split("\t")[0]: l.split("\t") for l in (repo / "tools/ui-mod/i18n.tsv").read_text(encoding="utf-8").splitlines()}
@@ -32019,7 +32019,7 @@ class DvsSettingsAndFollowerTest(unittest.TestCase):
         said = dict(re.findall(r'case "([a-z]+)": return scT\("(.*?)"\)\.replace\("%1", deck\)', functions["scDvsWhyText"]))
         self.assertEqual(sorted(said), sorted(words))
         for word, text in said.items():
-            self.assertEqual(len(set(rows[text])), 4, word)
+            self.assertEqual(len(set(rows[text])), len(bp.LANGUAGES), word)
             self.assertTrue(all(row.count("%1") == 1 for row in rows[text]), word)
             self.assertRegex(page, r"(?m)^dvsWhy_%s:\[" % word)
         self.assertEqual(src.count("/^(left|right|record|sound)"), 2)
