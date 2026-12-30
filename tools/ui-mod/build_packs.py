@@ -14525,7 +14525,7 @@ PAUSED_HINT_ENTRY = """
 
 SERVICES_ENTRIES = (PAUSED_HINT_ENTRY + QUALITY_ENTRY + INSTANT_STEMS_ENTRY
     + switch_entry("Live Stream", "scBroadcastOn", "broadcast", '\t\t\tobjectName: "ControlCenter_LiveStream"\n\t\t\tvisible: !root.scOff("dsp-guards")\n')
-    + switch_entry("Show Live Stream Controls", "scBroadcastQuickAccess", "broadcastQuickAccess", '\t\t\tobjectName: "EngineX_BroadcastQuickAccess"\n\t\t\tvisible: root.scHasMixer && !root.scOff("dsp-guards")\n')
+    + switch_entry("Live Stream Quick Access", "scBroadcastQuickAccess", "broadcastQuickAccess", '\t\t\tobjectName: "EngineX_BroadcastQuickAccess"\n\t\t\tvisible: root.scHasMixer && !root.scOff("dsp-guards")\n')
     + switch_entry("SoundSwitch Quick Access", "scSoundSwitchQuickAccess", "soundSwitchQuickAccess", '\t\t\tvisible: !!(Config.integrations && Config.integrations.soundSwitch) && root.scBoard !== "JP20" && root.scBoard !== "JP21"\n')
     + """\t\tText {\n\t\t\tvisible: !root.scHasMixer\n\t\t\tLayout.fillWidth: true\n\t\t\tleftPadding: 24; rightPadding: 24\n\t\t\twrapMode: Text.WordWrap\n\t\t\tcolor: "#9a9a9a"\n\t\t\tfont.pixelSize: 16\n\t\t\ttext: "No internal mixer: records shared set tracklist across linked players (:8080)"\n\t\t},\n"""
     + switch_entry("Auto Tracklist on Record", "scAutoTracklist", "autoTracklist", '\t\t\tvisible: root.scHasMixer\n')
