@@ -1286,7 +1286,7 @@ root.scAmKeepSpeed = 2; scRestoreBpmOnUnsync = false; scUnsyncRestoreBpm(2); ass
         words = {ln.split("\t")[0]: ln.rstrip("\n").split("\t") for ln in (HERE.parent / "ui-mod/i18n.tsv").read_text(encoding="utf-8").splitlines()}
         for text in ["Continue", "Auto Mix", "Off", "Auto", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "Auto Mix in Time", "Auto Mix Length", "Auto Mix Style", "Fade", "EQ", "Back to Own BPM"] + \
                 re.findall(r'"((?:Automix DJ|The next song)[^"]+)"', page):
-            self.assertEqual(len([w for w in words.get(text, []) if w]), 4, text)
+            self.assertEqual(len([w for w in words.get(text, []) if w]), 5, text)
 
     def test_the_requests_have_their_addresses(self):
         page = bp.share_requests(PAGE.read_text(encoding="utf-8"))
