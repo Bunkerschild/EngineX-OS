@@ -1,0 +1,66 @@
+{
+  "MIXSTREAMPRO": {
+    "image": "MIXSTREAMPRO-5.4.0.6-EngineX-OS-Numark-Mixstream-Pro-NH08-Update.img",
+    "sha256": "ebfab3aac786c68fc55c90a38fc13159c969e30927e825d9b70e5d4bc8444822"
+  },
+  "MIXSTREAMPROGO": {
+    "image": "MIXSTREAMPROGO-5.4.0.6-EngineX-OS-Numark-Mixstream-Pro-Go-NH10-Update.img",
+    "sha256": "7fb40c1d0425bebbcb182b4ca1cc9ca7edcf6767e317daae1fc60c064b245565"
+  },
+  "MIXSTREAMPROPLUS": {
+    "image": "MIXSTREAMPROPLUS-5.4.0.6-EngineX-OS-Numark-Mixstream-Pro-Plus-NH08S-Update.img",
+    "sha256": "d2bb12a294c2c57c2c03a6380605eb11452367c120db4ad41081e514c3479155"
+  },
+  "PRIME2": {
+    "image": "PRIME2-5.4.0.6-EngineX-OS-Denon-PRIME-2-JC16-Update.img",
+    "sha256": "ebfab3aac786c68fc55c90a38fc13159c969e30927e825d9b70e5d4bc8444822"
+  },
+  "PRIME4": {
+    "image": "PRIME4-5.4.0.6-EngineX-OS-Denon-PRIME-4-JC11-Update.img",
+    "sha256": "ebfab3aac786c68fc55c90a38fc13159c969e30927e825d9b70e5d4bc8444822"
+  },
+  "PRIME4G2": {
+    "image": "PRIME4G2-5.4.0.6-EngineX-OS-Denon-PRIME-4-G2-JP24-Update.img",
+    "sha256": "281e58da33613081afa448f9509f2c79cec6a5f5babec64d263af924273b21a2"
+  },
+  "PRIME4PLUS": {
+    "image": "PRIME4PLUS-5.4.0.6-EngineX-OS-Denon-PRIME-4-Plus-JC11S-Update.img",
+    "sha256": "116eec7e158954ead0051345631fe8aefff6e09b7c38d6ff5ce2add7f980ecc8"
+  },
+  "PRIMEGO": {
+    "image": "PRIMEGO-5.4.0.6-EngineX-OS-Denon-PRIME-GO-JP11-Update.img",
+    "sha256": "7a5b9e7698bba1daf7ad4f5579f3ea1eaa3760f30b1ee0bd90118ada79e05e85"
+  },
+  "PRIMEGOPLUS": {
+    "image": "PRIMEGOPLUS-5.4.0.6-EngineX-OS-Denon-PRIME-GO-Plus-JP11S-Update.img",
+    "sha256": "b0843c6a99aeb904f07cd77afb4483256966ba5304b9c90a2e6b9eef8d7c79cf"
+  },
+  "SC5000": {
+    "image": "SC5000-5.4.0.6-EngineX-OS-Denon-SC5000-Prime-JP07-Update.img",
+    "sha256": "7a5b9e7698bba1daf7ad4f5579f3ea1eaa3760f30b1ee0bd90118ada79e05e85"
+  },
+  "SC5000M": {
+    "image": "SC5000M-5.4.0.6-EngineX-OS-Denon-SC5000M-Prime-JP08-Update.img",
+    "sha256": "7a5b9e7698bba1daf7ad4f5579f3ea1eaa3760f30b1ee0bd90118ada79e05e85"
+  },
+  "SC6000": {
+    "image": "SC6000-5.4.0.6-EngineX-OS-Denon-SC6000-Prime-JP13-Update.img",
+    "sha256": "c924f75f99e1cfa6708793b1bd53a654aceee29d6f1f276fb3c2ccfebe1bfd27"
+  },
+  "SC6000M": {
+    "image": "SC6000M-5.4.0.6-EngineX-OS-Denon-SC6000M-Prime-JP14-Update.img",
+    "sha256": "c924f75f99e1cfa6708793b1bd53a654aceee29d6f1f276fb3c2ccfebe1bfd27"
+  },
+  "SCLIVE2": {
+    "image": "SCLIVE2-5.4.0.6-EngineX-OS-Denon-SC-LIVE-2-JP20-Update.img",
+    "sha256": "9547772854473c56a0055084b1139a0b5f8ee524d333a0228c2e3e262bd0c9c4"
+  },
+  "SCLIVE4": {
+    "image": "SCLIVE4-5.4.0.6-EngineX-OS-Denon-SC-LIVE-4-JP21-Update.img",
+    "sha256": "d26ceac01af737e34b984611490721b9f16ce363424de94e7819baaebec719ac"
+  },
+  "SYSTEMONE": {
+    "image": "SYSTEMONE-5.4.0.6-EngineX-OS-Rane-SYSTEM-ONE-RMZ2-Update.img",
+    "sha256": "1452a11a239635a7224576d03eb4105dcf6008c1b41ff56025128b80b25815b9"
+  }
+}
